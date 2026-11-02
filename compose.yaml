@@ -1,0 +1,80 @@
+name: twstock-research
+
+x-backend: &backend
+  image: localhost/twstock-backend:0.1
+  build:
+    context: .
+    dockerfile: deploy/backend.Containerfile
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://twstock:${POSTGRES_PASSWORD:?Run python3 scripts/configure.py first}@postgres:5432/twstock
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: docker.io/library/postgres:18-alpine
+    environment:
+      POSTGRES_USER: twstock
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run python3 scripts/configure.py first}
+      POSTGRES_DB: twstock
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["database:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twstock -d twstock"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "app.bootstrap"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: "no"
+  api:
+    <<: *backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["127.0.0.1:8008:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request; q=urllib.request.Request('http://127.0.0.1:8000/health/live',headers={'Authorization':'Bearer '+os.getenv('APP_TOKEN','')}); urllib.request.urlopen(q,timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  worker-data:
+    <<: *backend
+    command: ["python", "-m", "app.worker", "--queue", "data"]
+    depends_on:
+      api: {condition: service_healthy}
+  worker-research:
+    <<: *backend
+    command: ["python", "-m", "app.worker", "--queue", "research"]
+    depends_on:
+      api: {condition: service_healthy}
+  worker-backtest:
+    <<: *backend
+    command: ["python", "-m", "app.worker", "--queue", "backtest"]
+    depends_on:
+      api: {condition: service_healthy}
+  worker-monitor:
+    <<: *backend
+    command: ["python", "-m", "app.worker", "--queue", "monitor"]
+    depends_on:
+      api: {condition: service_healthy}
+  scheduler:
+    <<: *backend
+    command: ["python", "-m", "app.scheduler"]
+    depends_on:
+      api: {condition: service_healthy}
+  web:
+    image: localhost/twstock-web:0.1
+    build:
+      context: .
+      dockerfile: deploy/frontend.Containerfile
+    ports: ["127.0.0.1:8088:8080"]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+volumes:
+  database:

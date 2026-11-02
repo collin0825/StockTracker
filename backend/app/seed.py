@@ -1,0 +1,108 @@
+import math
+import random
+from datetime import date,timedelta
+from sqlalchemy import select
+from .models import Agent,Source,Provider,Budget,Instrument,Fact,Schedule,WorkflowEvent
+from .db import now
+from zoneinfo import ZoneInfo
+from .data import upsert_instrument,save_bar,digest
+
+AGENTS=[('A1','台股資料收集','行情、營收、財報、法人與交易日曆'),('A2','美股與總經','美股觀測、利率、匯率與原物料'),('A3','全球事件整理','RSS／公告去重及證據整理'),('A4','資料品質','價格、缺漏、延遲與來源完整度'),('A5','量化研究與風控','選股、回測與模擬帳務'),('A6','綜合研判','結合來源證據與反向觀察'),('A7','報告與通知','盤前規則報告與 Telegram Outbox'),('A8','盤中監控','條件觸發與去重；等待行情接入')]
+
+SOURCES=[
+ ('taiex_latest','台股加權指數・最新月日線','TW','https://www.twse.com.tw/indicesReport/MI_5MINS_HIST','api','','https://www.twse.com.tw/zh/trading/historical/mi-5min-hist.html',True),
+ ('twse_latest','上市全市場・最新收盤與成交額','TW','https://www.twse.com.tw/exchangeReport/MI_INDEX','api','','https://www.twse.com.tw/zh/trading/historical/mi-index.html',True),
+ ('tpex_latest','上櫃全市場・最新收盤與成交額','TW','https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes','api','','https://www.tpex.org.tw/openapi/',True),
+ ('twse_institutional','上市・三大法人個股籌碼','TW','https://www.twse.com.tw/fund/T86','api','','https://www.twse.com.tw/zh/trading/foreign/t86.html',True),
+ ('twse_institutional_summary','上市・三大法人買賣金額','TW','https://www.twse.com.tw/fund/BFI82U','api','','https://www.twse.com.tw/zh/trading/foreign/bfi82u.html',True),
+ ('tpex_institutional_summary','上櫃・三大法人買賣金額','TW','https://www.tpex.org.tw/openapi/v1/tpex_3insti_summary','api','','https://www.tpex.org.tw/openapi/',True),
+ ('taiex','台股加權指數・日線','TW','https://openapi.twse.com.tw/v1/indicesReport/MI_5MINS_HIST','api','','https://data.gov.tw/license',True),
+ ('taiex_stats','台股大盤・成交統計','TW','https://openapi.twse.com.tw/v1/exchangeReport/FMTQIK','api','','https://data.gov.tw/license',True),
+ ('twse_profile','上市公司・產業分類','TW','https://openapi.twse.com.tw/v1/opendata/t187ap03_L','api','','https://data.gov.tw/license',True),
+ ('tpex_profile','上櫃公司・產業分類','TW','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O','api','','https://www.tpex.org.tw/openapi/',True),
+ ('twse_bulk_history','上市全市場・歷史補抓','TW','https://www.twse.com.tw/exchangeReport/MI_INDEX','api','','https://www.twse.com.tw/zh/trading/historical/mi-index.html',True),
+ ('tpex_bulk_history','上櫃全市場・歷史補抓','TW','https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes','api','','https://www.tpex.org.tw/openapi/',True),
+ ('tpex_history','上櫃自選股・歷史日線','TW','https://www.tpex.org.tw/www/zh-tw/afterTrading/tradingStock','api','','https://www.tpex.org.tw/openapi/',True),
+ ('twse_history','證交所・免費歷史日線','TW','https://www.twse.com.tw/exchangeReport/STOCK_DAY','api','','https://www.twse.com.tw/zh/trading/historical/stock-day.html',True),
+ ('twse','證交所・上市日線','TW','https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL','api','','https://data.gov.tw/license',True),
+ ('tpex','櫃買中心・上櫃日線','TW','https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes','api','','https://www.tpex.org.tw/openapi/',True),
+ ('twse_calendar','台股開休市日曆','TW','https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule','api','','https://data.gov.tw/license',True),
+ ('twse_revenue','上市月營收','TW','https://openapi.twse.com.tw/v1/opendata/t187ap05_L','api','','https://data.gov.tw/license',True),
+ ('tpex_revenue','上櫃月營收','TW','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O','api','','https://www.tpex.org.tw/openapi/',True),
+ ('twse_announcements','上市重大訊息','TW','https://openapi.twse.com.tw/v1/opendata/t187ap04_L','api','','https://data.gov.tw/license',True),
+ ('tpex_announcements','上櫃重大訊息','TW','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O','api','','https://www.tpex.org.tw/openapi/',True),
+ ('finmind','FinMind・個股歷史','TW','https://api.finmindtrade.com/api/v4/data','api','FINMIND_TOKEN','https://finmind.github.io/Pricing/',True),
+ ('alpha_vantage','美股觀測・Alpha Vantage','US','https://www.alphavantage.co/query','api','ALPHA_VANTAGE_API_KEY','https://www.alphavantage.co/support/',True),
+ ('fred','FRED・總經序列','GLOBAL','https://api.stlouisfed.org/fred/series/observations','api','FRED_API_KEY','https://fred.stlouisfed.org/docs/api/terms_of_use.html',True),
+ ('fed_rss','Fed・貨幣政策','GLOBAL','https://www.federalreserve.gov/feeds/press_monetary.xml','rss','','https://www.federalreserve.gov/feeds/feeds.htm',True),
+ ('cna_finance','中央社・產經證券','NEWS','https://feeds.feedburner.com/rsscna/finance','rss','','https://www.cna.com.tw/about/rss.aspx',True),
+ ('cna_technology','中央社・科技','NEWS','https://feeds.feedburner.com/rsscna/technology','rss','','https://www.cna.com.tw/about/rss.aspx',True),
+ ('cna_world','中央社・國際','NEWS','https://feeds.feedburner.com/rsscna/intworld','rss','','https://www.cna.com.tw/about/rss.aspx',True),
+ ('gdelt','GDELT・全球事件','GLOBAL','https://api.gdeltproject.org/api/v2/doc/doc','api','','https://www.gdeltproject.org/',False),
+ ('sec','SEC・公司申報','US','https://data.sec.gov/submissions/CIK0001045810.json','api','SEC_USER_AGENT','https://www.sec.gov/search-filings/edgar-application-programming-interfaces',False),
+ ('bls_calendar','BLS・經濟事件日曆','GLOBAL','https://www.bls.gov/schedule/','html','','https://www.bls.gov/developers/',False),
+ ('bea_calendar','BEA・經濟事件日曆','GLOBAL','https://www.bea.gov/news/schedule','html','','https://www.bea.gov/news/schedule',False),
+ ('tsmc_ir','台積電・季度結果','TW','https://investor.tsmc.com/english/quarterly-results','html','','https://investor.tsmc.com/',False),
+ ('twse_income','上市一般業・損益表','TW','https://openapi.twse.com.tw/v1/opendata/t187ap06_L_ci','api','','https://data.gov.tw/license',True),
+ ('twse_balance','上市一般業・資產負債表','TW','https://openapi.twse.com.tw/v1/opendata/t187ap07_L_ci','api','','https://data.gov.tw/license',True),
+ ('tpex_income','上櫃一般業・損益表','TW','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap06_O_ci','api','','https://www.tpex.org.tw/openapi/',True),
+ ('tpex_balance','上櫃一般業・資產負債表','TW','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap07_O_ci','api','','https://www.tpex.org.tw/openapi/',True),
+ ('tpex_institutional','上櫃・三大法人','TW','https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading','api','','https://www.tpex.org.tw/openapi/',True),
+]
+
+
+def seed(db):
+    for aid,name,desc in AGENTS:
+        if not db.get(Agent,aid):db.add(Agent(id=aid,name=name,description=desc,llm_enabled=False,config={'max_calls':4,'schedule':'依系統工作流','daily_budget':0}))
+    for sid,name,group,url,access,key,license_url,enabled in SOURCES:
+        config={'adapter':'rss' if access=='rss' else 'html' if access=='html' else sid}
+        if sid=='twse_history':config={'adapter':'twse_history','months':18,'hourly_limit':80,'codes':[]}
+        if sid in ('tpex_history','twse_bulk_history','tpex_bulk_history'):config={'adapter':sid,'hourly_limit':80}
+        if sid in ('twse_income','twse_balance','tpex_income','tpex_balance','tpex_institutional'):
+            config={'adapter':'json_facts','market':'TWSE' if sid.startswith('twse') else 'TPEX','dataset':'income_statement' if sid.endswith('income') else 'balance_sheet' if sid.endswith('balance') else 'institutional_flows','mapping':{'code':'公司代號' if sid.startswith('twse') else 'SecuritiesCompanyCode'}}
+        if not db.get(Source,sid):db.add(Source(id=sid,name=name,group=group,url=url,access=access,key_ref=key,license_url=license_url,enabled=enabled,config=config))
+    if not db.get(Budget,'global'):db.add(Budget(id='global',daily_limit=0,monthly_limit=0))
+    if not db.scalar(select(Provider.id).limit(1)):
+        for kind,url,key in [('ollama','http://127.0.0.1:11434',''),('gemini','https://generativelanguage.googleapis.com','GEMINI_API_KEY'),('openai','https://api.openai.com','OPENAI_API_KEY'),('claude','https://api.anthropic.com','ANTHROPIC_API_KEY')]:
+            db.add(Provider(name=kind.title(),kind=kind,base_url=url,key_ref=key,enabled=False,model='',is_free=kind=='ollama'))
+    if not db.scalar(select(WorkflowEvent.id).limit(1)):
+        all_sources=[x[0] for x in SOURCES if x[-1]]
+        for eid,name,desc,agents,ids in [
+            ('event-preopen','盤前市場與產業研究','美股收盤後補齊資料，結合台股與隔夜事件。',['A1','A2','A3','A4','A5','A6','A7'],all_sources),
+            ('event-postclose','台股盤後完整整理','收盤、產業交易熱度、法人籌碼與消息。',['A1','A3','A4','A5','A6','A7'],all_sources),
+            ('event-usclose','美股收盤資料更新','美股一般收盤後更新美股及總經，不發送通知。',['A2'],['alpha_vantage','fred','sec'])]:
+            db.add(WorkflowEvent(id=eid,name=name,description=desc,agent_ids=agents,source_ids=ids,config={'collection_minutes':5 if eid=='event-preopen' else 10,'delivery_minutes':25 if eid=='event-preopen' else 40,'deadline_minutes':35 if eid=='event-preopen' else 50,'agent_routes':{}}))
+        db.flush()
+    if not db.scalar(select(Schedule.id).limit(1)):
+        for eid,name,time,weekdays,trade,config in [
+            ('event-preopen','每日盤前整理','05:05',[0,1,2,3,4],True,{}),
+            ('event-postclose','每日盤後整理','17:50',[0,1,2,3,4],True,{}),
+        ]:
+            if db.get(WorkflowEvent,eid):db.add(Schedule(name=name,event_id=eid,time=time,weekdays=weekdays,trading_days_only=trade,action='event',source_ids=[],config=config))
+
+
+def seed_demo(db):
+    from .schemas import MarketQuoteInput
+    from .market import ingest_quote
+    today=now().astimezone(ZoneInfo('Asia/Taipei')).date()
+    days=[]
+    d=today-timedelta(days=540)
+    while d<today:
+        if d.weekday()<5:days.append(d)
+        d+=timedelta(days=1)
+    count=0
+    for n,(code,name,start) in enumerate([('2330','台積電・示範',580),('2317','鴻海・示範',140),('2454','聯發科・示範',900),('2308','台達電・示範',300)]):
+        iid=upsert_instrument(db,code,name,'DEMO',watched=True)
+        rng=random.Random(42+n)
+        last=start
+        for i,day in enumerate(days):
+            op=max(5,last*(1+rng.gauss(0,.004)))
+            cl=max(5,op*(1+.001+math.sin(i/18+n)*.008+rng.gauss(0,.008)))
+            hi=max(op,cl)*(1+rng.random()*.015)
+            lo=min(op,cl)*(1-rng.random()*.015)
+            count+=save_bar(db,iid,day,round(op,2),round(hi,2),round(lo,2),round(cl,2),rng.randint(5_000_000,60_000_000),'demo')
+            last=cl
+        fact={'verified':True,'scope':'synthetic data only, no real corporate events'}
+        db.execute(__import__('sqlalchemy').dialects.postgresql.insert(Fact).values(instrument_id=iid,dataset='corporate_event_coverage',source='demo',digest=digest([iid,fact]),payload=fact).on_conflict_do_nothing())
+        ingest_quote(db,MarketQuoteInput(instrument_id=iid,source='synthetic-demo',mode='replay',last_price=round(last,2),event_time=now(),price_time=now(),bids=[{'price':round(last-(i+1)*.5,2),'volume':rng.randint(100,1500)} for i in range(5)],asks=[{'price':round(last+(i+1)*.5,2),'volume':rng.randint(100,1500)} for i in range(5)],volume_unit='lots'))
+    return count

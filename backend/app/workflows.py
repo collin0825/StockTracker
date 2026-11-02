@@ -1,0 +1,351 @@
+import math
+from datetime import datetime,timedelta,timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+from sqlalchemy import select,func
+from sqlalchemy.dialects.postgresql import insert
+from .config import settings
+from .db import transaction,now
+from .models import Job,Agent,Source,Bar,Fact,Instrument,Report,Outbox,Backtest,TradingDay,PaperAccount,PaperOrder,Position,CashEntry,AlertRule,Alert,Event
+from .data import public,json_value,latest_bars,research,screener,digest,number
+from .connectors import sync_source,client,save_fact,api_key,config_adapter
+from .schemas import BacktestRequest
+from .engine import run_backtest,execution_price,commission
+from .llm import analyze
+from .llm_routing import analyze_routed,RouteFailed
+from .runtime import llm_flags
+from .telegram import configuration as telegram_configuration
+
+
+def enqueue(db,kind,payload=None,queue=None,dedup_key=None,priority=50,deadline=None):
+    if dedup_key:
+        existing=db.scalar(select(Job).where(Job.dedup_key==dedup_key))
+        if existing:return existing
+    queue=queue or ('backtest' if kind=='backtest' else 'data' if kind=='source_sync' else 'monitor' if kind=='monitor_quote' else 'research')
+    job=Job(kind=kind,queue=queue,payload=json_value(payload or {}),dedup_key=dedup_key,priority=priority,deadline_at=deadline)
+    db.add(job)
+    db.flush()
+    return job
+
+
+def is_trading_day(db,day):
+    override=db.get(TradingDay,day)
+    return override.is_open if override else day.weekday()<5
+
+
+def quality(db,cutoff=None):
+    cutoff=cutoff or now()
+    local=cutoff.astimezone(ZoneInfo('Asia/Taipei'))
+    expected=local.date()
+    if local.hour<14:expected-=timedelta(days=1)
+    while not is_trading_day(db,expected):expected-=timedelta(days=1)
+    rows=db.execute(select(Bar.source,func.max(Bar.date),func.count()).where(Bar.ingested_at<=cutoff).group_by(Bar.source)).all()
+    sources=[{'source':s,'latest_date':d.isoformat(),'rows':n,'stale':d<expected} for s,d,n in rows]
+    issues=[]
+    for key in ['twse','tpex']:
+        candidates=[x for x in sources if x['source'] in (key,key+'_latest')]
+        item=max(candidates,key=lambda x:x['latest_date']) if candidates else None
+        if not item:issues.append(f'{key} 尚無行情')
+        elif item['stale']:issues.append(f'{key} 行情尚未到 {expected}')
+    years=db.scalars(select(Fact).where(Fact.dataset=='calendar_coverage').order_by(Fact.ingested_at.desc()).limit(1)).first()
+    if not years or local.year not in years.payload.get('years',[]):issues.append('交易日曆未覆蓋本年度，暫以星期與手動例外判斷')
+    return {'as_of':cutoff.isoformat(),'expected_tw_session':expected.isoformat(),'sources':sources,'issues':issues,'status':'partial' if issues else 'ok'}
+
+
+def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_only=False,label=None,route=None):
+    from .research_context import ordered_watchlist,industry_map,industry
+    from .sector_analysis import market_industries
+    existing=db.get(Report,job_id)
+    if existing:return existing
+    cutoff=cutoff or now();health=quality(db,cutoff);items=[]
+    watched=ordered_watchlist(db);industries=industry_map(db,cutoff);groups={};snapshots=[];watch_series=[]
+    analysis=market_industries(db,cutoff)
+    title=(label or '台股研究')+'・'+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%m/%d')
+    lines=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源與規則摘要','','【整體市場・大盤】']
+    index=latest_bars(db,'TWSE:TAIEX',cutoff)
+    if index:
+        bar=index[-1];delta=bar['close']/index[-2]['close']-1 if len(index)>1 else None
+        lines.append(f'加權指數｜{bar["date"]} 收 {bar["close"]:,.2f} 點'+(f'｜{delta:+.2%}' if delta is not None else ''))
+        items.append({'id':'market:'+bar['digest'][:16],'type':'market','source':bar['source'],'content':bar})
+    else:lines.append('加權指數尚無資料，不以個股或示範價格代替。')
+    coverage=analysis['coverage']
+    for amount in analysis.get('market_institutional_amounts',[]):
+        if amount['investor'] in ('合計','三大法人合計'):lines.append(amount['market']+' 三大法人｜'+amount['date']+f' 官方淨買賣 {amount["net_twd"]/1e8:+,.2f} 億元')
+    lines+=['全市場普通股有效樣本 '+str(coverage['priced'])+' 檔；法人同日資料 '+str(coverage['institutional'])+' 檔。',
+            '行情日期：'+'、'.join(k+' '+v for k,v in analysis['sessions'].items()),
+            '籌碼日期：'+('、'.join(k+' '+v for k,v in analysis['chip_sessions'].items()) or '尚未取得'),
+            '','【整體市場・產業籌碼與交易熱度】']
+    sectors=analysis['industries']
+    for row in sectors[:12]:
+        line='▸ '+row['industry']+f'｜{row["stocks"]} 檔'
+        if row['change'] is not None:line+=f'｜等權漲跌 {row["change"]:+.2%}'
+        if row['turnover_twd'] is not None:line+=f'｜成交 {row["turnover_twd"]/1e8:,.1f} 億元（{row["turnover_share"]:.1%}）'
+        if row['institutional_net_estimate_twd'] is not None:line+=f'｜法人淨額估算 {row["institutional_net_estimate_twd"]/1e8:+,.1f} 億元'
+        else:line+='｜法人同日數據待補'
+        lines.append(line)
+    if not sectors:lines.append('全市場行情尚未到齊；分析不依賴自選股，來源補齊後即可顯示。')
+    lines+=['產業漲跌為普通股等權樣本平均；成交額是交易熱度。法人淨額以淨買賣股數乘同日收盤價估算，非實際成交金額。']
+    lines+=['','【美股與總經】'];us_count=0;macro_count=0
+    for inst in db.scalars(select(Instrument).where(Instrument.market=='US').order_by(Instrument.code)):
+        bars=latest_bars(db,inst.id,cutoff)
+        if not bars:continue
+        last=bars[-1];change=last['close']/bars[-2]['close']-1 if len(bars)>1 else None
+        lines.append(inst.code+'｜美股交易日 '+last['date']+f' 收 {last["close"]:,.2f}'+(f'（{change:+.2%}）' if change is not None else ''))
+        items.append({'id':'us:'+inst.code+':'+last['digest'][:10],'type':'us_market','content':last});us_count+=1
+    if not us_count:lines.append('美股日線尚未取得；可提供免費 Alpha Vantage Key 補上，不以模型猜測昨夜收盤。')
+    macro={}
+    for fact in db.scalars(select(Fact).where(Fact.dataset.like('macro:%'),Fact.ingested_at<=cutoff).order_by(Fact.ingested_at,Fact.id)):macro[fact.dataset]=fact
+    for name,fact in macro.items():
+        value=next((x for x in fact.payload.get('observations',[]) if number(x.get('value')) is not None and x.get('date','')<=cutoff.date().isoformat()),None)
+        if value:
+            lines.append(name.removeprefix('macro:')+'｜'+value['date']+'｜'+str(value['value']))
+            items.append({'id':'macro:'+name,'type':'macro','source':fact.source,'content':value});macro_count+=1
+    if not macro_count:lines.append('FRED 總經序列尚未取得，免費 API Key 可在資料來源管理保存。')
+    selected_sectors=[]
+    for row in sectors[:4]+sorted([x for x in sectors if x['change'] is not None],key=lambda x:x['change'])[:2]+sorted([x for x in sectors if x['change'] is not None],key=lambda x:x['change'],reverse=True)[:2]:
+        if row['industry'] not in selected_sectors:
+            selected_sectors.append(row['industry']);items.append({'id':'sector:'+digest(row['industry'])[:12],'type':'industry','content':{k:v for k,v in row.items() if k not in ('news',)}})
+    lines+=['','【我的自選股】']
+    for inst in watched:
+        bars=latest_bars(db,inst.id,cutoff);sector=industry(inst,industries)
+        data={'instrument':public(inst),'industry':sector,'bars_available':len(bars),'date':bars[-1]['date'] if bars else None,'close':bars[-1]['close'] if bars else None,'change':bars[-1]['close']/bars[-2]['close']-1 if len(bars)>1 else None}
+        snapshots.append(data);groups.setdefault(sector,[]).append(data)
+        if bars:
+            items.append({'id':'watch:'+inst.code+':'+bars[-1]['digest'][:12],'type':'watch','content':data})
+            if len(watch_series)<4:watch_series.append({'name':inst.code+' '+inst.name,'bars':bars[-60:]})
+    for sector,rows in groups.items():
+        lines.append('▸ '+sector+f'｜自選 {len(rows)} 檔')
+        for x in rows:lines.append('  • '+x['instrument']['code']+' '+x['instrument']['name']+(f'｜{x["date"]} 收 {x["close"]:,.2f}'+(f'（{x["change"]:+.2%}）' if x['change'] is not None else '') if x['close'] is not None else '｜等待歷史資料'))
+    if not watched:lines.append('尚未加入自選股；上方整體產業分析仍照常產生。加入後自動安排三年歷史。')
+    lines+=['','【產業與全球消息】'];event_groups={}
+    for event in analysis['events']:
+        category=event['industries'][0];event_groups.setdefault(category,[]).append(event)
+        if len([x for x in items if x.get('type')=='news'])<12:items.append({**event,'type':'news'})
+    for category,entries in event_groups.items():
+        lines.append('▸ '+category)
+        for event in entries[:3]:lines+=['  • '+event['title'],event['url']]
+    if not analysis['events']:lines.append('尚無已收集事件，不能視為沒有新消息。')
+    lines+=['','【資料來源與完整性】']
+    lines+=['• '+x for x in health['issues']] or ['• 台股日線與交易日曆已更新。']
+    sources=list(db.scalars(select(Source).where(Source.enabled.is_(True))))
+    missing=[s.name for s in sources if s.key_ref and not api_key(s.key_ref)]
+    if missing:lines.append('• 選配來源尚未提供金鑰：'+'、'.join(missing))
+    lines+=['• '+x for x in analysis['methodology']]
+    lines.append('• 原始價格未還原權息；股價為已入庫收盤／歷史資料，非即時盤勢。')
+    llm_result=None;route_attempts=[]
+    if (llm_flags(db)['enabled'] or local_only or route) and not force_rules:
+        try:
+            llm_result,route_attempts=analyze_routed('A6',{'items':items},route=route,provider_id=provider_id,local_only=local_only)
+            used_local=route_attempts[-1]['location']=='local' if route_attempts else local_only
+            lines[2]='模式：'+('地端模型研判' if used_local else '雲端模型研判')
+            lines+=['','【AI 綜合研判】',llm_result['summary']]
+            for finding in llm_result['observations']:lines+=['▸ '+finding['topic']+'：'+finding['summary'],'反向觀察：'+'；'.join(finding['counterpoints']),'失效條件：'+finding['invalidation']]
+            if llm_result['missing_data']:lines.append('待補資料：'+'；'.join(llm_result['missing_data']))
+        except ValueError as exc:
+            if isinstance(exc,RouteFailed):route_attempts=exc.attempts
+            lines[2]='模式：來源與規則摘要（AI 未通過驗證）'
+            lines.append('AI 未完成或輸出驗證失敗，已使用規則報告；詳細原因見模型用量。')
+    market_snapshot={k:v for k,v in analysis.items() if k!='stocks'}
+    chart_sectors=[{k:v for k,v in row.items() if k!='news'} for row in sectors]
+    source_snapshot=[{'id':s.id,'name':s.name,'url':s.url,'status':s.status,'last_success_at':s.last_success_at,'key_required':bool(s.key_ref)} for s in sources]
+    report=Report(id=job_id,title=title,cutoff=cutoff,status='ai_reviewed' if llm_result else 'rules_only',content='\n'.join(lines),
+        evidence=json_value({'quality':health,'items':items,'watchlist_snapshot':snapshots,'industries':groups,'market_analysis':market_snapshot,
+        'charts':{'index':index[-60:],'sectors':chart_sectors,'watchlist':watch_series},'source_snapshot':source_snapshot,'route':route,'route_attempts':route_attempts,'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
+    db.add(report);db.flush();return report
+
+
+def create_outbox(db,report):
+    existing=db.scalar(select(Outbox).where(Outbox.report_id==report.id))
+    if existing:return existing
+    parts=[]
+    text=report.content
+    while text:
+        if len(text)<=3500:parts.append(text);break
+        pos=text.rfind('\n',0,3500)
+        if pos<100:pos=3500
+        parts.append(text[:pos])
+        text=text[pos:].lstrip('\n')
+    if telegram_configuration(db).get('include_charts',True) and report.evidence.get('charts'):
+        parts.insert(0,{'type':'photo','report_id':report.id,'caption':report.title+'｜大盤、產業強弱、交易熱度及法人方向；方法與資料日期見報告。'})
+    box=Outbox(report_id=report.id,parts=parts)
+    db.add(box)
+    db.flush()
+    return box
+
+
+def send_outbox(box_id):
+    from .telegram import configuration,call
+    with transaction() as db:
+        config=configuration(db)
+        if not config['enabled']:raise ValueError('Telegram 發送已關閉，尚未發送訊息')
+        if not config['token'] or not config['chat_id']:raise ValueError('尚未設定 Telegram 金鑰或 chat ID')
+        box=db.scalar(select(Outbox).where(Outbox.id==box_id).with_for_update())
+        if box.status=='sent':return {'status':'sent','duplicate_skipped':True}
+        if box.status=='sending':raise ValueError('先前交付狀態未知，需人工核對，避免重複通知')
+        if now()-box.created_at>timedelta(minutes=30):raise ValueError('報告已過期，不再自動重送')
+        box.status='sending'
+        box.attempts+=1
+        parts=list(box.parts)
+        delivered=list(box.message_ids)
+    try:
+        for i,part in enumerate(parts):
+            if i<len(delivered):continue
+            if isinstance(part,dict) and part.get('type')=='photo':
+                from .report_charts import render_chart
+                with transaction() as db:
+                    report=db.get(Report,part['report_id'])
+                    if not report:raise ValueError('報告已依保存期限清理，無法寄出舊圖表')
+                    png=render_chart(report)
+                result=call(config['token'],'sendPhoto',{'chat_id':config['chat_id'],'caption':part['caption']},photo=png)
+            else:result=call(config['token'],'sendMessage',{'chat_id':config['chat_id'],'text':part,'link_preview_options':{'is_disabled':True}})
+            delivered.append(result['message_id'])
+            with transaction() as db:db.get(Outbox,box_id).message_ids=list(delivered)
+        with transaction() as db:db.get(Outbox,box_id).status='sent'
+        return {'status':'sent','parts':len(delivered)}
+    except Exception:
+        with transaction() as db:
+            box=db.get(Outbox,box_id)
+            box.status='unknown'
+            box.error='外部交付未確認，請核對 Telegram，避免盲目重送。'
+        raise ValueError('Telegram 交付未確認；保留狀態待核對') from None
+
+
+def process_paper(db,account_id):
+    account=db.scalar(select(PaperAccount).where(PaperAccount.id==account_id).with_for_update())
+    if not account:raise ValueError('找不到模擬帳戶')
+    orders=db.scalars(select(PaperOrder).where(PaperOrder.account_id==account_id,PaperOrder.status=='pending').order_by(PaperOrder.submitted_at)).all()
+    filled=0
+    for order in orders:
+        inst=db.get(Instrument,order.instrument_id)
+        if inst.market not in ('TWSE','TPEX'):continue  # Demo never fills real forward accounts.
+        day=order.submitted_at.astimezone(ZoneInfo('Asia/Taipei')).date()
+        bar=next((b for b in latest_bars(db,order.instrument_id) if b['date']>day.isoformat()),None)
+        if not bar:continue
+        # Filled only after the next completed session's bar is ingested, never backfilled into the past.
+        price=Decimal(str(execution_price(bar['open'],order.side,10)))
+        if bar['high']==bar['low'] or not Decimal(str(bar['low']))<=price<=Decimal(str(bar['high'])):continue
+        if order.quantity>int(bar['volume']*.01):continue
+        notional=price*order.quantity
+        fee=Decimal(commission(float(notional),14.25))
+        tax=Decimal(math.ceil(float(notional)*.003)) if order.side=='sell' else Decimal(0)
+        position=db.scalar(select(Position).where(Position.account_id==account_id,Position.instrument_id==order.instrument_id).with_for_update())
+        if not position:
+            position=Position(account_id=account_id,instrument_id=order.instrument_id,quantity=0,cost=0)
+            db.add(position)
+        if order.side=='buy':
+            if account.cash<notional+fee:order.status='rejected';continue
+            amount=-notional-fee
+            position.quantity+=order.quantity
+            position.cost+=notional+fee
+        else:
+            if position.quantity<order.quantity:order.status='rejected';continue
+            position.cost-=position.cost*order.quantity/position.quantity
+            position.quantity-=order.quantity
+            amount=notional-fee-tax
+        account.cash+=amount
+        order.status='filled'
+        order.fill_price=price
+        order.fees=fee+tax
+        order.filled_at=datetime.fromisoformat(bar['date']).replace(hour=9,tzinfo=ZoneInfo('Asia/Taipei'))
+        db.add(CashEntry(account_id=account_id,order_id=order.id,amount=amount,kind=order.side))
+        filled+=1
+    return {'filled':filled,'waiting':sum(x.status=='pending' for x in orders)}
+
+
+def monitor_quote(db,payload):
+    stamp=datetime.fromisoformat(payload['event_time'])
+    if stamp.tzinfo is None:raise ValueError('行情時間必須帶時區')
+    if payload.get('mode')=='live':raise ValueError('正式行情 Connector 尚未接入；此版僅接受明示的重播輸入')
+    rules=db.scalars(select(AlertRule).where(AlertRule.instrument_id==payload['instrument_id'],AlertRule.enabled.is_(True)).with_for_update()).all()
+    triggered=[]
+    for rule in rules:
+        condition=Decimal(str(payload['price']))>=rule.price if rule.direction=='above' else Decimal(str(payload['price']))<=rule.price
+        cooldown=rule.last_trigger_at is None or now()-rule.last_trigger_at>=timedelta(minutes=rule.cooldown_minutes)
+        if condition and not rule.last_condition and cooldown:
+            alert=Alert(rule_id=rule.id,instrument_id=rule.instrument_id,payload={**payload,'label':'歷史／手動重播，不是真實即時盯盤'})
+            db.add(alert)
+            triggered.append(rule.id)
+            rule.last_trigger_at=now()
+        rule.last_condition=condition
+    return {'triggered':triggered,'mode':'replay','telegram_sent':False}
+
+
+def handle_job(db,job):
+    p=job.payload
+    if job.kind=='source_sync':return sync_source(db,p['source_id'],p)
+    if job.kind=='history_plan':
+        from .history import plan_history
+        return plan_history(db)
+    if job.kind=='retention_cleanup':
+        from .retention import cleanup
+        return cleanup(db)
+    if job.kind=='history_complete':
+        failures=[j.id for j in db.scalars(select(Job).where(Job.id.in_(p.get('dependencies',[])),Job.status!='succeeded'))]
+        return {'instrument_id':p['instrument_id'],'months':p['months'],'incomplete_jobs':failures,'message':'歷史補抓完成' if not failures else '部分歷史來源缺漏，請查看工作紀錄'}
+    if job.kind=='backtest':
+        existing=db.scalar(select(Backtest).where(Backtest.job_id==job.id))
+        if existing:return {'backtest_id':existing.id}
+        request=BacktestRequest.model_validate(p)
+        inst=db.get(Instrument,request.instrument_id)
+        if not inst or inst.kind!='stock' or inst.market not in ('TWSE','TPEX','DEMO'):raise ValueError('此版回測僅支援台股普通股及示範普通股')
+        coverage=db.scalar(select(Fact).where(Fact.instrument_id==inst.id,Fact.dataset=='corporate_event_coverage').order_by(Fact.ingested_at.desc()).limit(1))
+        result=run_backtest(latest_bars(db,inst.id),request.model_dump(mode='json'),event_coverage=bool(coverage and coverage.payload.get('verified')))
+        snapshot=result.pop('snapshot')
+        snapshot['source_configs']={sid:{'url':source.url,'config':{k:v for k,v in source.config.items() if not k.startswith('_')}} for sid in {b.get('source') for b in snapshot['bars']} if (source:=db.get(Source,sid))}
+        test=Backtest(job_id=job.id,instrument_id=inst.id,params=request.model_dump(mode='json'),result=result,data_snapshot=snapshot)
+        db.add(test)
+        db.flush()
+        return {'backtest_id':test.id}
+    if job.kind=='report':
+        report=build_report(db,job.id,datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else None,p.get('force_rules',False),p.get('provider_id'),p.get('local_only',False),label=p.get('report_label'),route=p.get('route'))
+        if p.get('send_after') and telegram_configuration(db)['enabled']:enqueue(db,'send_report',{'report_id':report.id},priority=0,deadline=job.deadline_at)
+        return {'report_id':report.id,'status':report.status}
+    if job.kind=='send_report':
+        rid=p.get('report_id')
+        if p.get('from_job'):
+            dependency=db.get(Job,p['from_job']);rid=dependency.result.get('report_id') if dependency else None
+        report=db.get(Report,rid) if rid else None
+        if not report and p.get('from_job'):report=build_report(db,job.id,force_rules=True,label='盤前／盤後備援研究')
+        if not report and p.get('latest_report_date'):
+            start=datetime.fromisoformat(p['latest_report_date']).replace(tzinfo=ZoneInfo('Asia/Taipei'))
+            report=db.scalar(select(Report).where(Report.cutoff>=start,Report.cutoff<start+timedelta(days=1)).order_by(Report.created_at.desc()).limit(1))
+        if not report:raise ValueError('找不到報告')
+        box=create_outbox(db,report)
+        return {'outbox_id':box.id,'delivery_pending':True}
+    if job.kind=='monitor_quote':return monitor_quote(db,p)
+    if job.kind=='event_digest':
+        cutoff=datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else now()
+        events=db.scalars(select(Event).where(Event.first_seen_at<=cutoff,(Event.published_at<=cutoff)|Event.published_at.is_(None)).order_by(Event.first_seen_at.desc()).limit(20)).all()
+        items=[{'id':x.id,'title':x.title,'summary':x.summary[:300],'source':x.source,'url':x.url} for x in events]
+        summary={'mode':'rules','input_cutoff':cutoff.isoformat(),'items':items,'note':'來源摘要；未執行 LLM'}
+        agent=db.get(Agent,'A3')
+        if (llm_flags(db)['enabled'] or p.get('local_only') or p.get('route')) and agent and agent.llm_enabled:
+            try:
+                result,attempts=analyze_routed('A3',{'items':items},route=p.get('route'),provider_id=p.get('provider_id'),local_only=p.get('local_only',False))
+                summary={'mode':'llm','input_cutoff':cutoff.isoformat(),'items':items,'analysis':result,'route_attempts':attempts}
+            except ValueError as exc:
+                summary['note']='模型未配置或驗證失敗，保留來源摘要'
+                if isinstance(exc,RouteFailed):summary['route_attempts']=exc.attempts
+        save_fact(db,'A3','global_event_digest',summary)
+        return {'mode':summary['mode'],'events':len(items),'dependencies':[x.id for x in db.scalars(select(Job).where(Job.id.in_(p.get('dependencies',[])))) if x.status!='succeeded']}
+    if job.kind=='paper_process':return process_paper(db,p['account_id'])
+    if job.kind=='agent_run':
+        agent=db.get(Agent,p['agent_id'])
+        if not agent or not agent.enabled:raise ValueError('Agent 已停用')
+        aid=agent.id
+        if 'collected_jobs' in p:
+            rows=list(db.scalars(select(Job).where(Job.id.in_(p['collected_jobs'])))) if p['collected_jobs'] else []
+            result={'jobs':p['collected_jobs'],'succeeded':sum(x.status=='succeeded' for x in rows),'partial':any(x.status!='succeeded' for x in rows)}
+        elif aid in ('A1','A2','A3'):
+            ids=[x.id for x in db.scalars(select(Source).where(Source.enabled.is_(True))) if config_adapter(x) not in ('twse_history','tpex_history','twse_bulk_history','tpex_bulk_history') and (not x.key_ref or api_key(x.key_ref)) and ((aid=='A1' and x.group=='TW') or (aid=='A2' and x.id in ('alpha_vantage','fred','sec')) or (aid=='A3' and x.access=='rss'))]
+            result={'jobs':[enqueue(db,'source_sync',{'source_id':sid}).id for sid in ids]}
+            if aid=='A1':result['history_plan_job']=enqueue(db,'history_plan',{},priority=30).id
+            if aid=='A3':result['digest_job']=enqueue(db,'event_digest',{'dependencies':result['jobs']}).id
+        elif aid=='A4':result=quality(db)
+        elif aid=='A5':result={'candidates':json_value(screener(db,watched_only=True)),'paper_accounts':[process_paper(db,a.id) for a in db.scalars(select(PaperAccount))]}
+        elif aid in ('A6','A7'):result={'report_id':build_report(db,job.id).id}
+        else:result={'status':'replay_ready','message':'監控引擎可重播，正式行情待接入'}
+        agent.last_run_at=now()
+        agent.last_status='ok'
+        return result
+    raise ValueError('未知工作類型')

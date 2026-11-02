@@ -1,0 +1,73 @@
+"""Expand one user schedule into an auditable A1–A8 dependency graph."""
+from datetime import datetime,timedelta
+from zoneinfo import ZoneInfo
+from sqlalchemy import select
+from .models import Agent,Source,WorkflowEvent
+from .workflows import enqueue
+from .connectors import config_adapter,api_key
+from .telegram import configuration
+
+HISTORY={'twse_history','tpex_history','twse_bulk_history','tpex_bulk_history'}
+
+
+def dispatch_event(db,schedule,stamp,manual=False,deliver=False):
+    from types import SimpleNamespace
+    event=db.get(WorkflowEvent,schedule.event_id)
+    if not event or not event.enabled:return []
+    local=stamp.astimezone(ZoneInfo(schedule.timezone));config=event.config
+    cutoff=local+timedelta(minutes=config.get('collection_minutes',10))
+    delivery=local+timedelta(minutes=config.get('delivery_minutes',40))
+    deadline=local+timedelta(minutes=config.get('deadline_minutes',50))
+    adapter=SimpleNamespace(id=schedule.id,name=event.name,timezone=schedule.timezone,time=schedule.time,source_ids=event.source_ids,
+        cutoff_time=cutoff.strftime('%H:%M'),deadline_time=deadline.strftime('%H:%M'),
+        config={**config,'agent_ids':event.agent_ids,'event_id':event.id,'delivery_time':delivery.strftime('%H:%M'),'report_label':event.name,
+            '_cutoff_at':cutoff.isoformat(),'_delivery_at':delivery.isoformat(),'_deadline_at':deadline.isoformat(),'_sources_explicit':True,'_manual_send':bool(manual and deliver)})
+    return dispatch_agents(db,adapter,stamp,manual)
+
+
+def dispatch_agents(db,schedule,stamp,manual=False):
+    local=stamp.astimezone(ZoneInfo(schedule.timezone));config=schedule.config
+    cutoff=datetime.combine(local.date(),datetime.min.time(),ZoneInfo(schedule.timezone)).replace(hour=int(schedule.cutoff_time[:2]),minute=int(schedule.cutoff_time[3:]))
+    deadline=cutoff.replace(hour=int(schedule.deadline_time[:2]),minute=int(schedule.deadline_time[3:]))
+    delivery=config.get('delivery_time','08:40')
+    send_time=cutoff.replace(hour=int(delivery[:2]),minute=int(delivery[3:]))
+    if config.get('_cutoff_at'):cutoff=datetime.fromisoformat(config['_cutoff_at']);deadline=datetime.fromisoformat(config['_deadline_at']);send_time=datetime.fromisoformat(config['_delivery_at'])
+    if manual:cutoff=stamp+timedelta(minutes=5);deadline=stamp+timedelta(minutes=15);send_time=stamp
+    occurrence=f'{schedule.id}:{local.date()}:{schedule.time}' if not manual else None
+    selected=set(config.get('agent_ids',[]));previous=[];created=[];report_job=None
+    if manual and not config.get('_manual_send'):selected.discard('A7')
+    sources=list(db.scalars(select(Source).where(Source.enabled.is_(True))))
+    if schedule.source_ids or config.get('_sources_explicit'):sources=[s for s in sources if s.id in schedule.source_ids]
+    def add(kind,payload,aid,when=None):
+        payload={'scheduled_agent':aid,'schedule_id':schedule.id,'event_id':config.get('event_id'),'allow_partial_after':cutoff.isoformat(),**payload}
+        key=occurrence+':'+aid+':'+kind+':'+str(payload.get('source_id','')) if occurrence else None
+        job=enqueue(db,kind,payload,queue='monitor' if kind=='send_report' else None,dedup_key=key,priority=10,deadline=deadline if aid not in ('A1','A2') else None)
+        if when and job.status=='pending':job.scheduled_at=when
+        created.append(job.id);return job
+    for aid in ['A1','A2','A3','A4','A5','A6','A7','A8']:
+        agent=db.get(Agent,aid)
+        if aid not in selected or not agent or not agent.enabled:continue
+        if aid in ('A1','A2','A3'):
+            collected=[]
+            if aid=='A1' and any(config_adapter(s) in HISTORY for s in sources):
+                add('history_plan',{},aid)
+            for source in sources:
+                adapter=config_adapter(source)
+                if adapter in HISTORY or (source.key_ref and not api_key(source.key_ref)):continue
+                matches=(aid=='A1' and source.group=='TW' and source.access=='api') or (aid=='A2' and (source.group=='US' or adapter in ('fred','alpha_vantage','sec'))) or (aid=='A3' and (source.access in ('rss','html') or adapter=='gdelt'))
+                if matches:collected.append(add('source_sync',{'source_id':source.id},aid).id)
+            deps=list(dict.fromkeys(previous+collected))
+            if aid=='A3':job=add('event_digest',{'dependencies':deps,'route':config.get('agent_routes',{}).get(aid)},aid,stamp if manual else cutoff)
+            else:job=add('agent_run',{'agent_id':aid,'collected_jobs':collected,'dependencies':deps},aid)
+            previous=list(dict.fromkeys(deps+[job.id]))
+        elif aid=='A6':
+            report_job=add('report',{'dependencies':previous,'cutoff':None if manual else cutoff.isoformat(),'route':config.get('agent_routes',{}).get('A6'),'report_label':config.get('report_label',schedule.name)},aid,stamp if manual else cutoff)
+            previous=previous+[report_job.id]
+        elif aid=='A7':
+            if not configuration(db)['enabled']:continue
+            job=add('send_report',{'dependencies':[report_job.id] if report_job else previous,'from_job':report_job.id if report_job else None,'latest_report_date':local.date().isoformat(),'allow_partial_after':(deadline-timedelta(seconds=30)).isoformat() if manual else send_time.isoformat()},aid,send_time)
+            previous=previous+[job.id]
+        else:
+            job=add('agent_run',{'agent_id':aid,'dependencies':previous},aid,stamp if manual else cutoff)
+            previous=previous+[job.id]
+    return created

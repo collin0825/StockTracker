@@ -1,0 +1,17 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+*.pyc
+runtime/
+*.log
+.DS_Store
+
+.env.*
+!.env.example
+*.sql
+
+# Generated personal report preview (reports remain in PostgreSQL)
+docs/screenshots/industry-report.png
