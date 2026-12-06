@@ -2,12 +2,12 @@
 from datetime import timedelta
 from sqlalchemy import select,func,delete,or_
 from .db import now
-from .models import AppSetting,Event,Fact,Report,Outbox
+from .models import AppSetting,Event,Fact,Report,Outbox,ScreeningRun,StrategySignal,SignalOutcome,StrategyDraft
 
 
 def policy(db):
     row=db.get(AppSetting,'retention')
-    return {'enabled':True,'news_days':180,'digest_days':30,'report_days':365,'cleanup_time':'03:20',**(row.value if row else {})}
+    return {'enabled':True,'news_days':180,'digest_days':30,'report_days':365,'screening_days':90,'signal_days':730,'cleanup_time':'03:20',**(row.value if row else {})}
 
 
 def candidates(db,stamp=None):
@@ -34,7 +34,13 @@ def cleanup(db):
     deliveries=db.execute(delete(Outbox).where(Outbox.report_id.in_(ids))).rowcount if ids else 0
     removed={'news':db.execute(delete(Event).where(events)).rowcount,'digests':db.execute(delete(Fact).where(digests)).rowcount,
         'reports':db.execute(delete(Report).where(Report.id.in_(ids))).rowcount if ids else 0,'delivery_copies':deliveries}
-    result={'at':now().isoformat(),'removed':removed,'message':'到期消息與報告已依保存規則清理'}
+    strategy_removed={}
+    strategy_removed['screening_runs']=db.execute(delete(ScreeningRun).where(ScreeningRun.created_at<now()-timedelta(days=p['screening_days']))).rowcount
+    strategy_removed['strategy_drafts']=db.execute(delete(StrategyDraft).where(StrategyDraft.created_at<now()-timedelta(days=p['screening_days']))).rowcount
+    expired_signals=select(StrategySignal.id).where(StrategySignal.created_at<now()-timedelta(days=p['signal_days']))
+    strategy_removed['signal_outcomes']=db.execute(delete(SignalOutcome).where(SignalOutcome.signal_id.in_(expired_signals))).rowcount
+    strategy_removed['signals']=db.execute(delete(StrategySignal).where(StrategySignal.created_at<now()-timedelta(days=p['signal_days']))).rowcount
+    result={'at':now().isoformat(),'removed':removed,'strategy_removed':strategy_removed,'message':'到期消息與報告已依保存規則清理'}
     row=db.get(AppSetting,'retention_last_run')
     if row:row.value=result
     else:db.add(AppSetting(key='retention_last_run',value=result))

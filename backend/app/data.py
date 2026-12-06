@@ -30,7 +30,9 @@ def json_value(value):
 
 
 def number(value, default=None):
-    try:return float(str(value).replace(',','').strip())
+    try:
+        result=float(str(value).replace(',','').strip())
+        return result if math.isfinite(result) else default
     except (ValueError,TypeError):return default
 
 

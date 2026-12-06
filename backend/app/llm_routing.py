@@ -15,8 +15,8 @@ def schedule_route(config):
     return {key:config.get(key) for key in ('llm_mode','local_provider_id','cloud_provider_id')}
 
 
-def analyze_routed(agent_id,evidence,route=None,provider_id=None,local_only=False,http=None):
-    if not route:return analyze(agent_id,evidence,http=http,provider_id=provider_id,local_only=local_only),[]
+def analyze_routed(agent_id,evidence,route=None,provider_id=None,local_only=False,http=None,**analysis_options):
+    if not route:return analyze(agent_id,evidence,http=http,provider_id=provider_id,local_only=local_only,**analysis_options),[]
     mode=route.get('llm_mode')
     if mode not in ('cloud_only','local_only','local_then_cloud'):raise ValueError('不支援的模型路由')
     targets=[]
@@ -29,7 +29,7 @@ def analyze_routed(agent_id,evidence,route=None,provider_id=None,local_only=Fals
                 provider=db.get(Provider,pid) if pid else None
                 if not provider:raise ValueError('尚未選擇'+('地端' if location=='local' else '雲端')+'模型')
                 if (provider.kind=='ollama')!=(location=='local'):raise ValueError('模型類型與指定路由不符')
-            result=analyze(agent_id,evidence,http=http,provider_id=pid,local_only=location=='local')
+            result=analyze(agent_id,evidence,http=http,provider_id=pid,local_only=location=='local',**analysis_options)
             attempts.append({'location':location,'provider_id':pid,'status':'ok'})
             return result,attempts
         except ValueError as exc:attempts.append({'location':location,'provider_id':pid,'status':'failed','reason':str(exc)})

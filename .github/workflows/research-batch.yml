@@ -1,0 +1,44 @@
+name: Optional research batch
+# Manual only. Requires a reachable persistent PostgreSQL database. This workflow
+# does not host the website, access LAN Ollama, or replace the local scheduler.
+on:
+  workflow_dispatch:
+    inputs:
+      event_id:
+        description: Existing event ID in the configured database
+        required: true
+        default: event-postclose
+      deliver:
+        description: Send the finished report to the configured Telegram recipient
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: research-batch
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
+      CREDENTIAL_ENCRYPTION_KEY: ${{ secrets.RESEARCH_CREDENTIAL_ENCRYPTION_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
+      ALPHA_VANTAGE_API_KEY: ${{ secrets.ALPHA_VANTAGE_API_KEY }}
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      EVENT_ID: ${{ inputs.event_id }}
+      SEND_REPORT: ${{ inputs.deliver }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check persistent database configuration
+        run: python -c "import os; assert os.getenv('DATABASE_URL'), 'Configure RESEARCH_DATABASE_URL before running this optional batch'"
+      - run: pip install -r backend/requirements.lock
+      - name: Run existing event through its configured sources and model routes
+        working-directory: backend
+        run: python -m app.batch event "$EVENT_ID"

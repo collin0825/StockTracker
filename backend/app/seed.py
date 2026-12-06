@@ -11,6 +11,7 @@ from .data import upsert_instrument,save_bar,digest
 AGENTS=[('A1','台股資料收集','行情、營收、財報、法人與交易日曆'),('A2','美股與總經','美股觀測、利率、匯率與原物料'),('A3','全球事件整理','RSS／公告去重及證據整理'),('A4','資料品質','價格、缺漏、延遲與來源完整度'),('A5','量化研究與風控','選股、回測與模擬帳務'),('A6','綜合研判','結合來源證據與反向觀察'),('A7','報告與通知','盤前規則報告與 Telegram Outbox'),('A8','盤中監控','條件觸發與去重；等待行情接入')]
 
 SOURCES=[
+ ('finmind_night','FinMind・台指期夜盤','TW','https://api.finmindtrade.com/api/v4/data','api','FINMIND_TOKEN','https://finmind.github.io/tutor/TaiwanMarket/Derivative/',False),
  ('taiex_latest','台股加權指數・最新月日線','TW','https://www.twse.com.tw/indicesReport/MI_5MINS_HIST','api','','https://www.twse.com.tw/zh/trading/historical/mi-5min-hist.html',True),
  ('twse_latest','上市全市場・最新收盤與成交額','TW','https://www.twse.com.tw/exchangeReport/MI_INDEX','api','','https://www.twse.com.tw/zh/trading/historical/mi-index.html',True),
  ('tpex_latest','上櫃全市場・最新收盤與成交額','TW','https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes','api','','https://www.tpex.org.tw/openapi/',True),
@@ -53,6 +54,8 @@ SOURCES=[
 
 
 def seed(db):
+    from .strategy_service import seed_strategies
+    seed_strategies(db)
     for aid,name,desc in AGENTS:
         if not db.get(Agent,aid):db.add(Agent(id=aid,name=name,description=desc,llm_enabled=False,config={'max_calls':4,'schedule':'依系統工作流','daily_budget':0}))
     for sid,name,group,url,access,key,license_url,enabled in SOURCES:

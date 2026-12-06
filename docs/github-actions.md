@@ -1,0 +1,45 @@
+# GitHub Actions 與本機服務
+
+本版提供兩個工作流程：
+
+| 工作流程 | 觸發 | 用途 |
+| --- | --- | --- |
+| `StockTracker checks` | main push、PR、手動 | PostgreSQL18遷移及獨立測試庫測試，Node24前端建置 |
+| `Optional research batch` | 僅手動 | 透過持久化資料庫執行指定事件，預設不寄送 |
+
+標準GitHub-hosted runner可執行批次與CI，不負責常駐網站或保存正式PostgreSQL。正式網頁、API、資料庫與每日05:30／18:30交付仍由原本Podman服務及資料庫中的排程管理。
+
+## 可選雲端批次
+
+手動工作流程需在GitHub Actions Secrets配置：
+
+- `RESEARCH_DATABASE_URL`：雲端runner可到達、經適當保護的持久化PostgreSQL。不要直接公開家中資料庫連接埠。
+- `RESEARCH_CREDENTIAL_ENCRYPTION_KEY`：對應該資料庫內加密憑證的主金鑰。
+- 可選 `GEMINI_API_KEY`、`FINMIND_TOKEN`、`ALPHA_VANTAGE_API_KEY`、`FRED_API_KEY`，也可沿用該資料庫已加密保存的金鑰。
+
+工作流程只使用資料庫中已存在且啟用的事件、來源與模型政策。不建立公開模型服務、不自動啟用雲端、不覆蓋前端排程。家中的區網Ollama預設無法由GitHub-hosted runner直接到達；若事件選只地端而無網路通道，推論會依既有政策降級。
+
+需要寄送時，手動啟動工作流程並明確勾選 `deliver`；Telegram的接收者與啟用狀態仍從該資料庫讀取。不要同時開啟相同事件的兩套自動寄送排程。
+
+本版沒有替使用者新增GitHub Secrets、架設遠端資料庫或安裝self-hosted runner。
+
+## 本機批次入口
+
+在後端環境或Podman容器使用：
+
+```bash
+python -m app.batch screen trend
+python -m app.batch outcomes
+python -m app.batch event event-postclose
+# 只有明確需要寄送時才加 --deliver
+```
+
+預設最多執行30分鐘；沿用資料庫中的背景工作、來源配額、模型上限與交付去重。失敗或逾時保留工作狀態，未知Telegram交付不盲目重送。
+
+若需self-hosted runner，建議使用隔離的私有執行repo及可信任分支；公開PR的程式檢查留在GitHub-hosted runner，不把不可信任程式帶進存有本機憑證的內網。
+
+## 費用與排程邊界
+
+公開repo的標準GitHub-hosted runner免費；私有repo依帳戶方案提供額度，資料庫／模型／額外儲存依供應商計費。Actions排程可能延遲，公開repo長期無活動可能停用排程，因此目前的固定交付時間繼續由本機排程負責。
+
+官方資料：[Runner](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)、[計費](https://docs.github.com/en/actions/concepts/billing-and-usage)、[排程](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)、[私有網路](https://docs.github.com/en/actions/concepts/runners/private-networking)、[自架安全](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)。

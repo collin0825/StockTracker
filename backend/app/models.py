@@ -21,6 +21,73 @@ class Instrument(Base):
     watched: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class Strategy(Base):
+    __tablename__ = 'strategies'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default='')
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    spec: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class StrategyVersion(Base):
+    __tablename__ = 'strategy_versions'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    strategy_id: Mapped[str] = mapped_column(ForeignKey('strategies.id'), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint('strategy_id','version'),)
+
+
+class ScreeningRun(Base):
+    __tablename__ = 'screening_runs'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    job_id: Mapped[str] = mapped_column(String(36), unique=True)
+    strategy_id: Mapped[str] = mapped_column(ForeignKey('strategies.id'), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    as_of: Mapped[date] = mapped_column(Date, index=True)
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+    result: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class StrategySignal(Base):
+    __tablename__ = 'strategy_signals'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    strategy_id: Mapped[str] = mapped_column(ForeignKey('strategies.id'), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    instrument_id: Mapped[str] = mapped_column(String(40), index=True)
+    signal_date: Mapped[date] = mapped_column(Date, index=True)
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint('strategy_id','version','instrument_id','signal_date'),)
+
+
+class SignalOutcome(Base):
+    __tablename__ = 'signal_outcomes'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    signal_id: Mapped[str] = mapped_column(ForeignKey('strategy_signals.id',ondelete='CASCADE'), index=True)
+    horizon: Mapped[int] = mapped_column(Integer)
+    engine_version: Mapped[str] = mapped_column(String(40), default='signal-next-open-1')
+    status: Mapped[str] = mapped_column(String(20), default='pending')
+    result: Mapped[dict] = mapped_column(JSONB, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint('signal_id','horizon','engine_version'),)
+
+
+class StrategyDraft(Base):
+    __tablename__ = 'strategy_drafts'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    prompt: Mapped[str] = mapped_column(Text)
+    result: Mapped[dict] = mapped_column(JSONB)
+    provider_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class Bar(Base):
     __tablename__ = 'daily_bar_versions'
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

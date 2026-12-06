@@ -45,7 +45,7 @@ def api_key(ref):
     return ''
 
 
-ADAPTERS=['twse_bulk_history','tpex_bulk_history','twse_latest','tpex_latest','twse_institutional','twse_institutional_summary','tpex_institutional_summary','tpex_history','taiex','taiex_latest','taiex_stats','twse_profile','tpex_profile','twse','tpex','twse_history','twse_calendar','twse_revenue','tpex_revenue','twse_announcements','tpex_announcements','finmind','alpha_vantage','fred','sec','gdelt','rss','html','json_bars','json_events','json_facts']
+ADAPTERS=['finmind_night','twse_bulk_history','tpex_bulk_history','twse_latest','tpex_latest','twse_institutional','twse_institutional_summary','tpex_institutional_summary','tpex_history','taiex','taiex_latest','taiex_stats','twse_profile','tpex_profile','twse','tpex','twse_history','twse_calendar','twse_revenue','tpex_revenue','twse_announcements','tpex_announcements','finmind','alpha_vantage','fred','sec','gdelt','rss','html','json_bars','json_events','json_facts']
 
 
 def validate_source_url(url,resolve=False):
@@ -90,7 +90,7 @@ def extract_path(value,path):
 
 
 def reserve_source_request(source_id):
-    limits={'alpha_vantage':(20,86400),'finmind':(300,3600),'fred':(60,3600),'sec':(30,3600),'gdelt':(8,3600)}
+    limits={'finmind_night':(20,3600),'alpha_vantage':(20,86400),'finmind':(300,3600),'fred':(60,3600),'sec':(30,3600),'gdelt':(8,3600)}
     with transaction() as db:
         source=db.scalar(select(Source).where(Source.id==source_id).with_for_update())
         if not source or not source.enabled:raise ValueError('資料來源已停用')
@@ -254,6 +254,17 @@ def sync_source(db,source_id,payload=None):
                     values=[number(row.get(k)) for k in ['open','max','min','close','Trading_Volume']]
                     if all(v is not None for v in values) and min(values[:4])>0:count+=save_bar(db,inst.id,parse_date(row['date']),*values,source_id)
                 else:count+=save_fact(db,source_id,dataset,row,inst.id)
+    elif adapter=='finmind_night':
+        start=(now().astimezone(ZoneInfo('Asia/Taipei')).date()-timedelta(days=10)).isoformat()
+        data=fetch(source,{'dataset':'TaiwanFuturesDaily','data_id':source.config.get('futures_id','TX'),'start_date':start,'token':api_key(source.key_ref)}).json()
+        if data.get('status')!=200:raise ValueError('夜盤來源未授權或額度不足；未自動改用付費來源')
+        rows=[r for r in data.get('data',[]) if r.get('trading_session')=='after_market' and str(r.get('contract_date','')).isdigit() and len(str(r.get('contract_date','')))==6]
+        if not rows:raise ValueError('尚無已發布的夜盤資料；不推估開盤方向')
+        latest=max(str(r['date']) for r in rows)
+        eligible=[r for r in rows if str(r['date'])==latest and str(r['contract_date'])>=latest[:7].replace('-','')]
+        if not eligible:raise ValueError('未取得有效近月夜盤合約')
+        selected=min(eligible,key=lambda r:str(r['contract_date']))
+        count+=save_fact(db,source_id,'night_session',{**selected,'date':latest,'attribution':'夜盤歸屬下一營業日；依來源實際發布時間，不保證05:30前可得'})
     elif adapter=='alpha_vantage':
         for symbol in payload.get('symbols',['SPY','QQQ','SMH','TSM','NVDA','AMD'])[:6]:
             if not re.fullmatch(r'[A-Z.]{1,12}',symbol):raise ValueError('不支援的美股代號')

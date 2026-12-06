@@ -132,6 +132,12 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
     if missing:lines.append('• 選配來源尚未提供金鑰：'+'、'.join(missing))
     lines+=['• '+x for x in analysis['methodology']]
     lines.append('• 原始價格未還原權息；股價為已入庫收盤／歷史資料，非即時盤勢。')
+    from .strategy_reports import report_section
+    strategy_lines,strategy_analysis,strategy_chart=report_section(db,cutoff)
+    lines+=strategy_lines
+    for group in strategy_analysis['strategies']:
+        for candidate in group['rows']:
+            items.append({'id':'candidate:'+group['strategy_id']+':'+candidate['instrument']['id'],'type':'strategy_candidate','content':{'strategy':group['name'],'instrument':candidate['instrument'],'industry':candidate['industry'],'score':candidate['score'],'reasons':candidate['reasons'],'missing':candidate['missing']}})
     llm_result=None;route_attempts=[]
     if (llm_flags(db)['enabled'] or local_only or route) and not force_rules:
         try:
@@ -150,7 +156,7 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
     source_snapshot=[{'id':s.id,'name':s.name,'url':s.url,'status':s.status,'last_success_at':s.last_success_at,'key_required':bool(s.key_ref)} for s in sources]
     report=Report(id=job_id,title=title,cutoff=cutoff,status='ai_reviewed' if llm_result else 'rules_only',content='\n'.join(lines),
         evidence=json_value({'quality':health,'items':items,'watchlist_snapshot':snapshots,'industries':groups,'market_analysis':market_snapshot,
-        'charts':{'index':index[-60:],'sectors':chart_sectors,'watchlist':watch_series},'source_snapshot':source_snapshot,'route':route,'route_attempts':route_attempts,'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
+        'strategy_analysis':strategy_analysis,'charts':{'strategy_candidates':strategy_chart,'index':index[-60:],'sectors':chart_sectors,'watchlist':watch_series},'source_snapshot':source_snapshot,'route':route,'route_attempts':route_attempts,'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
     db.add(report);db.flush();return report
 
 
@@ -272,6 +278,19 @@ def monitor_quote(db,payload):
 
 def handle_job(db,job):
     p=job.payload
+    if job.kind=='strategy_screen':
+        from .strategy_service import persist_screen
+        return persist_screen(db,job)
+    if job.kind=='strategy_backtest':
+        from .strategy_performance import strategy_backtest
+        return strategy_backtest(db,job)
+    if job.kind=='signal_outcomes':
+        from .strategy_performance import update_outcomes
+        return update_outcomes(db)
+    if job.kind=='strategy_draft':
+        from .strategy_api import create_draft
+        from .strategy_schema import DraftRequest
+        return create_draft(db,DraftRequest.model_validate(p))
     if job.kind=='source_sync':return sync_source(db,p['source_id'],p)
     if job.kind=='history_plan':
         from .history import plan_history
@@ -342,7 +361,14 @@ def handle_job(db,job):
             if aid=='A1':result['history_plan_job']=enqueue(db,'history_plan',{},priority=30).id
             if aid=='A3':result['digest_job']=enqueue(db,'event_digest',{'dependencies':result['jobs']}).id
         elif aid=='A4':result=quality(db)
-        elif aid=='A5':result={'candidates':json_value(screener(db,watched_only=True)),'paper_accounts':[process_paper(db,a.id) for a in db.scalars(select(PaperAccount))]}
+        elif aid=='A5':
+            from .strategy_service import persist_screen
+            from .strategy_performance import update_outcomes
+            from .models import Strategy
+            from types import SimpleNamespace
+            from uuid import uuid5,NAMESPACE_URL
+            runs=[persist_screen(db,SimpleNamespace(id=str(uuid5(NAMESPACE_URL,job.id+':'+s.id+':'+str(s.version))),payload={'strategy_snapshot':json_value(public(s)),'cutoff':p.get('cutoff')})) for s in db.scalars(select(Strategy).where(Strategy.enabled.is_(True)))]
+            result={'strategy_runs':runs,'outcomes':update_outcomes(db),'paper_accounts':[process_paper(db,a.id) for a in db.scalars(select(PaperAccount))]}
         elif aid in ('A6','A7'):result={'report_id':build_report(db,job.id).id}
         else:result={'status':'replay_ready','message':'監控引擎可重播，正式行情待接入'}
         agent.last_run_at=now()

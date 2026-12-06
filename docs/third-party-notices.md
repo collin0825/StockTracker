@@ -8,3 +8,13 @@ Licensed under Apache License 2.0. The application retains the chart attribution
 
 
 Noto Sans TC（Google Fonts）用於本機PNG圖表，採SIL Open Font License；完整授權見 backend/app/assets/OFL-NotoSansTC.txt。Matplotlib及其相依授權依各套件分發內容。
+
+
+## 策略研究參考專案
+
+此版參考下列MIT專案的策略配置、選股解釋與訊號追蹤設計，功能以本專案PostgreSQL及既有引擎重新實作，沒有引入原專案執行服務或資料庫。
+
+- [stock-strategies-only](https://github.com/kevin801221/stock-strategies-only)，參考提交 b1110f5b8cdfe3adbffb3c7556095ac3e49f213c，Copyright (c) 2026 Kevin Luo；授權全文：[MIT](licenses/stock-strategies-only-MIT.txt)。
+- [daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis)，參考提交 7630c4cd4953404e082ec04b5436327d96b1f343，Copyright (c) 2026 ZhuLinsen；授權全文：[MIT](licenses/daily_stock_analysis-MIT.txt)。
+
+資料來源、新聞與行情的授權及帳戶權限依原供應商另行處理。

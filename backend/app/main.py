@@ -51,6 +51,8 @@ async def lifespan(app):
 
 
 app=FastAPI(title='台股研究室 API',version='0.1.0',lifespan=lifespan,dependencies=[Depends(auth)])
+from .strategy_api import router as strategy_router
+app.include_router(strategy_router)
 app.add_middleware(CORSMiddleware,allow_origins=settings().cors_origins.split(','),allow_credentials=False,allow_methods=['GET','POST','PATCH','PUT','DELETE'],allow_headers=['Authorization','Content-Type','Idempotency-Key'])
 
 
@@ -283,8 +285,10 @@ def key_guide(db=Depends(get_db)):return free_key_guide(db)
 
 @app.get('/api/v1/screeners')
 def screeners(watched:bool=False,matched:bool=False,db=Depends(get_db)):
+    from .strategy_service import completed_session
     rows=screener(db,watched_only=watched)
-    return json_value([x for x in rows if x['matched'] or not matched])
+    day=completed_session(db)
+    return json_value([x for x in rows if str(x['date'])==str(day) and (x['matched'] or not matched)])
 
 
 @app.post('/api/v1/backtests',status_code=202)

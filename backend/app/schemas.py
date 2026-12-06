@@ -46,6 +46,8 @@ class RetentionInput(Strict):
     news_days: int = Field(180,ge=7,le=1095)
     digest_days: int = Field(30,ge=1,le=180)
     report_days: int = Field(365,ge=7,le=3650)
+    screening_days: int = Field(90,ge=7,le=1095)
+    signal_days: int = Field(730,ge=30,le=3650)
     cleanup_time: str = Field('03:20',pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
 
 

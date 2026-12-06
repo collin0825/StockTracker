@@ -60,7 +60,7 @@ def signal_series(bars, p):
     return signals
 
 
-def run_backtest(bars, params, *, event_coverage=False):
+def run_backtest(bars, params, *, event_coverage=False, signals=None):
     p = dict(params)
     if not event_coverage and not p.get('allow_unverified_events'):
         raise ValueError('公司事件完整性尚未驗證；請先補齊資料，或明確啟用「未驗證研究預覽」。')
@@ -73,7 +73,10 @@ def run_backtest(bars, params, *, event_coverage=False):
     start = next((i for i,b in enumerate(bars) if not p.get('start') or str(b['date']) >= str(p['start'])), len(bars))
     start = max(start, p['slow'])
     if start >= len(bars)-1: raise ValueError('指定期間沒有足夠的可交易資料')
-    signals = signal_series(bars,p)
+    if signals is not None:
+        signals=list(signals)[:len(bars)]
+        if len(signals)!=len(bars):raise ValueError('訊號數量必須對應日線')
+    else:signals = signal_series(bars,p)
     cash, shares, basis = float(p['initial_cash']), 0, 0.0
     equity, fills, skips = [], [], []
     lot, costs = p['lot_size'], 0.0

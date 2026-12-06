@@ -39,7 +39,7 @@ def dispatch_agents(db,schedule,stamp,manual=False):
     sources=list(db.scalars(select(Source).where(Source.enabled.is_(True))))
     if schedule.source_ids or config.get('_sources_explicit'):sources=[s for s in sources if s.id in schedule.source_ids]
     def add(kind,payload,aid,when=None):
-        payload={'scheduled_agent':aid,'schedule_id':schedule.id,'event_id':config.get('event_id'),'allow_partial_after':cutoff.isoformat(),**payload}
+        payload={'cutoff':None if manual else cutoff.isoformat(),'scheduled_agent':aid,'schedule_id':schedule.id,'event_id':config.get('event_id'),'allow_partial_after':cutoff.isoformat(),**payload}
         key=occurrence+':'+aid+':'+kind+':'+str(payload.get('source_id','')) if occurrence else None
         job=enqueue(db,kind,payload,queue='monitor' if kind=='send_report' else None,dedup_key=key,priority=10,deadline=deadline if aid not in ('A1','A2') else None)
         if when and job.status=='pending':job.scheduled_at=when

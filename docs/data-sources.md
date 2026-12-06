@@ -1,11 +1,12 @@
 # 內建資料來源清單
 
-更新：2026-12-06。以下由 `backend/app/seed.py` 的來源定義整理，共 38 個。預設啟停是全新安裝值；既有資料庫的設定及更新狀態請看前端管理頁。
+更新：2026-12-06。以下由 `backend/app/seed.py` 的來源定義整理，共 39 個。預設啟停是全新安裝值；既有資料庫的設定及更新狀態請看前端管理頁。
 
 已建置 Adapter 不等於來源目前可用、免費帳戶可取用所有資料，或資料已完整回補。需金鑰的來源可在前端加密保存，或以表列環境參照提供。
 
 | ID | 內容 | 端點 | 金鑰參照 | 初始啟用 |
 | --- | --- | --- | --- | --- |
+| `finmind_night` | FinMind・台指期夜盤 | [原始來源](https://api.finmindtrade.com/api/v4/data) | `FINMIND_TOKEN` | 否 |
 | `taiex_latest` | 台股加權指數・最新月日線 | [原始來源](https://www.twse.com.tw/indicesReport/MI_5MINS_HIST) | 無 | 是 |
 | `twse_latest` | 上市全市場・最新收盤與成交額 | [原始來源](https://www.twse.com.tw/exchangeReport/MI_INDEX) | 無 | 是 |
 | `tpex_latest` | 上櫃全市場・最新收盤與成交額 | [原始來源](https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes) | 無 | 是 |

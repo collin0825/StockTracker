@@ -18,7 +18,7 @@ def render_chart(report):
     charts=report.evidence.get('charts') or {}
     if not charts:raise ValueError('這份舊報告尚無圖表快照，請產生新版報告')
     with LOCK:
-        watch=charts.get('watchlist',[]);rows=3 if watch else 2
+        watch=charts.get('watchlist',[]);candidates=charts.get('strategy_candidates',[]);rows=3 if watch or candidates else 2
         fig=Figure(figsize=(16,6.3*rows),dpi=110,facecolor=BG);FigureCanvasAgg(fig)
         axes=fig.subplots(rows,2);flat=list(axes.flat)
         for ax in flat:
@@ -53,6 +53,9 @@ def render_chart(report):
                 if bars:ax.plot(range(len(bars)),[b['close']/bars[0]['close']*100 for b in bars],label=stock['name'],color=color,lw=1.8)
             ax.legend(prop=FONT,facecolor='#101823',labelcolor=FG,edgecolor=GRID)
             flat[5].axis('off');flat[5].text(.03,.65,'自選與整體產業分開觀察\n資料不足保留空值\n本圖非即時報價、非含息績效',fontproperties=FONT,color=FG,linespacing=2)
+        if candidates:
+            if not watch:flat[4].axis('off');flat[4].text(.05,.5,'版本策略候選\n詳細規則與缺漏見報告',fontproperties=FONT,color=FG)
+            flat[5].clear();flat[5].set_facecolor('#101823');flat[5].axis('on');flat[5].tick_params(colors=FG,labelsize=9);title(flat[5],'策略候選｜明列規則加權分，非勝率');horizontal(flat[5],candidates,'score');flat[5].set_xlim(0,100)
         fig.suptitle(report.title+'｜研究圖表',fontproperties=FONT,color=FG,x=.055,ha='left',y=.98,fontsize=21)
         sessions=report.evidence.get('market_analysis',{}).get('sessions',{})
         footer='資料日：'+' / '.join(k+' '+v for k,v in sessions.items())+'　｜來源與涵蓋率見報告；不以缺值當作零。'
