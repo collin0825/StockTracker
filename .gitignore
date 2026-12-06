@@ -8,6 +8,7 @@ dist/
 runtime/
 *.log
 .DS_Store
+._*
 
 .env.*
 !.env.example

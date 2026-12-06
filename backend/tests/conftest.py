@@ -11,6 +11,7 @@ os.environ['DATABASE_URL']=url.render_as_string(hide_password=False)
 os.environ['LLM_ENABLED']='false'
 os.environ['TELEGRAM_ENABLED']='false'
 os.environ['APP_TOKEN']=''
+os.environ['OLLAMA_BASE_URL']=''
 
 from app.db import Base,engine,Session
 from app.seed import seed

@@ -1,10 +1,10 @@
-from .llm import validate_endpoint
+from .llm import effective_endpoint
 from .connectors import client,api_key
 from .credentials import validate_reference
 
 
 def list_models(data):
-    base=validate_endpoint(data.kind,data.base_url)
+    base=effective_endpoint(data.kind,data.base_url)
     if data.key_ref:validate_reference(data.key_ref)
     key=data.api_key.strip() or api_key(data.key_ref)
     headers={'Content-Type':'application/json'}

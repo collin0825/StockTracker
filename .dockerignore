@@ -4,5 +4,8 @@
 **/.pytest_cache
 frontend/dist
 .env
+.env.*
+!.env.example
+**/._*
 runtime
 .git

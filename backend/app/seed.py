@@ -4,6 +4,7 @@ from datetime import date,timedelta
 from sqlalchemy import select
 from .models import Agent,Source,Provider,Budget,Instrument,Fact,Schedule,WorkflowEvent
 from .db import now
+from .config import settings
 from zoneinfo import ZoneInfo
 from .data import upsert_instrument,save_bar,digest
 
@@ -63,7 +64,7 @@ def seed(db):
         if not db.get(Source,sid):db.add(Source(id=sid,name=name,group=group,url=url,access=access,key_ref=key,license_url=license_url,enabled=enabled,config=config))
     if not db.get(Budget,'global'):db.add(Budget(id='global',daily_limit=0,monthly_limit=0))
     if not db.scalar(select(Provider.id).limit(1)):
-        for kind,url,key in [('ollama','http://127.0.0.1:11434',''),('gemini','https://generativelanguage.googleapis.com','GEMINI_API_KEY'),('openai','https://api.openai.com','OPENAI_API_KEY'),('claude','https://api.anthropic.com','ANTHROPIC_API_KEY')]:
+        for kind,url,key in [('ollama',settings().ollama_base_url.strip() or 'http://127.0.0.1:11434',''),('gemini','https://generativelanguage.googleapis.com','GEMINI_API_KEY'),('openai','https://api.openai.com','OPENAI_API_KEY'),('claude','https://api.anthropic.com','ANTHROPIC_API_KEY')]:
             db.add(Provider(name=kind.title(),kind=kind,base_url=url,key_ref=key,enabled=False,model='',is_free=kind=='ollama'))
     if not db.scalar(select(WorkflowEvent.id).limit(1)):
         all_sources=[x[0] for x in SOURCES if x[-1]]

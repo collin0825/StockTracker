@@ -4,7 +4,7 @@
 
 ## 本機配置
 
-Ollama端點 http://192.168.10.161:11434 目前有gemma4:26b及qwen2.5-coder:14b；使用者選Gemma用於A3事件整理與A6綜合研判。資料取得、價格／指標、回測、帳務與通知由程式負責。
+Ollama主機由本機 `.env` 的 `OLLAMA_BASE_URL` 設定；不要將實際區網IP放入版控。既有Gemma配置供A3事件整理與A6綜合研判，新主機的模型清單需重新確認。資料取得、價格／指標、回測、帳務與通知由程式負責。
 
 Gemma已啟用Thinking，地端Output Token不限制，送原生num_predict=-1；上下文16,384，服務逾時360秒。思考內容不保存全文或寄出，只記錄字數與實際Token／耗時。免費地端可選不限輸出，雲端仍有輸出及費用上限。[Ollama參數](https://docs.ollama.com/modelfile)
 

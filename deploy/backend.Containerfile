@@ -3,7 +3,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY backend/requirements.lock ./requirements.lock
 RUN pip install --no-cache-dir -r requirements.lock
-COPY backend/ ./
+COPY --chown=10001:10001 backend/ ./
 RUN useradd --create-home --uid 10001 research
 USER research
 EXPOSE 8000

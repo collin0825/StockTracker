@@ -21,7 +21,7 @@ from .schemas import BacktestRequest,ProviderInput,AgentPatch,AccountInput,Order
 from .data import public,json_value,research,screener,latest_bars
 from .workflows import enqueue,quality,process_paper,create_outbox
 from .seed import seed,seed_demo
-from .llm import validate_endpoint,build_request
+from .llm import validate_endpoint,build_request,effective_endpoint
 from .connectors import validate_source_url,ADAPTERS,config_adapter,api_key,save_fact
 from .scheduler import dispatch
 from .market import ingest_quote,quote_state
@@ -485,7 +485,7 @@ def source_sync(sid:str,db=Depends(get_db)):
 
 
 @app.get('/api/v1/llm/providers')
-def providers(db=Depends(get_db)):return json_value([{**public(x),'key_configured':not x.key_ref or bool(api_key(x.key_ref))} for x in db.scalars(select(Provider).order_by(Provider.kind,Provider.name))])
+def providers(db=Depends(get_db)):return json_value([{**public(x),'base_url':effective_endpoint(x.kind,x.base_url),'endpoint_from_env':x.kind=='ollama' and bool(settings().ollama_base_url.strip()),'key_configured':not x.key_ref or bool(api_key(x.key_ref))} for x in db.scalars(select(Provider).order_by(Provider.kind,Provider.name))])
 
 
 @app.post('/api/v1/llm/models')

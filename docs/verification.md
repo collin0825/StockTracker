@@ -1,6 +1,16 @@
 # 驗證紀錄
 
-更新：2026-11-02，Asia/Taipei。
+更新：2026-12-06，Asia/Taipei。
+
+## 本次搬移與環境覆寫驗證
+
+主專案已搬移至外接磁碟 `personal_training/AI/stock-research`，逐一核對全部101個既有追蹤檔案及本機環境檔一致，保留原有Git歷史與PostgreSQL named volume。遠端設定為使用者指定的StockTracker repository，SSH讀取成功。原內建硬碟路徑改為相容符號連結，舊目錄保留為日期標記的本機回復副本。八個長駐服務已從新目錄啟動，API與PostgreSQL健康檢查正常，首頁及API HTTP 200；前端實際顯示環境指定的模型端點。
+
+Linux容器完整63項測試通過，包含環境變數覆寫舊Ollama配置、同端點多模型、模型發現、前端API顯示實際端點、雲端不受影響及端點格式檢查；測試只用twstock_test。前端正式建置成功。ExFAT帶入的權限以Containerfile的COPY --chown修正，應用仍以非root使用者執行。
+
+新Ollama位址僅寫入未追蹤.env，.env.example不含實際IP。主機連線逾時、容器連線拒絕，尚未取得新主機模型清單或完成真實推論；不宣稱已接通。需確認模型主機有對區網監聽及開放服務埠。
+
+下方保留2026-11-02驗收紀錄，資料與模型結果為當時實測，不代表搬移當日最新市場資料。
 
 ## 部署與資料
 

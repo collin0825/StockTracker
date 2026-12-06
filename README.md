@@ -1,6 +1,6 @@
 # 台股研究室
 
-個人使用的台股研究與策略驗證工作台。前端使用 **Vite + React.js + Tailwind CSS**，後端使用 **FastAPI**，主資料庫為 **PostgreSQL**，以 **Podman／Compose** 自架。
+個人使用的台股研究與策略驗證工作台。主專案位於外接磁碟的 `personal_training/AI/stock-research`，服務仍在本機 Podman 執行。前端使用 **Vite + React.js + Tailwind CSS**，後端使用 **FastAPI**，主資料庫為 **PostgreSQL**，以 **Podman／Compose** 自架。
 
 ![研究總覽](docs/screenshots/overview.jpg)
 
@@ -20,10 +20,12 @@
 
 ## 啟動
 
-需要可運作的 Podman machine／Podman Engine 及 Compose provider。首次在此專案目錄執行：
+需要可運作的 Podman machine／Podman Engine 及 Compose provider。先確認外接磁碟已掛載，在此專案目錄執行：
 
 ```bash
+cd /Volumes/KINGSTON/personal_training/AI/stock-research
 python3 scripts/configure.py
+# 在 .env 填入 OLLAMA_BASE_URL 等本機設定後啟動
 podman compose up -d --build
 ```
 
@@ -60,22 +62,33 @@ PostgreSQL 使用 named volume，停止服務會保留資料。共有八個長�
 5. 編輯「排程管理」，確認整理時間、來源與盤前截止時間，再開啟自動排程。
 6. 到「Telegram 通知」保存 Bot Token、選擇 Chat ID、檢查連線；啟用發送後再測試。操作步驟見 [Telegram 接入](docs/telegram.md)。
 
-## 免費來源接入狀態
+## 已串接的資訊來源
 
-| 來源 | 費用／金鑰 | 目前狀態 |
+目前內建 **38 個來源設定**，可在「資料來源與網站」管理 URL、Adapter、金鑰、啟停與更新結果。下表描述程式已支援的內容；「已串接」不表示該來源此刻已更新或帳戶已有權限。最近成功時間、失敗原因與資料日期以管理頁為準。
+
+| 來源 | 取得的資訊 | 金鑰／接入狀態 |
 | --- | --- | --- |
-| TWSE／TPEx 日線、營收、一般業財報、公告、交易日曆 | 免費、免金鑰 | 已同步真實資料 |
-| TWSE／TPEx 月歷史及全市場每日歷史 | 免費、免金鑰 | 自選三年、其餘十八個月，背景分批補抓中 |
-| 加權指數、成交統計、上市櫃產業分類 | 免費、免金鑰 | 已同步真實資料；指數目前來源為近期日線 |
-| Fed、中央社 RSS | 免費、免金鑰 | 已取得真實政策／新聞標題、摘要及來源連結 |
-| FinMind | 免費層、需個人 Token | Adapter 已完成；請在來源編輯視窗加入 Token |
-| Alpha Vantage | 免費層、需個人 API Key | Adapter 已完成，限制 compact 日線及保守額度；尚無美股實價入庫 |
-| FRED API | 免費、需個人 API Key | Adapter 已完成；尚無相應總經序列入庫 |
-| GDELT、SEC、網站連結索引 | 免費／依來源使用條件 | 可管理，初始停用；SEC 需聯絡用 User-Agent |
+| TWSE 證交所官方 API／歷史資料介面 | 上市股票與 ETF 日線、OHLC、成交量、成交額 | 免金鑰；已串接最新收盤、OpenAPI 及歷史補抓 |
+| TPEx 櫃買中心官方 API／歷史資料介面 | 上櫃股票與 ETF 日線、成交量、成交額 | 免金鑰；已串接最新收盤及歷史補抓 |
+| TWSE 指數與成交統計 | 加權指數日線、大盤成交統計 | 免金鑰；OpenAPI 與最新月份來源並存 |
+| TWSE／TPEx 公司基本資料 | 公司名稱與產業分類 | 免金鑰；用於整體產業及自選股分析 |
+| TWSE／TPEx 三大法人 | 個股法人買賣超股數、全市場法人買賣金額 | 免金鑰；個股與大盤分開，失敗時保留缺漏狀態 |
+| TWSE／TPEx 公開資訊資料集 | 月營收、一般業損益表、一般業資產負債表、重大訊息 | 免金鑰；目前不宣稱涵蓋所有金融業財報格式 |
+| TWSE 開休市日曆 | 台股交易日與休市日 | 免金鑰；供排程及行情日期判斷 |
+| Fed RSS | 貨幣政策新聞標題、摘要與原始連結 | 免金鑰；已完成 RSS 接入 |
+| 中央社 RSS | 產經證券、科技、國際新聞標題、摘要與原始連結 | 免金鑰；已完成三個 RSS 接入 |
+| FinMind | 自選股歷史日線、可配置其他資料集 | `FINMIND_TOKEN`；Adapter 已完成，需自行提供 Token／核對資料集權限 |
+| Alpha Vantage | SPY／QQQ／SMH 等可配置美股日線 | `ALPHA_VANTAGE_API_KEY`；Adapter 已完成，受免費帳戶額度限制，非即時行情 |
+| FRED | 美債利率、匯率等可配置總經時間序列 | `FRED_API_KEY`；Adapter 已完成，需自行提供 Key |
+| GDELT | 全球新聞事件搜尋 | Adapter 已完成，初始停用；實際可用性取決於來源 |
+| SEC EDGAR | 美股公司申報資料及文件索引 | 初始停用；需填具有效聯絡方式的 `SEC_USER_AGENT` |
+| BLS／BEA／台積電 IR 網站 | 經濟發布日曆、財報頁面的連結發現與索引 | 可管理的 HTML 擷取；不是完整事件解析或新聞全文，需核對網站結構及使用條件 |
 
-完整端點、免費額度及候選 LLM 見 [產品規劃](docs/product-plan.md)。網站的 JavaScript 擷取與 Yahoo 內部介面尚未自動啟用。
+完整 **38 個來源 ID、URL、預設啟停及金鑰參照**見 [資料來源清單](docs/data-sources.md)；免費 Key 申請入口見 [免費 API 金鑰](docs/free-api-keys.md)。本次搬移沿用既有 PostgreSQL 資料，不會重建行情或憑證。
 
-個股研究支援上市四碼 ETF 歷史補抓，0050 已實際補入 341 根日線。資料永久保留，補抓範圍不是保存期限；容量可在「資料庫與保存」頁量測。完整估算見 [資料保存與容量規劃](docs/storage-capacity.md)。
+自選股歷史回補範圍為三年，其餘股票／ETF 為十八個月，分批執行並遵守來源額度。這是抓取範圍，已入庫日線永久保留；不代表所有個股的回補都已完成。容量估算見 [資料保存與容量規劃](docs/storage-capacity.md)。
+
+目前未接外部券商即時報價／五檔，也未啟用 Yahoo 內部介面或需執行 JavaScript 的網站爬蟲。美股與總經的付費／免費帳戶額度由各供應商決定。
 
 ## 管理 API 與爬蟲網站
 
@@ -122,7 +135,7 @@ FinMind 預設取得自選股原始日線。複製該來源後，可在設定指
 5. 付費模型另需明確允許付費、正確價格表及足夠預算。勾選免費不會改變供應商帳戶的計費方案。
 6. 完成後可在總覽／報告按「手動整理一次」，追蹤收集、事件整理及報告進度；此按鈕不自動寄 Telegram。
 
-此機已選地端 `gemma4:26b`，A3 可整理事件，指定排程也可讓 A6 產生草稿。價格、均線、回測、帳務與風控維持由程式計算。Gemini Key 已由使用者保存、模型仍待使用者啟用；沒有自動執行雲端推論或手動研究整理。
+既有地端配置保留 `gemma4:26b`，A3 整理事件、A6 產生質性研究結論；新主機必須先安裝相同模型或在前端改選實際可用模型。價格、均線、回測、帳務與風控由程式計算。雲端配置與既有金鑰沿用資料庫，這次搬移不開啟雲端推論。
 
 Gemini 建立金鑰、免費方案與本機評估見 [模型接入與分工](docs/model-routing.md)。原生契約、限額及降級見 [LLM 介面](docs/llm-adapters.md)。
 
@@ -153,11 +166,37 @@ A3、A6 可各別選：只雲端、只地端、地端失敗後指定雲端備援
 
 新聞與公告摘要180天、事件整理及網站索引30天、報告與通知文字副本365天，均可管理。日線、財報、法人結構化數據及回測不因消息清理刪除；Telegram端已發訊息與既有備份另行保留。詳見 [資料保存](docs/storage-capacity.md)。
 
-## 主專案與 Git
+## 地端模型與環境設定
 
-主程式位於 `/Users/collin/Desktop/Projects/stock-research`，使用本機 Git `main` 分支。原 Codex outputs 路徑保留符號連結，避免既有連結與本機環境失效。沒有新增遠端或自動推送。
+在專案根目錄的 **`.env`** 設定 `OLLAMA_BASE_URL`，值是你的 Ollama 服務完整 URL（協定、主機與連接埠）。實際區網 IP 僅存於本機 `.env`，不寫進程式或 Git；`.env.example` 只保留空白欄位。
 
-`.env`、金鑰、node_modules、.venv、建置與快取不納入版本控制。PostgreSQL 使用同一個 Podman named volume，搬移程式目錄不搬移或重建資料庫。
+- 設定此變數後，**所有 Ollama 配置**的模型清單查詢與推論都使用該端點；模型名稱、Thinking、Token 與配額仍逐一配置。
+- 前端顯示實際生效端點及「由環境管理」提示，已有資料庫中的舊 IP 不會使推論連到舊主機。
+- 留空時使用各模型原本的資料庫端點，因此也可改回逐一管理不同模型主機。
+- 此覆寫僅影響 Ollama；Gemini、OpenAI、Claude 保持自己的端點與金鑰。
+- Ollama 在其他機器時，要對區網提供服務並開放實際使用的埠。容器裡的 `127.0.0.1` 代表容器自己。
+
+修改 `.env` 後，重新建立後端容器以載入環境；單純 `restart` 不會套用新環境：
+
+```bash
+podman compose up -d --force-recreate api worker-data worker-research worker-backtest worker-monitor scheduler
+```
+
+先在「模型與成本」讀取模型清單確認連通，再選擇可用模型。若端點無法連線，維持既有規則摘要／事件設定的備援政策，不會自行啟用雲端。
+
+## 專案位置與 Git
+
+主專案：`/Volumes/KINGSTON/personal_training/AI/stock-research`，Git 分支 `main`，保留原始提交歷史；遠端為 [collin0825/StockTracker](https://github.com/collin0825/StockTracker)，使用既有 SSH 憑證推送。外接磁碟須掛載才能修改、建置或重新部署；PostgreSQL 仍保存在同名 Podman named volume，搬移程式不搬移或刪除資料庫。
+
+`.env`、所有 `.env.*`（僅 `.env.example` 例外）、金鑰、依賴目錄、建置產物、備份 SQL 與 macOS `._*` 檔案均不納入版本控制；Docker／Podman build context 同樣排除環境檔。Git 遠端狀態以以下指令核對：
+
+```bash
+git status
+git remote -v
+git log -1 --oneline
+```
+
+環境檔與 PostgreSQL 備份分開保管；不要把金鑰放在 `VITE_*`，這會打包到瀏覽器。外接磁碟為 ExFAT，檔案權限無法提供 APFS 同等隔離，請保管好磁碟及其備份。
 
 ## 即時股價與五檔
 

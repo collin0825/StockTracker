@@ -29,8 +29,14 @@ def validate_endpoint(kind,url):
     return url.rstrip('/')
 
 
+def effective_endpoint(kind,url):
+    """Keep deployment-specific Ollama hosts in the untracked environment."""
+    override=settings().ollama_base_url.strip() if kind=='ollama' else ''
+    return validate_endpoint(kind,override or url)
+
+
 def build_request(provider,system,user,key=''):
-    base=validate_endpoint(provider.kind,provider.base_url)
+    base=effective_endpoint(provider.kind,provider.base_url)
     model=provider.model
     if not model:raise ValueError('請先指定模型名稱')
     schema=ResearchOutput.model_json_schema()
