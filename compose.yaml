@@ -26,8 +26,11 @@ services:
       POSTGRES_DB: twstock
     ports: ["127.0.0.1:55432:5432"]
     volumes: ["database-vector:/var/lib/postgresql"]
+    # PostgreSQL as process 1 inherits what others leave behind in the container, such as a health check that was
+    # cut off on a busy machine. When such a stranger dies badly it assumes damage and restarts, dropping every connection.
+    init: true
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U twstock -d twstock"]
+      test: ["CMD", "pg_isready", "-U", "twstock", "-d", "twstock"]
       interval: 5s
       timeout: 3s
       retries: 20

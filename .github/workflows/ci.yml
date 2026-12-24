@@ -93,6 +93,7 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/v1/wealth/overview)" = 401
       - name: A shared ledger and a phone without a network, in a browser
         run: sh scripts/test-ui.sh
+        timeout-minutes: 12
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

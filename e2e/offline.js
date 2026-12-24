@@ -24,7 +24,7 @@ const type=async(who,amount)=>{for(const k of String(amount))await who.page.eval
 const click=(who,label,scope='dialog')=>who.press(label,scope)
 const shot=(who,name)=>who.page.screenshot({path:`${SHOTS}/${name}.png`})
 const wide=async(who,where)=>{if(await who.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1||[...document.querySelectorAll('dialog')].some(d=>d.scrollWidth>d.clientWidth+1)))problems.push(where+': wider than the screen')}
-const login=async(who,name,password)=>{await who.fill('.login input',name);await who.fill('.login input',password,1);await who.page.evaluate(()=>document.querySelector('.login form').requestSubmit());await who.page.waitForSelector('.app-shell');await who.page.waitForNetworkIdle({idleTime:300})}
+const login=async(who,name,password)=>{await who.fill('.login input',name);await who.fill('.login input',password,1);await who.page.evaluate(()=>document.querySelector('.login form').requestSubmit());await who.page.waitForSelector('.app-shell');await who.quiet()}
 
 try{
   // ---------- two people, each with an account of their own; `mine` looks at the ledger from another computer ----------

@@ -14,7 +14,7 @@ try{
   await anna.reload();await anna.open('ledger');check(!await anna.page.$('.space-bar'),'desk: no ledger switcher without a shared ledger')
   await anna.open('family');await anna.fill('main input[placeholder="例如 我們家"]','我們家');await anna.press('建立','main');await anna.sees('1 位成員 · 你是擁有者','made a household')
   await anna.press('邀請','main');await anna.press('產生連結','dialog');await anna.page.waitForSelector('dialog code');const link=await anna.text('dialog code');await anna.press('關閉','dialog')
-  await mei.page.goto('about:blank');await mei.page.goto(link,{waitUntil:'networkidle0'});check(!mei.page.url().includes('join_'),'phone: the secret left the address bar')
+  await mei.page.goto('about:blank');await mei.visit(link);check(!mei.page.url().includes('join_'),'phone: the secret left the address bar')
   await mei.fill('.login input','mei');await mei.fill('.login input','browser-test-Phone-1',1);await mei.page.evaluate(()=>document.querySelector('.login form').requestSubmit())
   await mei.sees(['我們家','記帳者','你的個人帳本不會因此被看到'],'the invitation explains itself','dialog');await mei.press('加入','dialog');await mei.sees('你是記帳者','joined','.space-bar')
 
@@ -29,7 +29,7 @@ try{
 
   // ---------- two people change the same thing ----------
   const food=(await anna.api('/ledger/categories'+at)).find(c=>c.name==='外食').id
-  await anna.page.evaluate(id=>{const s=[...document.querySelectorAll('table.tx-cards tr')].find(r=>r.innerText.includes('全聯')).querySelector('select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,id);s.dispatchEvent(new Event('change',{bubbles:true}))},food);await anna.page.waitForNetworkIdle({idleTime:250})
+  await anna.page.evaluate(id=>{const s=[...document.querySelectorAll('table.tx-cards tr')].find(r=>r.innerText.includes('全聯')).querySelector('select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,id);s.dispatchEvent(new Event('change',{bubbles:true}))},food);await anna.quiet()
   mei.expected=true;await mei.pressAt('全聯','刪除交易');await mei.sees('剛剛已經有人改過','an outdated page cannot overwrite','.toast');mei.expected=false
 
   // ---------- an account the member may not look into ----------

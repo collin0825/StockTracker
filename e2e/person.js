@@ -24,6 +24,10 @@ export async function person(name,width,{base=BASE,device}={}){
     if(r.status>=300)throw new Error(`${name} ${method} ${path}: ${r.status} ${JSON.stringify(r.body)}`)
     return r.body
   }
+  // Quiet is only a hint that a page is ready: on a busy machine the browser may never report it. The checks wait for what they need.
+  who.quiet=()=>page.waitForNetworkIdle({idleTime:250,timeout:5000}).catch(()=>{})
+  who.there=async()=>{await page.waitForSelector('.login form,.login-card h1,.app-shell');await who.quiet()}
+  who.visit=async address=>{await page.goto(address,{waitUntil:'load'});await who.there()}
   who.text=(sel='main')=>page.evaluate(s=>document.querySelector(s)?.innerText||'',sel)
   // Waits for what a person would wait for, instead of for a fixed time.
   who.until=async(test,what)=>{
@@ -32,22 +36,21 @@ export async function person(name,width,{base=BASE,device}={}){
   }
   who.sees=async(words,what,sel='main')=>check(await who.until(async()=>{const t=(await who.text(sel)).replace(/\s+/g,' ');return [].concat(words).every(w=>t.includes(w))}),`${name}: ${what}`)
   who.never=async(word,what,sel='main')=>check(!(await who.text(sel)).includes(word),`${name}: ${what}`)
-  who.open=async page_=>{who.at=page_;await page.evaluate(h=>{location.hash=h},page_);await page.waitForNetworkIdle({idleTime:250})}
-  who.reload=async()=>page.reload({waitUntil:'networkidle0'})
+  who.open=async page_=>{who.at=page_;await page.evaluate(h=>{location.hash=h},page_);await who.quiet()}
+  who.reload=async()=>{await page.reload({waitUntil:'load'});await who.there()}
   who.press=async(label,scope='body')=>{
     const found=()=>page.evaluate((l,s)=>{const b=[...document.querySelectorAll(s+' button')].find(x=>!x.disabled&&(x.innerText.trim()===l||x.ariaLabel===l));b?.click();return !!b},label,scope)
     if(!await who.until(found))throw new Error(`${name} ${who.at}: no button「${label}」`)
-    await page.waitForNetworkIdle({idleTime:250})
+    await who.quiet()
   }
   who.pressAt=(row,label)=>who.until(()=>page.evaluate((r,l)=>{const b=[...document.querySelectorAll('table.tx-cards tr')].find(x=>x.innerText.includes(r))?.querySelector(`[aria-label="${l}"]`);b?.click();return !!b},row,label))
   who.fill=async(sel,value,n=0)=>{
     await page.waitForSelector(sel)
     await page.evaluate((s,v,n)=>{const e=document.querySelectorAll(s)[n],p=e.tagName==='SELECT'?HTMLSelectElement:HTMLInputElement;Object.getOwnPropertyDescriptor(p.prototype,'value').set.call(e,v);e.dispatchEvent(new Event(e.tagName==='SELECT'?'change':'input',{bubbles:true}))},sel,value,n)
   }
-  who.ledger=async id=>{await who.fill('.space-bar select',id||await page.$eval('.space-bar option',o=>o.value));await page.waitForNetworkIdle({idleTime:250})}
+  who.ledger=async id=>{await who.fill('.space-bar select',id||await page.$eval('.space-bar option',o=>o.value));await who.quiet()}
   who.done=async()=>check(await who.until(async()=>!await page.$('dialog')),`${name}: the window closes`)
-  who.start=()=>page.goto(base,{waitUntil:'networkidle0'})
-  if(!device)await who.start()
+  if(!device)await who.visit(base)
   return who
 }
 

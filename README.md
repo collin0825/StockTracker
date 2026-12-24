@@ -256,7 +256,7 @@ git log -1 --oneline
 
 ## 測試
 
-測試使用獨立的 `twstock_test` PostgreSQL 資料庫，重建資料前會檢查名稱，與應用資料分離：
+測試會啟動自己的臨時 PostgreSQL，跑完就移除，不使用也不影響執行中的系統：
 
 ```bash
 sh scripts/test.sh                      # 全部：部署腳本＋後端
@@ -265,7 +265,7 @@ podman compose build web                # 前端建置檢查
 sh scripts/test-ui.sh                   # 用瀏覽器走一次兩人共用帳本與離線記帳；先 podman compose build api web
 ```
 
-全部在容器裡執行，測的是目前的原始碼，不必先重建映像，電腦上也不用安裝 Python 或 Node。系統要先啟動，因為會借用它的 PostgreSQL。測試不連 embedding server，用假向量取代。瀏覽器測試另外啟動一份空的系統，不碰執行中的服務。
+全部在容器裡執行，測的是目前的原始碼，不必先重建映像，電腦上也不用安裝 Python 或 Node。後端測試沒有對外網路，embedding 用假向量取代。瀏覽器測試另外啟動一份空的系統，不碰執行中的服務。
 
 ## 本機開發
 
