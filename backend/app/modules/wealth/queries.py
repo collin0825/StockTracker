@@ -8,7 +8,7 @@ import math
 from datetime import date,datetime,time,timedelta
 from decimal import Decimal,ROUND_FLOOR
 from zoneinfo import ZoneInfo
-from sqlalchemy import select,func,case,and_,or_
+from sqlalchemy import select,func,case,and_,or_,null
 from ...db import now
 from ...data import public,json_value
 from ...models import Instrument,PaperAccount,Position,MarketQuote,Bar
@@ -67,9 +67,10 @@ def balance_row(db,a,as_of):
         """Totals per direction in the account's own currency, plus how many rows had no exchange rate."""
         q=select(T.direction).where(T.space_id==a.space_id,column==a.id,T.occurred_at<=cutoff)
         if a.opening_date:q=q.where(T.occurred_at>=datetime.combine(a.opening_date,time.min,TZ))
-        same=q.add_columns(func.coalesce(func.sum(T.amount),0)).where(T.currency==a.currency).group_by(T.direction)
+        arrived=T.counter_amount if column is T.counter_account_id else null()   # what really came in, already in this currency
+        same=q.add_columns(func.coalesce(func.sum(func.coalesce(arrived,T.amount)),0)).where(or_(T.currency==a.currency,arrived.is_not(None))).group_by(T.direction)
         total={k:Decimal(v) for k,v in db.execute(same)};missing=0
-        for tx in db.scalars(q.with_only_columns(T).where(T.currency!=a.currency)):
+        for tx in db.scalars(q.with_only_columns(T).where(T.currency!=a.currency,arrived.is_(None))):
             value=tx.amount_twd if a.currency==fx.BASE else fx.convert(db,tx.amount,tx.currency,a.currency,fx.local_day(tx.occurred_at))
             if value is None:missing+=1
             else:total[tx.direction]=total.get(tx.direction,D0)+value

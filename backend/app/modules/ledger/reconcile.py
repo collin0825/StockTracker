@@ -4,12 +4,17 @@ A statement line matches an existing transaction when the amount is identical, t
 date is within ±N days, and the merchant names are similar enough. Wallet names and
 statement descriptions often differ (7-ELEVEN vs 統一超商), so a lone exact-amount
 candidate within one day is also accepted. Each transaction matches at most one line.
+
+A purchase in a foreign currency is billed in TWD at the card's own rate. Such a line matches
+a purchase whose value at that day's board rate is close to it, and what was billed replaces
+the estimate, so spending, budgets and balances agree with the bank.
 """
 import csv
 import hashlib
 import io
 import re
 from datetime import date,datetime,time,timedelta
+from decimal import Decimal
 from difflib import SequenceMatcher
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
@@ -26,6 +31,7 @@ DESC_HEADERS=('消費明細','交易說明','說明','摘要','商店名稱','�
 AMOUNT_HEADERS=('新臺幣金額','新台幣金額','台幣金額','臺幣金額','消費金額','交易金額','金額','amount','twd amount')
 PAYMENT_WORDS=('繳款','自動扣繳','扣繳','轉帳繳','payment','感謝您')
 MAX_ROWS=2000
+BILLED=(Decimal('0.97'),Decimal('1.05'))  # against the board rate: the card's rate, the later day it takes, and a fee of about 1.5 %
 
 
 def pick(headers,candidates,override=None):
@@ -91,6 +97,13 @@ def line_fingerprint(account_id,row,occurrence):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def best(candidates,row,value=lambda c:None):
+    """(similarity, days apart, transaction) of the one this line is about, or None."""
+    off=lambda c:abs(value(c)/row['amount']-1) if value(c) else 0
+    scored=sorted(((similarity(c.merchant_raw,row['description']),abs((c.occurred_at.astimezone(TZ).date()-row['date']).days),off(c),c) for c in candidates),key=lambda x:(-x[0],x[1],x[2]))
+    if scored and (scored[0][0]>=.45 or (len(scored)==1 and scored[0][1]<=1)):return scored[0][0],scored[0][1],scored[0][3]
+
+
 def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days=3,*,space_id,user_id):
     account=db.get(LedgerAccount,account_id)
     if not account or account.space_id!=space_id:raise ValueError('帳戶不存在')
@@ -103,23 +116,24 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
         key=(row['date'],row['amount'],row['negative'],normalize_merchant(row['description']))
         seen[key]=seen.get(key,0)+1
         fp=line_fingerprint(account_id,row,seen[key])
-        status='created';tx_id=None;score=None
+        status='created';tx_id=None;score=None;billed=None
         is_payment=row['negative'] and any(w in row['description'].lower() for w in PAYMENT_WORDS)
         direction='transfer' if is_payment else 'income' if row['negative'] else 'expense'
         if db.scalar(select(StatementLine.id).where(StatementLine.account_id==account_id,StatementLine.fingerprint==fp).limit(1)):
             status='already_imported'
         else:
             start=datetime.combine(row['date']-window,time.min,TZ);end=datetime.combine(row['date']+window,time.max,TZ)
-            candidates=[] if is_payment else list(db.scalars(select(LedgerTransaction).where(
-                LedgerTransaction.space_id==space_id,LedgerTransaction.is_reconciled.is_(False),
-                LedgerTransaction.amount==row['amount'],LedgerTransaction.currency==row['currency'],LedgerTransaction.direction==direction,
-                LedgerTransaction.occurred_at>=start,LedgerTransaction.occurred_at<=end,
-                (LedgerTransaction.account_id==account_id)|(LedgerTransaction.account_id.is_(None)))))
-            candidates=[c for c in candidates if c.id not in consumed]
-            scored=sorted(((similarity(c.merchant_raw,row['description']),abs((c.occurred_at.astimezone(TZ).date()-row['date']).days),c) for c in candidates),key=lambda x:(-x[0],x[1]))
-            match=None
-            if scored and scored[0][0]>=.45:match=scored[0]
-            elif len(scored)==1 and scored[0][1]<=1:match=scored[0]
+            T=LedgerTransaction;open_ones=select(T).where(T.space_id==space_id,T.is_reconciled.is_(False),T.direction==direction,T.occurred_at>=start,T.occurred_at<=end,(T.account_id==account_id)|(T.account_id.is_(None)),T.id.not_in(consumed))
+            match=None if is_payment else best(db.scalars(open_ones.where(T.amount==row['amount'],T.currency==row['currency'])),row)
+            if not match and not is_payment and row['currency']==account.currency==fx.BASE:
+                worth={};low,high=BILLED
+                for c in db.scalars(open_ones.where(T.currency!=fx.BASE)):
+                    value=c.amount_twd if c.amount_twd is not None else fx.convert(db,c.amount,c.currency,fx.BASE,fx.local_day(c.occurred_at))
+                    if value and low<=row['amount']/value<=high:worth[c]=value
+                match=best(worth,row,worth.get)
+                if match:
+                    tx=match[2];billed={'amount':str(tx.amount),'currency':tx.currency,'estimated':str(worth[tx])}
+                    tx.raw_payload={**(tx.raw_payload or {}),'estimated_twd':str(worth[tx])};tx.amount_twd=row['amount']
             if match:
                 score,_,tx=match;status='matched';tx_id=tx.id;consumed.add(tx.id)
                 tx.is_reconciled=True;tx.account_id=tx.account_id or account_id;tx.updated_at=now()
@@ -139,7 +153,7 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
             tx=db.get(LedgerTransaction,tx_id)
             if tx and not tx.statement_line_id:tx.statement_line_id=line.id
         metrics.RECONCILE.labels(status).inc()
-        results.append({'line':row['line'],'date':row['date'].isoformat(),'description':row['description'],'amount':str(row['amount']),'direction':direction,'status':status,'transaction_id':tx_id,'score':round(score,3) if score is not None else None})
+        results.append({'line':row['line'],'date':row['date'].isoformat(),'description':row['description'],'amount':str(row['amount']),'direction':direction,'status':status,'transaction_id':tx_id,'score':round(score,3) if score is not None else None,'billed':billed})
     batch.matched=sum(r['status']=='matched' for r in results)
     batch.created=sum(r['status'] in ('created','payment') for r in results)
     batch.skipped=sum(r['status']=='already_imported' for r in results)

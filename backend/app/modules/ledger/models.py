@@ -89,6 +89,8 @@ class LedgerTransaction(Base):
     currency:Mapped[str]=mapped_column(String(3),default='TWD')
     # TWD value of a foreign-currency row at that day's rate; NULL for TWD rows and until a rate is known.
     amount_twd:Mapped[Decimal|None]=mapped_column(Numeric(14,2),nullable=True)
+    # Transfers between currencies: what arrived in counter_account, in its currency. NULL = estimated with that day's rate.
+    counter_amount:Mapped[Decimal|None]=mapped_column(Numeric(14,2),nullable=True)
     merchant_raw:Mapped[str]=mapped_column(Text,default='')
     merchant_norm:Mapped[str]=mapped_column(String(200),default='',index=True)
     card_label:Mapped[str]=mapped_column(String(100),default='')

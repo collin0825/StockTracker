@@ -139,3 +139,47 @@ def test_maintenance_requests_rates_only_when_needed(db):
         spend(db,'5','x',account(db,'美金','USD'))
         maintenance(db,at(17,30));maintenance(db,at(17,30));maintenance(db,at(18,10));assert len(kinds())==1
         maintenance(db,at(18,30));assert len(kinds())==2
+
+
+def statement(db,acct,*lines):
+    day=(now()-timedelta(minutes=5)).astimezone(TW).strftime('%Y/%m/%d')
+    return import_statement(db,acct.id,'消費日,說明,新臺幣金額\n'+''.join(f'{day},{name},{amount}\n' for name,amount in lines),space_id=OWNER,user_id=OWNER)[1]
+
+
+def test_transfer_between_currencies_with_what_really_arrived(db):
+    with db.begin():rates(db,USD='32',JPY='0.2');twd=account(db,'台幣',opening=50000).id;usd=account(db,'美金','USD').id;yen=account(db,'日幣','JPY','cash').id
+    def send(source,to,amount,arrived,status=201):
+        r=client.post('/api/v1/ledger/transactions',json={'amount':amount,'merchant':'換匯','direction':'transfer','account_id':source,'counter_account_id':to,'counter_amount':arrived,'occurred_at':(now()-timedelta(minutes=5)).isoformat()})
+        assert r.status_code==status,r.text;return r.json()
+    assert send(twd,usd,'32150','1000')['counter_amount']==1000   # the bank's rate was 32.15, the board said 32
+    send(usd,yen,'100','15800')
+    balances=lambda:{x['name']:x['balance'] for x in client.get('/api/v1/ledger/accounts').json()}
+    assert balances()=={'台幣':17850.0,'美金':900.0,'日幣':15800.0}
+    send(twd,usd,'3200',None);assert balances()['美金']==1000.0   # not told: estimated as before
+    # Only between accounts of different currencies: anything else would make money appear or vanish.
+    with db.begin():other=account(db,'台幣二').id
+    assert '兩邊幣別相同' in send(twd,other,'1000','900',422)['detail']
+    r=client.post('/api/v1/ledger/transactions',json={'amount':'5','merchant':'x','counter_amount':'4','occurred_at':now().isoformat()});assert r.status_code==422
+
+
+def test_foreign_purchase_is_matched_to_the_twd_bill_which_then_counts(db):
+    with db.begin():
+        rates(db,JPY='0.2',USD='32');card=account(db,'信用卡','TWD','credit_card')
+        ramen=spend(db,'1200','一蘭拉麵 渋谷',card,currency='JPY');app_=spend(db,'9.99','Netflix.com',currency='USD');bag=spend(db,'50000','BIC CAMERA',card,currency='JPY')
+        assert ramen.amount_twd==240 and queries.account_balances(db,space_id=OWNER)[0]['balance']==10240
+        rows=statement(db,card,('一蘭拉麵 TOKYO',246),('NETFLIX.COM',325),('全聯',246),('BIC CAMERA',12000))
+        assert [r['status'] for r in rows]==['matched','matched','created','created']   # 12,000 is not what ¥50,000 costs
+        assert rows[0]['billed']=={'amount':'1200.00','currency':'JPY','estimated':'240.00'} and rows[2]['billed'] is None
+        assert ramen.amount_twd==246 and ramen.amount==1200 and ramen.currency=='JPY' and ramen.is_reconciled and app_.account_id==card.id and not bag.is_reconciled
+        assert queries.account_balances(db,space_id=OWNER)[0]['balance']==246+325+246+12000+10000
+        assert [r['status'] for r in statement(db,card,('一蘭拉麵 TOKYO',246))]==['already_imported']
+    listed={x['merchant_raw']:x['billed'] for x in client.get('/api/v1/ledger/transactions').json()};assert listed['一蘭拉麵 渋谷'] and not listed['BIC CAMERA']
+
+
+def test_an_exact_twd_purchase_goes_before_a_similar_foreign_one(db):
+    with db.begin():
+        rates(db,JPY='0.2');card=account(db,'信用卡','TWD','credit_card');foreign=spend(db,'1200','STARBUCKS',card,currency='JPY');local=spend(db,'246','STARBUCKS',card)
+        assert statement(db,card,('STARBUCKS',246))[0]['transaction_id']==local.id
+        assert statement(db,card,('STARBUCKS COFFEE',245))[0]['transaction_id']==foreign.id
+    with db.begin():   # without a rate there is nothing to compare with
+        unknown=spend(db,'20','Café de Flore',card,currency='EUR');assert unknown.amount_twd is None and statement(db,card,('Café de Flore',705))[0]['status']=='created'

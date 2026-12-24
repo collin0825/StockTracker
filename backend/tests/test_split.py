@@ -1,11 +1,13 @@
 """Splitting and settling in a household, and what a shared purchase does to one's own totals."""
 import random
+from datetime import timedelta
 from decimal import Decimal
 import pytest
 from app.core import spaces
 from app.db import now
 from app.modules.ledger import split
 from app.modules.ledger.models import LedgerTransaction,Settlement,TransactionLink,TransactionShare
+from app.modules.wealth.models import FxRate
 from test_auth import make_user,signed_in as login
 from test_household import L,S,W,Person,family  # noqa: F401
 from test_telegram_chat import Phone,classify
@@ -111,6 +113,20 @@ def test_sharing_a_personal_purchase_counts_once(db,family):  # noqa: F811
     # Only from one's own ledger into a household one may write to.
     other=vera.spend(9,'茶',own=True);vera.do('POST',f'{L}transactions/{other["id"]}/share',{'space_id':vera.home},own=True,expect=422);olga.do('POST',f'{L}transactions/{other["id"]}/share',{'space_id':olga.home},own=True,expect=404)
     here=olga.spend(9,'茶');olga.do('POST',f'{L}transactions/{here["id"]}/share',{'space_id':olga.home},expect=422)
+
+
+@real
+def test_the_bill_of_a_shared_foreign_purchase_also_counts_in_the_household(db,family):  # noqa: F811
+    """What the card charged replaces the estimate on both sides, as long as the person belongs to the household."""
+    olga,eddy=family['olga'],family['eddy'];db.add(FxRate(currency='JPY',day=now().date()-timedelta(days=2),rate=Decimal('0.2'),source='test'));db.commit()
+    card=eddy.do('POST',L+'accounts',{'name':'我的卡','kind':'credit_card'},own=True)['id'];day=(now()+timedelta(hours=8)).strftime('%Y/%m/%d')
+    def purchase(yen,name):tx=eddy.spend(yen,name,own=True,currency='JPY',account_id=card);eddy.do('POST',L+f'transactions/{tx["id"]}/share',{'space_id':eddy.home,'parts':everyone(olga,eddy)},own=True);return tx['id']
+    def bill(name,twd):r=eddy.do('POST',L+'imports',{'account_id':card,'csv_text':f'消費日,說明,新臺幣金額\n{day},{name},{twd}\n'},own=True);assert r['results'][0]['billed'];return r
+    purchase(1000,'居酒屋 渋谷');assert owed(eddy)['eddy']==100 and owed(eddy)['olga']==-100   # 1000 yen, estimated at 200
+    bill('居酒屋 渋谷',206);assert owed(eddy)['eddy']==103 and owed(olga)['olga']==-103
+    assert [x['amount_twd'] for x in olga.get(L+'transactions')]==[206] and '依帳單改為 NT$206' in olga.get(f'{S}/{olga.home}/events')[0]['summary']
+    later=purchase(2000,'藥妝店');olga.do('DELETE',f'{S}/{olga.home}/members/{eddy.id}',confirm='true');before=owed(olga);bill('藥妝店',410)
+    assert owed(olga)==before and next(x for x in eddy.get(L+'transactions',own=True) if x['id']==later)['amount_twd']==410   # gone: that ledger is not theirs to change
 
 
 @real

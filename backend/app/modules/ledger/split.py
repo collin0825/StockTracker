@@ -10,6 +10,7 @@ from collections import defaultdict
 from decimal import Decimal,ROUND_DOWN
 from sqlalchemy import select,delete,func
 from ...core import spaces
+from ...db import now
 from ..wealth import fx
 from . import access
 from .models import Category,LedgerTransaction,Settlement,TransactionLink,TransactionShare
@@ -83,6 +84,16 @@ def unshare(db,principal,tx):
     home=spaces.resolve(db,principal,link.space_id);copy=db.get(LedgerTransaction,link.tx_id)
     if not home or not access.editable(home,access.view(db,home),copy):raise ValueError('你已經不能修改那本共用帳本，請成員刪除那一筆')
     spaces.log(db,home.space_id,home.user_id,'tx_deleted',f'取消分享 {access.described(copy)}',copy.id);delete_transaction(db,copy);db.flush();db.expire_all()
+
+
+def rebill(db,principal,ids):
+    """The statement told what foreign purchases really cost: also in the households they were shared with, or the balances would keep the estimate."""
+    for link in list(db.scalars(select(TransactionLink).where(TransactionLink.origin_tx_id.in_(ids)))):
+        home=spaces.resolve(db,principal,link.space_id);copy=db.get(LedgerTransaction,link.tx_id) if home else None
+        if not copy:continue   # no longer a member: what is on that ledger stays as it is
+        copy.amount_twd=db.get(LedgerTransaction,link.origin_tx_id).amount_twd;copy.updated_at=now()
+        spaces.log(db,home.space_id,home.user_id,'tx_changed',f'{access.described(copy)}：依帳單改為 NT${copy.amount_twd:,.0f}',copy.id)
+    db.flush()
 
 
 def details(db,ids):

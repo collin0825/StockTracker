@@ -371,6 +371,7 @@ class ManualInput(Strict):
     occurred_at:datetime
     account_id:str|None=None
     counter_account_id:str|None=None
+    counter_amount:Decimal|None=Field(None,gt=0,le=100000000)  # transfers between currencies: what arrived there
     category_id:str|None=None
     note:str=Field('',max_length=500)
     currency:str|None=None  # default: the account's currency
@@ -423,11 +424,15 @@ def transaction_create(data:ManualInput,space=Depends(current_space),db=Depends(
     sent=db.scalar(select(LedgerTransaction).where(LedgerTransaction.space_id==space.space_id,LedgerTransaction.client_ref=='web:'+data.client_ref)) if data.client_ref else None
     if sent:return {**tx_view(db,sent,category_map(db,space.space_id)),'duplicate':True}   # before any check that may fail by now, e.g. an archived account
     check_refs(db,space,(data.account_id,data.counter_account_id),data.category_id)
-    payload={**data.model_dump(exclude={'split','client_ref','recorded_by'}),'amount':str(data.amount),'client_id':'web:'+data.client_ref if data.client_ref else None}
+    payload={**data.model_dump(exclude={'split','client_ref','recorded_by','counter_amount'}),'amount':str(data.amount),'client_id':'web:'+data.client_ref if data.client_ref else None}
     # With a reference two equal purchases in a row are two purchases; without one the second counts as a repeat.
     tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=bool(data.client_ref))
     if duplicate and not data.client_ref and not visible_tx(access.view(db,space),tx):tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=True)
     if data.counter_account_id:tx.counter_account_id=data.counter_account_id
+    if data.counter_amount and not duplicate:
+        if tx.direction!='transfer' or not tx.counter_account_id:raise ValueError('只有轉到另一個帳戶時才需要填收到的金額')
+        if db.get(LedgerAccount,tx.counter_account_id).currency==tx.currency:raise ValueError('兩邊幣別相同，金額也會相同；手續費請另外記一筆支出')
+        tx.counter_amount=data.counter_amount
     if data.split and not duplicate and (data.split.parts or data.split.paid_by):split.assign(db,space,tx,data.split.paid_by,data.split.method,data.split.pairs())
     if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,space.user_id)
     db.commit()
@@ -590,9 +595,10 @@ class ImportInput(Strict):
 
 
 @router.post('/imports',status_code=201)
-def statement_import(data:ImportInput,space=Depends(current_space),db=Depends(get_db)):
+def statement_import(data:ImportInput,space=Depends(current_space),user=Depends(current_user),db=Depends(get_db)):
     config=ledger_settings.load(db);changeable_account(db,space,data.account_id)
     batch,results,created,errors=import_statement(db,data.account_id,data.csv_text,data.filename,{k:v for k,v in data.mapping.items() if k in ('date','description','amount') and v},config.match_window_days,space_id=space.space_id,user_id=space.user_id)
+    if space.personal:split.rebill(db,user,[r['transaction_id'] for r in results if r['billed']])
     spaces.log(db,space.space_id,space.user_id,'imported',f'匯入帳單「{batch.filename or "CSV"}」：對到 {batch.matched}、新增 {batch.created}',batch.id,(data.account_id,))
     for tid in created:enqueue(db,'ledger_classify',{'transaction_id':tid,'user_id':space.user_id},queue='ledger',priority=40)
     db.commit()
