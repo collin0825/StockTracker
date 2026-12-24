@@ -1,8 +1,9 @@
-"""Generate the provisioned Grafana dashboards. Run after editing: python3 deploy/grafana/build_dashboards.py"""
+"""Generate the provisioned Grafana dashboards. Runs while the image is built (deploy/grafana.Containerfile):
+after editing, `podman compose up -d --build grafana`."""
 import json
 from pathlib import Path
 
-OUT=Path(__file__).resolve().parent/'dashboards'
+OUT=Path(__file__).resolve().parent/'dashboards';OUT.mkdir(exist_ok=True)
 DS={'type':'prometheus','uid':'prometheus'}
 
 

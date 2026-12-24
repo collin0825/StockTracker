@@ -10,10 +10,9 @@ Prometheus 每 15 秒抓 `api:8000/metrics`、各 `worker-*:9100` 與 `scheduler
 
 ## 設定檔烘焙進映像
 
-Podman VM 無法 bind-mount `/Volumes/KINGSTON`，所以 `deploy/prometheus/`、`deploy/grafana/` 是在 build 時 `COPY` 進映像的。修改後需要重建：
+`deploy/prometheus/` 與 `deploy/grafana/` 在建置時放進映像，部署主機不需要專案目錄。儀表板由 `deploy/grafana/build_dashboards.py` 在建置過程中產生，電腦上不用安裝 Python。修改後重建即可：
 
 ```bash
-python3 deploy/grafana/build_dashboards.py      # 重新產生儀表板 JSON
 podman compose up -d --build prometheus grafana
 ```
 

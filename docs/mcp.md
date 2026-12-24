@@ -52,7 +52,7 @@
 - 位址：`http://127.0.0.1:8090/mcp`，只綁本機。
 - 驗證與身分：每次呼叫都代表一位使用者，只看得到那個人的記帳、持股與自選股。
   - **建議**：在「帳號 → 帳號與登入 → 存取權杖」建立自己的 `wpat_…` 權杖，用 `Authorization: Bearer wpat_…` 連接，MCP 就會以你的帳號身分操作，而且**只看得到勾選範圍內的工具**。
-  - `MCP_TOKEN`（由 `scripts/configure.py` 產生）或 `APP_TOKEN`：身分是系統擁有者，也就是最早建立的啟用中管理員。
+  - `MCP_TOKEN`（由 `scripts/configure.sh` 產生）或 `APP_TOKEN`：身分是系統擁有者，也就是最早建立的啟用中管理員。
   - `.env` 設 `MCP_READ_ONLY=true` 會移除**所有連線**的寫入工具。
 - Host 標頭只接受 `127.0.0.1`、`localhost`、`mcp`，用來防 DNS rebinding。要用其他名稱連線（例如 `tailscale serve`），在 `.env` 的 `MCP_ALLOWED_HOSTS` 加上該主機名稱，以逗號分隔。
 
@@ -73,7 +73,7 @@ stdio（不經網路，例如 Claude Desktop）：
   "mcpServers": {
     "wealth-os": {
       "command": "podman",
-      "args": ["compose", "--project-directory", "/Volumes/KINGSTON/personal_training/AI/stock-research",
+      "args": ["compose", "--project-directory", "/Users/<你的帳號>/Desktop/Projects/stock-research",
                "exec", "-T", "mcp", "python", "-m", "app.mcp_server", "--stdio", "--user", "你的帳號"]
     }
   }

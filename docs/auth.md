@@ -48,7 +48,7 @@ Wealth OS 用帳號密碼登入。**每個帳號的選股與記帳完全分開**
 ## 第一次登入
 
 ```bash
-python3 scripts/configure.py      # 在 .env 產生 INITIAL_ADMIN_PASSWORD（只補空值）
+sh scripts/configure.sh          # 在 .env 產生 INITIAL_ADMIN_PASSWORD（只補空值）
 podman compose up -d --build
 ```
 

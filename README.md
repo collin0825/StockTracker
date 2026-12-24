@@ -1,6 +1,6 @@
 # Personal Wealth OS（台股研究室 × AI 記帳）
 
-個人使用的財務作業系統：台股研究與策略驗證工作台，加上 Apple Pay 自動記帳、AI 分類、信用卡對帳、淨資產儀表板與跨模組 AI 顧問。主專案位於外接磁碟的 `personal_training/AI/stock-research`，服務仍在本機 Podman 執行。前端使用 **Vite + React.js + Tailwind CSS**，後端使用 **FastAPI**，主資料庫為 **PostgreSQL**，以 **Podman／Compose** 自架。
+個人使用的財務作業系統：台股研究與策略驗證工作台，加上 Apple Pay 自動記帳、AI 分類、信用卡對帳、淨資產儀表板與跨模組 AI 顧問。專案在 `~/Desktop/Projects/stock-research`，服務在本機 Podman 執行。前端使用 **Vite + React.js + Tailwind CSS**，後端使用 **FastAPI**，主資料庫為 **PostgreSQL**，以 **Podman／Compose** 自架。
 
 ![研究總覽](docs/screenshots/overview.jpg)
 
@@ -54,11 +54,11 @@ A9／A10 初始關閉。沒有 LLM 時，分類只走記憶，其餘進待確認
 
 ## 啟動
 
-需要可運作的 Podman machine／Podman Engine 及 Compose provider。先確認外接磁碟已掛載，在此專案目錄執行：
+需要可運作的 Podman machine／Podman Engine 及 Compose provider，電腦上不用安裝 Python 或 Node。在專案目錄執行：
 
 ```bash
-cd /Volumes/KINGSTON/personal_training/AI/stock-research
-python3 scripts/configure.py
+cd ~/Desktop/Projects/stock-research
+sh scripts/configure.sh
 # 在 .env 填入 OLLAMA_BASE_URL 等本機設定後啟動
 podman compose up -d --build
 ```
@@ -69,7 +69,7 @@ podman compose up -d --build
 - Grafana：[http://127.0.0.1:3000](http://127.0.0.1:3000)（`admin`／`.env` 的 `GRAFANA_ADMIN_PASSWORD`）；Prometheus：[http://127.0.0.1:9090](http://127.0.0.1:9090)
 - Apple Pay webhook 閘道（選用）：`podman compose --profile funnel up -d webhook-gateway` → `127.0.0.1:8089`
 
-`configure.py` 在 `.env` 不存在時建立它並產生隨機資料庫密碼；已存在時只補上空白的 `CREDENTIAL_ENCRYPTION_KEY`、`GRAFANA_ADMIN_PASSWORD`、`MCP_TOKEN`、`INITIAL_ADMIN_PASSWORD`，不覆蓋已有值。所有服務預設僅對本機公開埠；遠端使用前設定 `APP_TOKEN`、登入通道及 TLS。
+`configure.sh` 在 `.env` 不存在時建立它並產生隨機資料庫密碼；已存在時只補上空白的 `CREDENTIAL_ENCRYPTION_KEY`、`GRAFANA_ADMIN_PASSWORD`、`MCP_TOKEN`、`INITIAL_ADMIN_PASSWORD`，不覆蓋已有值。所有服務預設僅對本機公開埠；遠端使用前設定 `APP_TOKEN`、登入通道及 TLS。
 
 Docker 使用相同映像定義與 Compose：
 
@@ -222,7 +222,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 
 ## 專案位置與 Git
 
-主專案：`/Volumes/KINGSTON/personal_training/AI/stock-research`，Git 分支 `main`，保留原始提交歷史；遠端為 [collin0825/StockTracker](https://github.com/collin0825/StockTracker)，使用既有 SSH 憑證推送。外接磁碟須掛載才能修改、建置或重新部署；PostgreSQL 仍保存在同名 Podman named volume，搬移程式不搬移或刪除資料庫。
+主專案：`~/Desktop/Projects/stock-research`（Mac 內建硬碟），Git 分支 `main`，保留原始提交歷史；遠端為 [collin0825/StockTracker](https://github.com/collin0825/StockTracker)，使用既有 SSH 憑證推送。PostgreSQL 保存在同名 Podman named volume，和專案目錄無關，搬移程式不搬移或刪除資料庫。
 
 `.env`、所有 `.env.*`（僅 `.env.example` 例外）、金鑰、依賴目錄、建置產物、備份 SQL 與 macOS `._*` 檔案均不納入版本控制；Docker／Podman build context 同樣排除環境檔。Git 遠端狀態以以下指令核對：
 
@@ -232,7 +232,7 @@ git remote -v
 git log -1 --oneline
 ```
 
-環境檔與 PostgreSQL 備份分開保管；不要把金鑰放在 `VITE_*`，這會打包到瀏覽器。外接磁碟為 ExFAT，檔案權限無法提供 APFS 同等隔離，請保管好磁碟及其備份。
+環境檔與 PostgreSQL 備份分開保管；不要把金鑰放在 `VITE_*`，這會打包到瀏覽器。不要把它們放在 ExFAT 外接磁碟，那裡無法限制誰能讀取。
 
 ## 即時股價與五檔
 
@@ -257,12 +257,12 @@ git log -1 --oneline
 測試使用獨立的 `twstock_test` PostgreSQL 資料庫，重建資料前會檢查名稱，與應用資料分離：
 
 ```bash
-podman compose exec -T api python -m app.testing
+sh scripts/test.sh                      # 全部：部署腳本＋後端
+sh scripts/test.sh tests/test_auth.py   # 只跑指定的後端測試，可加 --cov=app 看覆蓋率
+podman compose build web                # 前端建置檢查
 ```
 
-部署腳本的測試不需要任何套件：`python3 -m unittest discover -s scripts/tests`。
-
-本機開發亦可在 `backend` 的虛擬環境執行 `python -m app.testing`，可加 `--cov=app` 看覆蓋率。前端執行 `npm run build`。測試不連 embedding server，用假向量取代。
+全部在容器裡執行，測的是目前的原始碼，不必先重建映像，電腦上也不用安裝 Python 或 Node。系統要先啟動，因為會借用它的 PostgreSQL。測試不連 embedding server，用假向量取代。
 
 ## 本機開發
 

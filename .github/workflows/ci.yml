@@ -77,7 +77,7 @@ jobs:
           image=$(awk '/^FROM/ {print $2}' deploy/prometheus.Containerfile)
           docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" -w /rules --entrypoint sh "$image" \
             -c 'promtool check rules rules.yml && promtool test rules rules.test.yml'
-      - run: python3 scripts/configure.py
+      - run: sh scripts/configure.sh
       - run: docker compose --profile funnel config -q
       - run: docker compose build api web
       - run: docker compose up -d web

@@ -14,6 +14,9 @@ runtime/
 !.env.example
 *.sql
 
+# Generated while the Grafana image is built
+deploy/grafana/dashboards/
+
 # Generated personal report preview (reports remain in PostgreSQL)
 docs/screenshots/industry-report.png
 

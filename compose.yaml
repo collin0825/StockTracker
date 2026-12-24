@@ -9,7 +9,7 @@ x-backend: &backend
     dockerfile: deploy/backend.Containerfile
   env_file: .env
   environment:
-    DATABASE_URL: postgresql+psycopg://twstock:${POSTGRES_PASSWORD:?Run python3 scripts/configure.py first}@postgres:5432/twstock
+    DATABASE_URL: postgresql+psycopg://twstock:${POSTGRES_PASSWORD:?Run sh scripts/configure.sh first}@postgres:5432/twstock
     METRICS_PORT: "9100"
     # The scheduler forwards firing rules to the administrators' Telegram (docs/observability.md).
     PROMETHEUS_URL: http://prometheus:9090
@@ -22,7 +22,7 @@ services:
     image: docker.io/pgvector/pgvector:1.0.0-pg18-trixie
     environment:
       POSTGRES_USER: twstock
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run python3 scripts/configure.py first}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/configure.sh first}
       POSTGRES_DB: twstock
     ports: ["127.0.0.1:55432:5432"]
     volumes: ["database-vector:/var/lib/postgresql"]
@@ -130,7 +130,7 @@ services:
       dockerfile: deploy/grafana.Containerfile
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Run python3 scripts/configure.py first}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Run sh scripts/configure.sh first}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
