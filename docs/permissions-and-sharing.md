@@ -1,6 +1,6 @@
 # 細粒度權限與家庭共享架構
 
-狀態：**第 1～5 節與第 7～9 節已實作**（權限範圍、家庭空間、角色、帳戶例外、淨值、邀請、權杖與 MCP、同時編輯）；第 6 節分帳與第 10 節 RLS 是設計，實作順序見 [下一個里程碑](next-milestone.md)。
+狀態：**第 1～9 節已實作**（權限範圍、家庭空間、角色、帳戶例外、淨值、分帳、邀請、權杖與 MCP、同時編輯）；第 10 節 RLS 是設計，實作順序見 [下一個里程碑](next-milestone.md)。
 
 要解決的問題：
 
@@ -71,7 +71,7 @@
 
 ### 資料表
 
-除了 `transaction_shares`、`settlements` 隨分帳加入，其餘都已建立。`space_members.user_id` 刻意沒有外鍵：帳號刪除後，家庭帳本仍要顯示當時的名字。
+都已建立。`space_members.user_id` 刻意沒有外鍵：帳號刪除後，家庭帳本仍要顯示當時的名字。
 
 ```
 core.spaces          id, kind(personal|household), name, created_by, version, archived_at
@@ -80,11 +80,12 @@ core.space_invites   id, space_id, role, token_hash, invited_by, expires_at, use
 core.space_events    space_id, actor_id, action, target, summary, account_ids, at  ← 稽核
 ledger.account_grants      account_id, grantee_kind(space|user), grantee_id, level(none|balance|read)
 ledger.account_owners      account_id, user_id, percent                         ← 淨值怎麼分
-ledger.transaction_shares  transaction_id, user_id, amount                      ← 分帳
-ledger.settlements         space_id, from_user, to_user, amount, currency, settled_at, note, created_by
+ledger.transaction_shares  transaction_id, user_id, amount                      ← 誰分攤多少
+ledger.transaction_links   origin_tx_id, origin_space_id, tx_id, space_id, own_amount  ← 分享到家庭的個人交易
+ledger.settlements         space_id, from_user, to_user, amount, settled_on, note, created_by  ← 還款，一律台幣
 ```
 
-`ledger.transactions` 已增加 `created_by` 與 `version`；`paid_by`、`origin_tx_id` 隨分帳加入。
+`ledger.transactions` 增加了 `created_by`、`version` 與 `paid_by`。
 
 ### 關鍵決定：沿用 `user_id` 欄位當作空間鍵
 
@@ -157,17 +158,28 @@ ledger.settlements         space_id, from_user, to_user, amount, currency, settl
 
 ## 6. 分帳與結清
 
+> 已實作在 [`ledger/split.py`](../backend/app/modules/ledger/split.py)。
+
 ### 誰付的、誰該分攤
 
 一筆家庭交易有 `paid_by`（誰付的）與各人的 `transaction_shares`（誰該分攤多少）。
 
 | 情況 | 處理 |
 | --- | --- |
-| 用**共同帳戶**付 | 沒有人欠誰；分攤只用來看各自花了多少 |
+| 用**共用的錢**付（沒有選付款人） | 沒有人欠誰；分攤只用來看各自花了多少 |
 | 某人用**自己的卡**付家用 | 付款人先代墊，其他人欠他各自的分攤額 |
-| Apple Pay 已自動記到個人帳本 | 按「分享到家庭」產生一筆家庭交易，用 `origin_tx_id` 連回原交易。個人支出統計只算自己分攤的部分，避免算兩次 |
+| Apple Pay 已自動記到個人帳本 | 按「分享到共用帳本」產生一筆家庭交易，用 `transaction_links` 連回原交易。個人支出統計只算自己分攤的部分，避免算兩次 |
 
-分攤方式：平均、按比例、指定金額。除不盡的零頭歸付款人，分攤總和一定等於交易金額。外幣交易用原幣分攤，結算時套用該筆交易的匯率。
+分攤方式：平均、按比例、指定金額。台幣、日圓等沒有小額零錢的幣別分到整數，除不盡的零頭歸付款人，分攤總和一定等於交易金額。外幣交易用原幣分攤，結算時套用該筆交易的匯率；還沒有匯率的先不計入，畫面會註明幾筆。退款（收入）則反向計算。
+
+**分享個人交易時**
+
+- 家庭只看得到商家、金額、時間與分類；帳戶、卡片與備註不會帶過去。付款人固定是分享的人。
+- 自己分攤的金額存在個人這一邊，所以離開家庭後，個人統計不會改變。
+- 在家庭刪掉那一筆，或按「取消分享」：個人支出恢復成全額。
+- 反過來刪掉個人的那一筆：家庭那一筆會留著，因為其他人仍然要還款。
+- 已分帳或分享的交易不能改成轉帳，要先取消。
+- 個人帳戶的餘額與淨值不受影響：錢確實從你的帳戶付出去了。
 
 ### 餘額
 
@@ -176,8 +188,10 @@ ledger.settlements         space_id, from_user, to_user, amount, currency, settl
 ```
 
 - 餘額**每次從交易重算，不另外存**，所以改舊帳或刪交易後不會對不起來。所有人的餘額加總永遠是 0，測試會隨機產生交易來驗證。
-- 建議還款：每次由欠最多的人還給該收最多的人，n 個人最多 n−1 筆。
-- 按「已還款」產生一筆 `settlements`。還款**不是支出**，不進入消費統計。
+- 建議還款：每次由欠最多的人還給該收最多的人，n 個人最多 n−1 筆。不到 0.5 元視為結清。
+- 按「已經還了」產生一筆 `settlements`，只做紀錄，不會真的轉帳。還款**不是支出**，不進入消費統計。擁有者可以記錄任何人的還款，其他人只能記錄和自己有關的。
+- 來自隱藏帳戶的交易仍算進餘額，否則會對不起來；畫面只註明有幾筆，不顯示內容。
+- 離開或被移除的人，未結清的餘額仍留在清單上，標示「已離開」。
 
 ---
 
@@ -196,7 +210,7 @@ ledger.settlements         space_id, from_user, to_user, amount, currency, settl
 - 權限立即失效：每個請求都查資料庫，不快取角色。
 - 他記的交易留在家庭帳本，顯示當時的名稱。
 - 他授權給這個家庭的個人帳戶，**授權自動撤回**；他的持分、對他的帳戶限制與手機金鑰的記帳目標也一併清除。
-- 還有未結清的餘額時會提醒並要求確認，不強制阻擋（隨分帳加入）。
+- 還有未結清的餘額時會說明金額並再確認一次，不強制阻擋。
 - 最後一位擁有者不能離開，要先轉讓或封存空間。
 
 **封存與刪除**：封存後沒有人能使用，只有擁有者看得到並可重新開啟；封存之後才能永久刪除，而且要再輸入一次名稱。
@@ -266,10 +280,10 @@ RLS 只管「哪個空間」。角色與帳戶例外仍由程式判斷，放進�
 | 平台管理員、非成員 | 404 |
 | 邀請連結第二次使用、過期、已撤銷 | 拒絕，三者訊息相同 |
 
-以上都在 `tests/test_spaces.py`（每一條路由）與 `tests/test_household.py`（完整流程）。
+以上都在 `tests/test_spaces.py`（每一條路由）、`tests/test_household.py`（完整流程）與 `tests/test_split.py`（分帳）。
 
 另外：
 
 - 關掉程式的過濾、只留 RLS 時，跨空間查詢必須回傳 0 筆。
 - 分帳餘額加總恆為 0，還款建議不超過 n−1 筆。
-- 部署後回復舊版，個人帳本功能正常且看不到家庭資料。
+- 部署後回復舊版，個人帳本功能正常且看不到家庭資料。回復到有家庭但沒有分帳的版本時，帳本照常使用，只是看不到分帳；期間刪掉已分帳的交易，回到新版後餘額加總仍是 0。

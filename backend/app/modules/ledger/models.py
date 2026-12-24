@@ -6,7 +6,7 @@ personal space has the id of its user, so existing rows, constraints and the pre
 from datetime import date,datetime
 from decimal import Decimal
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import String,Text,DateTime,Date,Numeric,Integer,Boolean,ForeignKey,UniqueConstraint,Index,text
+from sqlalchemy import String,Text,DateTime,Date,Numeric,Integer,Boolean,CheckConstraint,ForeignKey,UniqueConstraint,Index,text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped,mapped_column
 from ...db import Base,now
@@ -105,9 +105,46 @@ class LedgerTransaction(Base):
     statement_line_id:Mapped[str|None]=mapped_column(String(36),nullable=True)
     raw_payload:Mapped[dict]=mapped_column(JSONB,default=dict)
     created_by:Mapped[str|None]=mapped_column(String(36),nullable=True)  # who recorded it; empty = the owner of a personal space
+    paid_by:Mapped[str|None]=mapped_column(String(36),nullable=True)  # household only: who advanced the money; empty = common money
     version:Mapped[int]=mapped_column(Integer,default=1,server_default=text('1'))  # raised by every change a person makes
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
     updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class TransactionShare(Base):
+    """The part of a household transaction one member bears, in its currency. The parts add up to the amount."""
+    __tablename__='transaction_shares'
+    __table_args__={'schema':SCHEMA}
+    transaction_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.transactions.id',ondelete='CASCADE'),primary_key=True)
+    user_id:Mapped[str]=mapped_column(String(36),primary_key=True)
+    amount:Mapped[Decimal]=mapped_column(Numeric(14,2))
+
+
+class TransactionLink(Base):
+    """A personal transaction that was also put into a household. Personal totals count only `own_amount`;
+    it is kept here so that they need not look into the household, which the person may have left."""
+    __tablename__='transaction_links'
+    __table_args__={'schema':SCHEMA}
+    origin_tx_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.transactions.id',ondelete='CASCADE'),primary_key=True)
+    origin_space_id:Mapped[str]=mapped_column(String(36))
+    tx_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.transactions.id',ondelete='CASCADE'),unique=True)
+    space_id:Mapped[str]=mapped_column(String(36))
+    own_amount:Mapped[Decimal]=mapped_column(Numeric(14,2))
+
+
+class Settlement(Base):
+    """Money one member gave another to even out. Not spending; always in TWD."""
+    __tablename__='settlements'
+    __table_args__=(CheckConstraint('amount > 0',name='ck_ledger_settlement_amount'),CheckConstraint('from_user <> to_user',name='ck_ledger_settlement_people'),{'schema':SCHEMA})
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    space_id:Mapped[str]=mapped_column(String(36),index=True)
+    from_user:Mapped[str]=mapped_column(String(36))
+    to_user:Mapped[str]=mapped_column(String(36))
+    amount:Mapped[Decimal]=mapped_column(Numeric(14,2))
+    settled_on:Mapped[date]=mapped_column(Date)
+    note:Mapped[str]=mapped_column(Text,default='')
+    created_by:Mapped[str]=mapped_column(String(36))
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
 
 
 class MerchantMemory(Base):

@@ -46,7 +46,7 @@ def configuration(db,user_id):
     return {'enabled':value.get('enabled',env_enabled),'include_charts':value.get('include_charts',True),'token':_token(value,env_token),'chat_id':value.get('chat_id',env_chat),
             'last_check':value.get('last_check'),'bot_username':value.get('username',''),'chat_name':value.get('chat_name',''),'managed':bool(value.get('managed')),
             # Bookkeeping by message: on together with the bot unless chosen otherwise; balances only when asked for.
-            'chat':value.get('chat',value.get('enabled',env_enabled)),'show_balances':value.get('show_balances',False),'system_alert_level':value.get('system_alert_level','warning'),**{t:value.get(t,True) for t in TOPICS}}
+            'chat':value.get('chat',value.get('enabled',env_enabled)),'show_balances':value.get('show_balances',False),'ledger':value.get('ledger',''),'system_alert_level':value.get('system_alert_level','warning'),**{t:value.get(t,True) for t in TOPICS}}
 
 
 def public_configuration(db,user_id):
@@ -85,9 +85,15 @@ def chatters(db):
 def update_configuration(db,user_id,data):
     row=db.get(AppSetting,key_for(user_id))
     value=dict(row.value) if row else {}
+    if data.ledger:
+        from .core import spaces
+        from .core.auth import principal_for
+        from .core.models import User
+        space=spaces.resolve(db,principal_for(db.get(User,user_id),'session'),data.ledger)
+        if not space or not space.can('add'):raise ValueError('不能記到這本帳')
     env_token,env_chat,_=_env(db,user_id)
     changed=(data.chat_id!=value.get('chat_id',env_chat)) or bool(data.bot_token) or data.clear_token
-    value.update(enabled=data.enabled,chat_id=data.chat_id,include_charts=data.include_charts,system_alert_level=data.system_alert_level,show_balances=data.show_balances,**({} if data.chat is None else {'chat':data.chat}),**{t:getattr(data,t) for t in TOPICS})
+    value.update(enabled=data.enabled,chat_id=data.chat_id,include_charts=data.include_charts,system_alert_level=data.system_alert_level,show_balances=data.show_balances,**({} if data.chat is None else {'chat':data.chat}),**({} if data.ledger is None else {'ledger':data.ledger}),**{t:getattr(data,t) for t in TOPICS})
     if changed:
         for k in ('chat_name',)+(('username','bot_id','managed') if data.bot_token or data.clear_token else ()):value.pop(k,None)
     if data.clear_token:value.pop('encrypted_token',None);value['ignore_env_token']=True

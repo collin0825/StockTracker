@@ -33,6 +33,17 @@ class View:
         return {'space_id':self.space_id,'hidden':self.hidden}
 
 
+def visible_tx(view,tx):return not {tx.account_id,tx.counter_account_id}&view.hidden
+
+
+def editable(space,view,tx):
+    """Contributors change what they recorded themselves; nobody changes an account they only look at."""
+    return (space.can('edit_any') or (space.can('edit_own') and tx.created_by==space.user_id)) and not {tx.account_id,tx.counter_account_id}&set(view.limited)
+
+
+def described(tx):return f'{tx.merchant_raw[:60]} {"+" if tx.direction=="income" else ""}{"NT$" if tx.currency=="TWD" else tx.currency+" "}{tx.amount:,.2f}'.removesuffix('.00')
+
+
 def grants(db,kind,grantee_id):
     return dict(db.execute(select(AccountGrant.account_id,AccountGrant.level).where(AccountGrant.grantee_kind==kind,AccountGrant.grantee_id==grantee_id)).all())
 

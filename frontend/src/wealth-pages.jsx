@@ -1,9 +1,10 @@
 import React,{useContext,useEffect,useRef,useState} from 'react'
 import {createChart,AreaSeries,LineSeries} from 'lightweight-charts'
-import {Wallet,CreditCard,Landmark,PiggyBank,Check as CheckIcon,Upload,Sparkles,KeyRound,Trash2,RefreshCw,Plus,Search,Copy,X} from 'lucide-react'
+import {Wallet,CreditCard,Landmark,PiggyBank,Check as CheckIcon,Upload,Sparkles,KeyRound,Trash2,RefreshCw,Plus,Search,Copy,X,Users} from 'lucide-react'
 import {api,post,put,patch,waitJob,fmt,dateTime} from './api'
 import {Button,Can,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Stat,Modal,DataTable,Rights,Space,useLoad} from './components'
 import {AccountAccess} from './family-page'
+import {Balances,ShareDialog,SplitEditor,SplitFields,SplitNote,newSplit,splitBody} from './split-panel'
 import {Heading} from './research-pages'
 import {SpendingCalendar,CategoryDonut,groupSpending} from './spending-charts'
 
@@ -71,31 +72,35 @@ export function WealthOverview(props){
 
 // datetime-local works in local time; toISOString() would show UTC (eight hours early in Taiwan).
 const localNow=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*60e3).toISOString().slice(0,16)}
-function TxForm({accounts,categories,onClose,act,ledgers,ledger,choose}){
+function TxForm({accounts,categories,onClose,act,ledgers,ledger,choose,me}){
+ const together=ledger.members.filter(m=>!m.left).length>1,[split,setSplit]=useState(()=>newSplit(ledger.members,me))
  const [form,setForm]=useState({amount:'',merchant:'',direction:'expense',currency:'',occurred_at:localNow(),account_id:'',category_id:'',note:''}),[error,setError]=useState('')
  const set=(k,v)=>setForm(f=>({...f,[k]:v}))
  const own=accounts.find(a=>a.id===form.account_id)?.currency||'TWD'
- return <Modal title="新增交易" onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>post('/ledger/transactions?space='+ledger.id,{...form,amount:form.amount,occurred_at:new Date(form.occurred_at).toISOString(),currency:form.currency||null,account_id:form.account_id||null,category_id:form.category_id||null}),ledgers.length>1?`已記到「${ledger.name}」`:'已新增交易');onClose()}catch(x){setError(x.message)}}}>
-  <ErrorBox message={error}/>{ledgers.length>1&&<Field label="記到哪本帳" hint={ledger.id===ledgers[0].id?'':'這本帳的成員都看得到這筆'}><select value={ledger.id} onChange={e=>{choose(e.target.value);setForm(f=>({...f,account_id:'',category_id:''}))}}>{ledgers.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>}
+ return <Modal title="新增交易" onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>post('/ledger/transactions?space='+ledger.id,{...form,amount:form.amount,occurred_at:new Date(form.occurred_at).toISOString(),currency:form.currency||null,account_id:form.account_id||null,category_id:form.category_id||null,split:together&&form.direction!=='transfer'?splitBody(split):null}),ledgers.length>1?`已記到「${ledger.name}」`:'已新增交易');onClose()}catch(x){setError(x.message)}}}>
+  <ErrorBox message={error}/>{ledgers.length>1&&<Field label="記到哪本帳" hint={ledger.id===ledgers[0].id?'':'這本帳的成員都看得到這筆'}><select value={ledger.id} onChange={e=>{choose(e.target.value);setSplit(newSplit(ledgers.find(x=>x.id===e.target.value).members,me));setForm(f=>({...f,account_id:'',category_id:''}))}}>{ledgers.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>}
   <div className="form-grid"><Field label="金額"><input required inputMode="decimal" value={form.amount} onChange={e=>set('amount',e.target.value)}/></Field><Field label="類型"><select value={form.direction} onChange={e=>set('direction',e.target.value)}><option value="expense">支出</option><option value="income">收入</option><option value="transfer">轉帳</option></select></Field></div>
   <Field label="幣別" hint={(form.currency||own)!=='TWD'?'支出統計會依當日匯率換算成新台幣':''}><select value={form.currency} onChange={e=>set('currency',e.target.value)}><option value="">跟隨帳戶（{own}）</option>{CURRENCIES.map(c=><option key={c} value={c}>{c}</option>)}</select></Field>
   <Field label="商家／說明"><input required value={form.merchant} onChange={e=>set('merchant',e.target.value)}/></Field>
   <div className="form-grid"><Field label="時間"><input type="datetime-local" value={form.occurred_at} onChange={e=>set('occurred_at',e.target.value)}/></Field><Field label="帳戶"><select value={form.account_id} onChange={e=>set('account_id',e.target.value)}><option value="">未指定</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></Field></div>
   <Field label="分類" hint="留空會交給自動分類"><select value={form.category_id} onChange={e=>set('category_id',e.target.value)}><option value="">自動分類</option>{categories.map(c=><option key={c.id} value={c.id}>{c.path}</option>)}</select></Field>
+  {together&&form.direction!=='transfer'&&<><Check checked={split.on} onChange={e=>setSplit({...split,on:e.target.checked})}>要分帳（有人先付，大家分攤）</Check>{split.on&&<SplitFields value={split} onChange={setSplit} members={ledger.members} me={me} amount={form.amount} currency={form.currency||own}/>}</>}
   <Field label="備註"><input value={form.note} onChange={e=>set('note',e.target.value)}/></Field><div className="modal-actions"><Button type="submit">保存</Button></div></form></Modal>
 }
 
 function CategorySelect({categories,value,onChange,kind}){return <select value={value||''} onChange={e=>onChange(e.target.value)} aria-label="分類"><option value="">選擇分類</option>{categories.filter(c=>!c.archived&&(!kind||kind==='transfer'||c.kind===kind)&&!categories.some(x=>x.parent_id===c.id)).map(c=><option key={c.id} value={c.id}>{c.path}</option>)}</select>}
 
 // Opened from anywhere: the + of the phone navigation, the ledger page, or the shortcut of the installed app.
-export function AddTransaction({refresh,act,onClose,ledgers}){
+export function AddTransaction({refresh,act,onClose,ledgers,me}){
  const space=useContext(Space),[id,choose]=useState(space.id),ledger=ledgers.find(x=>x.id===id)||ledgers[0]
  const {data:accounts}=useLoad('/ledger/accounts?space='+ledger.id,refresh),{data:categories}=useLoad('/ledger/categories?space='+ledger.id,refresh)
- return <TxForm ledgers={ledgers} ledger={ledger} choose={choose} accounts={(accounts||[]).filter(usable)} categories={(categories||[]).filter(c=>!c.archived&&!(categories||[]).some(x=>x.parent_id===c.id))} onClose={onClose} act={act}/>
+ return <TxForm me={me} ledgers={ledgers} ledger={ledger} choose={choose} accounts={(accounts||[]).filter(usable)} categories={(categories||[]).filter(c=>!c.archived&&!(categories||[]).some(x=>x.parent_id===c.id))} onClose={onClose} act={act}/>
 }
 
 export function Ledger(props){
- const [month,choose]=useState(thisMonth()),[q,setQ]=useState(''),[status,setStatus]=useState(''),[day,setDay]=useState(''),[part,setPart]=useState(''),list=useRef(null),canWrite=useContext(Rights)('edit_own'),space=useContext(Space)
+ const [month,choose]=useState(thisMonth()),[q,setQ]=useState(''),[status,setStatus]=useState(''),[day,setDay]=useState(''),[part,setPart]=useState(''),list=useRef(null),can=useContext(Rights),canWrite=can('edit_own'),space=useContext(Space),[splitting,setSplitting]=useState(null),[sharing,setSharing]=useState(null)
+ // Shared purchases count with one's own part, like in the charts above.
+ const counts=x=>(x.currency==='TWD'?Number(x.amount):Number(x.amount_twd||0))*(x.shared?x.shared.own_amount/x.amount:1),mayShare=space.personal&&props.spaces.some(s=>!s.archived&&s.can.includes('add'))
  const by=x=>space.personal?'':(x.created_by===props.me.id?'你':space.members.find(m=>m.user_id===x.created_by)?.display_name||'')
  const setMonth=v=>{if(v){choose(v);setDay('');setPart('')}}
  const [y,m]=month.split('-').map(Number),end=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10)
@@ -105,7 +110,7 @@ export function Ledger(props){
  // The charts count spending only, so a list opened from them does too: their sums must agree.
  const chosen=group?'&category_id='+group.ids.join(','):'',only=day||group?'&direction=expense':''
  const {data:rows,error}=useLoad(`/ledger/transactions?start=${day||month+'-01'}&end=${day||end}&limit=1000${only}${chosen}${status?'&status='+status:''}${q?'&q='+encodeURIComponent(q):''}`,props.refresh)
- const show=()=>list.current?.scrollIntoView({behavior:'smooth',block:'start'}),sum=(rows||[]).reduce((s,x)=>s+(x.currency==='TWD'?Number(x.amount):Number(x.amount_twd||0)),0)
+ const show=()=>list.current?.scrollIntoView({behavior:'smooth',block:'start'}),sum=(rows||[]).reduce((s,x)=>s+counts(x),0)
  const {data:accounts}=useLoad('/ledger/accounts',props.refresh)
  const spent=(summary?.by_category||[]).reduce((s,x)=>s+x.amount,0)
  return <><Heading eyebrow="AI LEDGER" title="記帳總覽" subtitle={space.personal?'Apple Pay 自動入帳、帳單匯入與手動交易；分類可隨時修正，系統會記住商家。':'成員一起記的帳。每一筆都看得出是誰記的。'}><input type="month" value={month} onChange={e=>setMonth(e.target.value)} aria-label="月份"/><Button needs="add" className="desktop-only" onClick={props.add}><Plus size={15}/>新增交易</Button></Heading>
@@ -114,12 +119,14 @@ export function Ledger(props){
   <div className="two-columns"><Panel title="每天的支出"><SpendingCalendar month={month} days={summary?.by_day} selected={day} onSelect={setDay} onShow={show}/></Panel>
    <Panel title="花在哪裡">{groups.length?<><CategoryDonut groups={groups} selected={part} onSelect={setPart}/>{group&&<div className="calendar-foot padded"><span>{group.count} 筆 · {money(group.amount)}</span><button type="button" className="text-button" onClick={show}>看交易</button></div>}
     <details className="padded"><summary>全部分類的金額</summary><DataTable rows={summary?.by_category||[]} columns={[{label:'分類',key:'category'},{label:'金額',render:x=>money(x.amount)},{label:'占比',render:x=>spent?Math.round(x.amount/spent*100)+'%':'—'},{label:'筆數',key:'count'}]}/></details></>:<Empty title="這個月還沒有支出"/>}</Panel></div>
+  {!space.personal&&<Balances month={month} refresh={props.refresh} act={props.act} me={props.me}/>}
   <Panel title="預算"><div className="padded"><BudgetBars rows={summary?.budgets}/></div></Panel>
   <div ref={list} className="scroll-target"/><Panel title="交易明細">{(day||group)&&<div className="active-filters">{day&&<button type="button" onClick={()=>setDay('')}>{Number(day.slice(5,7))}/{Number(day.slice(8))}<X size={13} aria-label="取消日期"/></button>}{group&&<button type="button" onClick={()=>setPart('')}>{group.name}<X size={13} aria-label="取消分類"/></button>}<span>{rows?`${rows.length} 筆支出 · ${money(sum)}`:'讀取中…'}</span></div>}<div className="toolbar"><div className="tabs">{[['','全部'],['needs_review','待審核'],['pending','分類中'],['classified','已分類']].map(([k,l])=><button key={k} className={status===k?'active':''} onClick={()=>setStatus(k)}>{l}</button>)}</div><input placeholder="搜尋商家或備註" value={q} onChange={e=>setQ(e.target.value)}/></div>
-   <DataTable cards="tx-cards" rows={rows||[]} empty={day||group?'沒有符合的交易。':'這個月份沒有交易。'} columns={[{label:'時間',render:x=>dateTime(x.occurred_at).slice(0,-3)},{label:'商家',render:x=><div><strong>{x.merchant_raw}</strong><small className="block muted">{x.card_label||kindLabel[accounts?.find(a=>a.id===x.account_id)?.kind]||''}{x.is_reconciled?' · 已對帳':''}{by(x)&&<span className="recorded-by">{by(x)} 記</span>}</small></div>},{label:'金額',render:x=><b className={x.direction==='income'?'fall':''}><Amount value={x.amount} currency={x.currency} twd={x.amount_twd} sign={x.direction==='income'?'+':x.direction==='transfer'?'⇄ ':''}/></b>},
+   <DataTable cards="tx-cards" rows={rows||[]} empty={day||group?'沒有符合的交易。':'這個月份沒有交易。'} columns={[{label:'時間',render:x=>dateTime(x.occurred_at).slice(0,-3)},{label:'商家',render:x=><div><strong>{x.merchant_raw}</strong><small className="block muted">{x.card_label||kindLabel[accounts?.find(a=>a.id===x.account_id)?.kind]||''}{x.is_reconciled?' · 已對帳':''}{by(x)&&<span className="recorded-by">{by(x)} 記</span>}</small><SplitNote tx={x} me={props.me}/></div>},{label:'金額',render:x=><b className={x.direction==='income'?'fall':''}><Amount value={x.amount} currency={x.currency} twd={x.amount_twd} sign={x.direction==='income'?'+':x.direction==='transfer'?'⇄ ':''}/></b>},
     {label:'分類',render:x=>canWrite&&x.editable?<CategorySelect categories={categories||[]} kind={x.direction} value={x.category_id} onChange={v=>v&&props.act(()=>patch('/ledger/transactions/'+x.id,{category_id:v,version:x.version}),'已更新分類並記住此商家').catch(()=>{})}/>:x.category_name||'未分類'},
     {label:'來源',render:x=><Badge status={x.status==='classified'?'ok':x.status==='needs_review'?'pending':'running'}>{sourceLabel[x.classify_source]||(x.status==='pending'?'分類中':'—')}{x.ai_confidence!=null&&x.classify_source!=='memory_exact'?' '+Math.round(x.ai_confidence*100)+'%':''}</Badge>},
-    ...!canWrite?[]:[{label:'',render:x=>x.editable&&<button className="icon-button" aria-label="刪除交易" onClick={()=>confirm(space.personal?'刪除這筆交易？':'刪除這筆交易？這本帳的成員都會看到你刪除了它。')&&props.act(()=>del('/ledger/transactions/'+x.id+'?version='+x.version),'已刪除').catch(()=>{})}><Trash2 size={14}/></button>}]]}/></Panel>
+    ...!canWrite?[]:[{label:'',render:x=>x.editable&&<div className="row-actions">{x.direction!=='transfer'&&(space.personal?mayShare||x.shared:space.members.filter(m=>!m.left).length>1||x.paid_by)&&<button className="icon-button" aria-label={space.personal?'分享到共用帳本':'分帳'} title={space.personal?'分享到共用帳本':'分帳'} onClick={()=>space.personal?setSharing(x):setSplitting(x)}><Users size={14}/></button>}<button className="icon-button" aria-label="刪除交易" onClick={()=>confirm(x.shared?'只刪除你個人帳本的這一筆？共用帳本那一份會留著；要一起拿掉，請先取消分享。':space.personal?'刪除這筆交易？':'刪除這筆交易？這本帳的成員都會看到你刪除了它。')&&props.act(()=>del('/ledger/transactions/'+x.id+'?version='+x.version),'已刪除').catch(()=>{})}><Trash2 size={14}/></button></div>}]]}/></Panel>
+  {splitting&&<SplitEditor tx={splitting} me={props.me} act={props.act} onClose={()=>setSplitting(null)}/>}{sharing&&<ShareDialog tx={sharing} spaces={props.spaces} me={props.me} act={props.act} onClose={()=>setSharing(null)}/>}
  </>
 }
 

@@ -60,8 +60,12 @@ _RULES=[
     (R+' '+W,r'ledger/(settings|embedding/status|embeddings/rebuild)',('admin',),NO_SPACE),
     (W,r'ledger/webhook-keys(/[^/]+)?',('ledger:write',SESSION),NO_SPACE),
     (R,r'ledger/webhook-keys',('ledger:read',),NO_SPACE),
-    (R,r'ledger/(accounts|categories|transactions|review|summary|imports(/[^/]+)?|memory)',('ledger:read',),'view'),
+    (R,r'ledger/(accounts|categories|transactions|review|summary|imports(/[^/]+)?|memory|balances|settlements)',('ledger:read',),'view'),
     ('POST',r'ledger/transactions',('ledger:write',),'add'),
+    ('POST',r'ledger/settlements',('ledger:write',),'add'),
+    ('DELETE',r'ledger/settlements/[^/]+',('ledger:write',),'edit_own'),
+    ('PUT',r'ledger/transactions/[^/]+/split',('ledger:write',),'edit_own'),
+    ('POST DELETE',r'ledger/transactions/[^/]+/share',('ledger:write',),'own'),   # from one's personal ledger; the household is checked in the handler
     ('PATCH DELETE',r'ledger/transactions/[^/]+',('ledger:write',),'edit_own'),
     ('POST',r'ledger/(transactions/[^/]+/classify|review/confirm-suggestions)',('ledger:write',),'edit_own'),
     ('POST',r'ledger/classify-pending',('ledger:write',),'edit_any'),

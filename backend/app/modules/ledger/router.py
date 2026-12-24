@@ -15,9 +15,10 @@ from ...core import api_keys,embeddings,metrics
 from ...core.auth import current_user,require_admin
 from ...core import spaces
 from ...core.spaces import current_space
-from .models import AccountGrant,AccountOwner,LedgerAccount,Category,LedgerTransaction,MerchantMemory,WebhookKey,StatementImport,StatementLine
+from .models import AccountGrant,AccountOwner,Settlement,TransactionLink,TransactionShare,LedgerAccount,Category,LedgerTransaction,MerchantMemory,WebhookKey,StatementImport,StatementLine
 from .service import delete_transaction,embed_soon,ingest,tx_view,category_map,review_counts
-from . import access,settings as ledger_settings
+from . import access,settings as ledger_settings,split
+from .access import described,editable,visible_tx
 from .classify import correct,rebuild_memory_embeddings
 from .reconcile import import_statement
 from ..wealth import fx
@@ -48,14 +49,6 @@ def check_refs(db,space,account_ids=(),category_id=None):
         if not row or row.space_id!=space.space_id:raise ValueError('分類不存在')
 
 
-def visible_tx(view,tx):return not {tx.account_id,tx.counter_account_id}&view.hidden
-
-
-def editable(space,view,tx):
-    """Contributors change what they recorded themselves; nobody changes an account they only look at."""
-    return (space.can('edit_any') or (space.can('edit_own') and tx.created_by==space.user_id)) and not {tx.account_id,tx.counter_account_id}&set(view.limited)
-
-
 def own_tx(db,space,tid,lock=True):
     """A transaction this person may change. Invisible ones look missing; others are refused."""
     tx=owned(db,LedgerTransaction,tid,space,'找不到交易',lock);view=access.view(db,space)
@@ -69,9 +62,6 @@ def fresh(space,row,version,view):
     if version is None and not space.personal:raise ValueError('請重新整理後再修改（缺少目前版本）')
     if version is not None and version!=row.version:raise HTTPException(409,{'code':'conflict','message':'剛剛已經有人改過這一筆，已載入最新內容，請確認後再改一次','current':view(row)})
     row.version+=1
-
-
-def described(tx):return f'{tx.merchant_raw[:60]} {"+" if tx.direction=="income" else ""}{tx.currency+" " if tx.currency!=fx.BASE else "NT$"}{tx.amount:,.2f}'.removesuffix('.00')
 
 
 # ---------- Apple Pay webhook ----------
@@ -286,11 +276,11 @@ def membership_of(db,space_id,user_id):
     return row if row and not row.left_at and home and home.kind=='household' and not home.archived_at else None
 
 
-class ShareInput(Strict):percent:Decimal=Field(ge=0,le=100,decimal_places=2)
+class PercentInput(Strict):percent:Decimal=Field(ge=0,le=100,decimal_places=2)
 
 
 @router.put('/accounts/{aid}/my-share')
-def account_share(aid:str,data:ShareInput,space=Depends(current_space),db=Depends(get_db)):
+def account_share(aid:str,data:PercentInput,space=Depends(current_space),db=Depends(get_db)):
     """How much of a household account counts in the caller's own net worth."""
     row=owned(db,LedgerAccount,aid,space,'找不到帳戶',lock=True)   # the lock keeps two people from passing 100% together
     if aid in access.view(db,space).unseen:raise HTTPException(404,'找不到帳戶')
@@ -359,6 +349,19 @@ def category_update(cid:str,data:CategoryInput,space=Depends(current_space),db=D
 
 # ---------- Transactions ----------
 
+class Part(Strict):
+    user_id:str=Field(max_length=36)
+    value:Decimal|None=None   # a percentage or an amount; not used for equal parts
+
+
+class SplitInput(Strict):
+    paid_by:str|None=Field(None,max_length=36)   # empty: common money, nobody owes anything
+    method:Literal['equal','percent','amount']='equal'
+    parts:list[Part]=Field(default_factory=list,max_length=20)
+
+    def pairs(self):return [(p.user_id,p.value) for p in self.parts]
+
+
 class ManualInput(Strict):
     amount:Decimal=Field(gt=0,le=100000000)
     merchant:str=Field(min_length=1,max_length=500)
@@ -369,6 +372,7 @@ class ManualInput(Strict):
     category_id:str|None=None
     note:str=Field('',max_length=500)
     currency:str|None=None  # default: the account's currency
+    split:SplitInput|None=None
 
     @field_validator('currency')
     @classmethod
@@ -401,18 +405,20 @@ def transactions(start:date|None=None,end:date|None=None,status:str|None=None,ca
     if direction:query=query.where(LedgerTransaction.direction==direction)
     if account_id:query=query.where(or_(LedgerTransaction.account_id==account_id,LedgerTransaction.counter_account_id==account_id))
     if q:query=query.where(or_(LedgerTransaction.merchant_raw.ilike('%'+q+'%'),LedgerTransaction.note.ilike('%'+q+'%')))
-    cats=category_map(db,home)
-    return [{**tx_view(db,x,cats),'editable':not looking and editable(space,view,x)} for x in db.scalars(query.order_by(LedgerTransaction.occurred_at.desc()).limit(limit))]
+    cats=category_map(db,home);rows=list(db.scalars(query.order_by(LedgerTransaction.occurred_at.desc()).limit(limit)))
+    shares,links=({},{}) if looking else split.details(db,[x.id for x in rows])   # where else a member shared something is their business
+    return [{**tx_view(db,x,cats),'editable':not looking and editable(space,view,x),'shares':shares.get(x.id,[]),'shared':links.get(x.id)} for x in rows]
 
 
 @router.post('/transactions',status_code=201)
 def transaction_create(data:ManualInput,space=Depends(current_space),db=Depends(get_db)):
     if data.occurred_at.tzinfo is None:raise ValueError('交易時間必須帶時區')
     check_refs(db,space,(data.account_id,data.counter_account_id),data.category_id)
-    payload={**data.model_dump(),'amount':str(data.amount),'client_id':None}
+    payload={**data.model_dump(exclude={'split'}),'amount':str(data.amount),'client_id':None}
     tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id)
     if duplicate and not visible_tx(access.view(db,space),tx):tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=True)
     if data.counter_account_id:tx.counter_account_id=data.counter_account_id
+    if data.split and not duplicate and (data.split.parts or data.split.paid_by):split.assign(db,space,tx,data.split.paid_by,data.split.method,data.split.pairs())
     if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,space.user_id)
     db.commit()
     return {**tx_view(db,tx,category_map(db,space.space_id)),'duplicate':duplicate}
@@ -428,6 +434,8 @@ def transaction_patch(tid:str,data:TxPatch,space=Depends(current_space),db=Depen
         if tx.account_id!=data.account_id:changes.append('改帳戶')
         tx.account_id=data.account_id
     if data.note is not None and data.note!=tx.note:tx.note=data.note;changes.append('改備註')
+    if data.direction and data.direction!=tx.direction and (db.scalar(select(TransactionLink.origin_tx_id).where(or_(TransactionLink.origin_tx_id==tid,TransactionLink.tx_id==tid))) or
+        (data.direction=='transfer' and db.scalar(select(TransactionShare.user_id).where(TransactionShare.transaction_id==tid).limit(1)))):raise ValueError('這筆已經分帳或分享，請先取消再改類型')
     if data.direction and data.direction!=tx.direction:tx.direction=data.direction;changes.append({'expense':'改成支出','income':'改成收入','transfer':'改成轉帳'}[data.direction])
     if 'category_id' in fields and data.category_id:
         check_refs(db,space,category_id=data.category_id)
@@ -444,6 +452,79 @@ def transaction_delete(tid:str,version:int|None=None,space=Depends(current_space
     tx=own_tx(db,space,tid);fresh(space,tx,version,lambda x:tx_view(db,x,category_map(db,space.space_id)))
     spaces.log(db,space.space_id,space.user_id,'tx_deleted',f'刪除 {described(tx)}',tid,(tx.account_id,tx.counter_account_id))
     delete_transaction(db,tx);db.commit();return {'id':tid,'deleted':True}
+
+
+# ---------- Splitting and settling ----------
+
+class SplitPatch(SplitInput):version:int|None=None
+
+
+@router.put('/transactions/{tid}/split')
+def transaction_split(tid:str,data:SplitPatch,space=Depends(current_space),db=Depends(get_db)):
+    """Who paid and who bears how much. No parts and no payer: an ordinary household expense."""
+    tx=own_tx(db,space,tid);cats=category_map(db,space.space_id);fresh(space,tx,data.version,lambda x:tx_view(db,x,cats))
+    split.assign(db,space,tx,data.paid_by,data.method,data.pairs());tx.updated_at=now();db.commit()
+    return {**tx_view(db,tx,cats),'editable':True,'shares':split.details(db,[tid])[0].get(tid,[])}
+
+
+class ShareInput(Strict):
+    space_id:str=Field(max_length=36)
+    category_id:str|None=Field(None,max_length=36)   # of the household; default: the one with the same name
+    method:Literal['equal','percent','amount']='equal'
+    parts:list[Part]=Field(default_factory=list,max_length=20)
+
+
+@router.post('/transactions/{tid}/share',status_code=201)
+def transaction_share(tid:str,data:ShareInput,space=Depends(current_space),user=Depends(current_user),db=Depends(get_db)):
+    """Put a personal transaction into a household as well: paid by me, borne by whoever is named."""
+    home=spaces.resolve(db,user,data.space_id)
+    if not space.personal:raise ValueError('只有個人帳本的交易可以分享')
+    if not home or home.personal or not home.can('add'):raise ValueError('不能記到這本帳')
+    copy=split.share(db,home,own_tx(db,space,tid),data.category_id,data.method,[(p.user_id,p.value) for p in data.parts]);db.commit()
+    return {'transaction_id':copy.id,**split.details(db,[tid])[1][tid]}
+
+
+@router.delete('/transactions/{tid}/share')
+def transaction_unshare(tid:str,space=Depends(current_space),user=Depends(current_user),db=Depends(get_db)):
+    split.unshare(db,user,own_tx(db,space,tid));db.commit();return {'id':tid,'shared':None}
+
+
+@router.get('/balances')
+def balances(month:str|None=Query(None,pattern=r'^\d{4}-\d{2}$'),space=Depends(current_space),db=Depends(get_db)):
+    if space.personal:raise ValueError('個人帳本沒有分帳')
+    return split.balances(db,space.space_id,access.view(db,space).hidden,month)
+
+
+class SettlementInput(Strict):
+    from_user:str=Field(max_length=36)
+    to_user:str=Field(max_length=36)
+    amount:Decimal=Field(gt=0,le=100000000,decimal_places=2)
+    settled_on:date|None=None
+    note:str=Field('',max_length=200)
+
+
+@router.get('/settlements')
+def settlements(limit:int=Query(50,ge=1,le=500),space=Depends(current_space),db=Depends(get_db)):
+    return json_value([{**public(x),'editable':space.can('edit_any') or (space.can('edit_own') and x.created_by==space.user_id)} for x in db.scalars(select(Settlement).where(Settlement.space_id==space.space_id).order_by(Settlement.settled_on.desc(),Settlement.created_at.desc()).limit(limit))])
+
+
+@router.post('/settlements',status_code=201)
+def settlement_create(data:SettlementInput,space=Depends(current_space),db=Depends(get_db)):
+    if space.personal:raise ValueError('個人帳本沒有分帳')
+    names=spaces.names(db,space.space_id)
+    if data.from_user==data.to_user or not {data.from_user,data.to_user}<=set(names):raise ValueError('請選擇這本帳的兩位成員')
+    if space.user_id not in (data.from_user,data.to_user) and not space.can('own'):raise ValueError('只能記錄和自己有關的還款')
+    today=datetime.now(TZ).date()
+    if data.settled_on and data.settled_on>today:raise ValueError('還款日期不可晚於今天')
+    row=Settlement(space_id=space.space_id,created_by=space.user_id,**{**data.model_dump(),'settled_on':data.settled_on or today});db.add(row);db.flush()
+    spaces.log(db,space.space_id,space.user_id,'settled',f'{names[row.from_user]} 還給 {names[row.to_user]} NT${row.amount:,.2f}'.removesuffix('.00'),row.id);db.commit();return json_value(public(row))
+
+
+@router.delete('/settlements/{sid}')
+def settlement_delete(sid:str,space=Depends(current_space),db=Depends(get_db)):
+    row=owned(db,Settlement,sid,space,'找不到還款紀錄',lock=True);names=spaces.names(db,space.space_id)
+    if not space.can('edit_any') and row.created_by!=space.user_id:raise HTTPException(403,'這筆還款是其他人記的，不能刪除')
+    spaces.log(db,space.space_id,space.user_id,'settlement_deleted',f'刪除還款：{names.get(row.from_user,"")} 還給 {names.get(row.to_user,"")} NT${row.amount:,.2f}'.removesuffix('.00'),sid);db.delete(row);db.commit();return {'id':sid,'deleted':True}
 
 
 @router.post('/transactions/{tid}/classify',status_code=202)

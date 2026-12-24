@@ -130,6 +130,7 @@ LEDGER_TABLES=('wealth.holdings','wealth.net_worth_snapshots','ledger.transactio
 def purge_ledger(db,space_id):
     """Delete every ledger row of a space. Returns how many rows went, by table."""
     p={'s':space_id};removed={'ledger.statement_lines':db.execute(text('DELETE FROM ledger.statement_lines WHERE import_id IN (SELECT id FROM ledger.statement_imports WHERE user_id=:s)'),p).rowcount}
+    db.execute(text('DELETE FROM ledger.settlements WHERE space_id=:s'),p)
     for table in LEDGER_TABLES:removed[table]=db.execute(text(f'DELETE FROM {table} WHERE user_id=:s'),p).rowcount
     return removed
 

@@ -104,6 +104,7 @@ curl -s http://127.0.0.1:8090/mcp -H "Authorization: Bearer wpat_你的權杖" \
 | `budget_status` | 本月各分類預算使用率與進度 | `ledger:read` |
 | `list_transactions` | 交易查詢（期間、分類、商家關鍵字、狀態） | `ledger:read` |
 | `review_queue` | 待人工確認的交易與 AI 建議分類 | `ledger:read` |
+| `household_balances` | 共用帳本的分帳餘額與建議還款 | `ledger:read` |
 | `categories` | 分類樹 | `ledger:read` |
 | `set_category` | **寫入**：修正一筆交易分類，並更新商家記憶 | `ledger:write` |
 | `quote` | 個股最新收盤 | `research:read` |

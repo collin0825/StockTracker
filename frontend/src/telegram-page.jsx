@@ -5,7 +5,7 @@ import {Badge,Button,Field,Check,ErrorBox,Notice,Panel,useLoad} from './componen
 import {ConnectFlow,ago,usePolling} from './telegram-connect'
 import {Heading} from './research-pages'
 
-const EMPTY={enabled:false,include_charts:true,chat_id:'',bot_token:'',clear_token:false,reports:true,budget_alerts:true,system_alerts:true,system_alert_level:'warning',chat:true,show_balances:false}
+const EMPTY={enabled:false,include_charts:true,chat_id:'',bot_token:'',clear_token:false,reports:true,budget_alerts:true,system_alerts:true,system_alert_level:'warning',chat:true,show_balances:false,ledger:''}
 
 // Everyone's own bot. Nobody, administrators included, can see or use another person's.
 export function Telegram(props){
@@ -15,6 +15,7 @@ export function Telegram(props){
  const [form,setForm]=useState(EMPTY),[result,setResult]=useState(null),[chats,setChats]=useState(null),[failure,setFailure]=useState(''),[link,setLink]=useState('')
  useEffect(()=>setActive(ago(data?.connect?.stage)),[data?.connect?.stage])
  // Polling must not undo what is being typed: follow the server only when it saved something new.
+ const shared=(props.spaces||[]).filter(x=>!x.archived&&x.can.includes('add'))
  const saved=data&&JSON.stringify(Object.keys(EMPTY).map(k=>data[k]))
  useEffect(()=>{if(data)setForm(Object.fromEntries(Object.keys(EMPTY).map(k=>[k,data[k]??EMPTY[k]])))},[saved])
  const set=(key,value)=>setForm(x=>({...x,[key]:value}))
@@ -40,6 +41,7 @@ export function Telegram(props){
     <Check checked={form.chat} disabled={!isPrivate} onChange={e=>set('chat',e.target.checked)}><strong>可以傳訊息記帳和查詢</strong></Check>
     {!isPrivate&&<Notice>目前的接收對象不是私人對話，只能發送通知，不能記帳。</Notice>}
     <Check checked={form.show_balances} disabled={!form.chat||!isPrivate} onChange={e=>set('show_balances',e.target.checked)}>允許在 Telegram 顯示總資產和帳戶餘額</Check>
+    {!!shared.length&&<Field label="傳訊息時記到" hint="記到個人時，每一筆下面都有按鈕可以分享到共用帳本。"><select value={form.ledger} onChange={e=>set('ledger',e.target.value)}><option value="">我的個人帳本</option>{shared.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}{form.ledger&&!shared.some(x=>x.id===form.ledger)&&<option value={form.ledger}>已不能使用（改記到個人帳本）</option>}</select></Field>}
     <p className="small muted">訊息會經過 Telegram 的伺服器，所以餘額預設不顯示。只有你本人的私人對話有作用。</p>
     <Button type="submit" busy={props.busy}>儲存</Button></form>
    <ul className="chat-examples"><li><code>午餐 120</code>記一筆，之後可以改分類或復原</li><li><code>昨天 計程車 250 現金</code>指定日期和帳戶</li><li><code>+50000 薪水</code>記收入</li><li><code>/today</code>今天花了多少</li><li><code>/budget</code>預算還剩多少</li><li><code>/stock 2330</code>查收盤價</li><li><code>/help</code>全部用法</li></ul></div></Panel>}

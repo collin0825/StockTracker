@@ -47,6 +47,7 @@ class TelegramInput(Strict):
     # Bookkeeping by message; None = leave as it is.
     chat: bool | None = None
     show_balances: bool = False
+    ledger: str | None = Field(None,max_length=36)  # where messages are recorded; '' = the personal ledger, None = as it is
 
     @field_validator('bot_token','chat_id',mode='before')
     @classmethod

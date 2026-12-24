@@ -208,3 +208,6 @@ table.tx-cards td[colspan]{grid-column:1/-1;grid-area:auto}
 .recorded-by{margin-left:6px;padding:1px 7px;border-radius:999px;background:#29243b;color:#c4b5ff;white-space:nowrap}
 .invite-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:6px 0}
 .modal .form-stack .form-stack{padding:0}
+.split-box{border:1px solid var(--border);border-radius:9px;padding:12px 14px;margin:0;display:grid;gap:11px;min-width:0}.split-box legend{padding:0 6px;color:var(--muted);font-size:12px}
+.split-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:38px}.split-value{display:flex;align-items:center;gap:6px}.split-value input{width:110px;text-align:right}.split-off{color:#ffd166}
+.split-note{color:#c4b5ff}.owe-list{list-style:none;margin:0 0 12px;padding:0}.owe-list li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)}.owe-list .gets{color:#70f5c6}.owe-list .owes{color:#ffd166}.suggestions{margin:0 0 12px}

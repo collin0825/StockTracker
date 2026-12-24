@@ -116,10 +116,13 @@ def change_role(sid:str,uid:str,data:RoleInput,user=Depends(A.current_user),db=D
 
 
 @router.delete('/{sid}/members/{uid}')
-def leave(sid:str,uid:str,user=Depends(A.current_user),db=Depends(get_db)):
+def leave(sid:str,uid:str,confirm:bool=False,user=Depends(A.current_user),db=Depends(get_db)):
     """Remove someone (owners) or leave."""
     membership(db,user,sid,owner=uid!=user.id,lock=True);row=other_member(db,sid,uid)
     if row.role=='owner' and not spaces.other_owners(db,sid,uid):raise ValueError('你是唯一的擁有者，請先把另一位成員改成擁有者，或封存這本帳')
+    from ..modules.ledger.split import open_balance
+    rest=open_balance(db,sid,uid)
+    if rest and not confirm:raise HTTPException(409,{'code':'unsettled','message':f'{"你" if uid==user.id else row.display_name}還有 NT${abs(rest):,.0f} {"沒有收回" if rest>0 else "沒有還"}。帳上會保留這個金額，確定要{"離開" if uid==user.id else "移除"}嗎？'})
     spaces.end_membership(db,row);spaces.log(db,sid,user.id,'member_left',f'{row.display_name} 離開了' if uid==user.id else f'移除 {row.display_name}',uid);db.commit()
     return {'user_id':uid,'left':True}
 

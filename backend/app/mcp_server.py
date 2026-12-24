@@ -38,7 +38,7 @@ INSTRUCTIONS=('Personal Wealth OS：個人記帳、淨值與台股研究資料�
 TOOL_SCOPES={
     'spaces':('ledger:read',),
     'net_worth':('wealth:read',),'net_worth_history':('wealth:read',),'portfolio':('wealth:read',),'budget_status':('ledger:read',),
-    'spending_total':('ledger:read',),'spending_breakdown':('ledger:read',),'list_transactions':('ledger:read',),'review_queue':('ledger:read',),'categories':('ledger:read',),
+    'spending_total':('ledger:read',),'spending_breakdown':('ledger:read',),'list_transactions':('ledger:read',),'review_queue':('ledger:read',),'household_balances':('ledger:read',),'categories':('ledger:read',),
     'set_category':('ledger:write',),
     'quote':('research:read',),'affordability':('research:read',),'search_filings':('research:read',),'watchlist_signals':('research:read',),
     'what_if_cut':('ledger:read','research:read'),
@@ -177,6 +177,16 @@ async def review_queue(limit:int=50,space:str|None=None)->list:
 
 
 @mcp.tool(annotations=READ)
+async def household_balances(space:str,month:str|None=None)->dict:
+    """共用帳本的分帳結果：每人先付、分攤、已還與餘額（正數＝該收回，負數＝該還），以及建議的還款。space 必填，用 spaces 取得。"""
+    def run(db,view,home):
+        from .modules.ledger.split import balances
+        if home.personal:raise ValueError('個人帳本沒有分帳')
+        return balances(db,view.space_id,view.hidden,month)
+    return await ledger(run,space)
+
+
+@mcp.tool(annotations=READ)
 async def categories(space:str|None=None)->list:
     """所有分類（路徑、類型、月預算）。set_category 需要分類名稱或 id。"""
     def run(db,view,home):
@@ -194,7 +204,8 @@ async def set_category(transaction_id:str,category:str,apply_to_same_merchant:bo
     def run(db,view,home):
         from fastapi import HTTPException
         from .modules.ledger.classify import correct
-        from .modules.ledger.router import described,editable,own_tx
+        from .modules.ledger.access import described,editable
+        from .modules.ledger.router import own_tx
         from .core.spaces import log
         ids=q().resolve_category(db,category,space_id=view.space_id)
         if len(ids)!=1:

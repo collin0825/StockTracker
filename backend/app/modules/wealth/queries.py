@@ -14,7 +14,7 @@ from ...data import public,json_value
 from ...models import Instrument,PaperAccount,Position,MarketQuote,Bar
 from ...core.models import Space,SpaceMember
 from ..ledger.access import View
-from ..ledger.models import AccountGrant,AccountOwner,LedgerAccount,LedgerTransaction,Category
+from ..ledger.models import AccountGrant,AccountOwner,LedgerAccount,LedgerTransaction,Category,TransactionLink
 from .models import Holding,NetWorthSnapshot
 from . import fx
 
@@ -52,6 +52,12 @@ def visible(space_id,hidden=()):
     """Transactions of a space, without those of accounts this person may not look into."""
     T=LedgerTransaction;own=T.space_id==space_id
     return and_(own,*[or_(c.is_(None),c.not_in(hidden)) for c in (T.account_id,T.counter_account_id)]) if hidden else own
+
+
+def counted():
+    """TWD value of a row as spending of its ledger: all of it, or only one's own part once it was shared with a household."""
+    T=LedgerTransaction;own=select(TransactionLink.own_amount).where(TransactionLink.origin_tx_id==T.id).scalar_subquery()
+    return func.round(fx.twd()*func.coalesce(own/T.amount,1),2)
 
 
 def balance_row(db,a,as_of):
@@ -220,7 +226,7 @@ def hidden_total(db,start,end,*,space_id,hidden=()):
     """Spending from accounts this person may not look into: only the sum, so the budget still adds up."""
     if not hidden:return None
     lo,hi=bounds(start,end);T=LedgerTransaction
-    amount,count=db.execute(select(func.coalesce(func.sum(fx.twd()),0),func.count()).where(T.space_id==space_id,T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi,~visible(space_id,hidden))).one()
+    amount,count=db.execute(select(func.coalesce(func.sum(counted()),0),func.count()).where(T.space_id==space_id,T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi,~visible(space_id,hidden))).one()
     return {'amount':money(amount),'count':count}
 
 
@@ -228,7 +234,7 @@ def spending_summary(db,start=None,end=None,group_by='category',category=None,di
     end=parse_day(end,today());start=parse_day(start,end.replace(day=1))
     if start>end:raise ValueError('起始日不可晚於結束日')
     if (end-start).days>1100:raise ValueError('查詢區間最多三年')
-    lo,hi=bounds(start,end);T=LedgerTransaction;amount=func.coalesce(func.sum(fx.twd()),0)
+    lo,hi=bounds(start,end);T=LedgerTransaction;amount=func.coalesce(func.sum(counted()),0)
     base=and_(visible(space_id,hidden),T.direction==direction,T.occurred_at>=lo,T.occurred_at<=hi)
     if category:
         ids=resolve_category(db,category,space_id=space_id)
@@ -263,7 +269,7 @@ def spending_total(db,start=None,end=None,category=None,*,space_id,hidden=()):
 def budget_status(db,month=None,*,space_id,hidden=()):
     start,end=month_range(month);lo,hi=bounds(start,end);T=LedgerTransaction
     by_id,paths=category_tree(db,space_id)
-    spent=dict(db.execute(select(T.category_id,func.coalesce(func.sum(fx.twd()),0)).where(visible(space_id,hidden),T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi).group_by(T.category_id)).all())
+    spent=dict(db.execute(select(T.category_id,func.coalesce(func.sum(counted()),0)).where(visible(space_id,hidden),T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi).group_by(T.category_id)).all())
     elapsed=min((today()-start).days+1,(end-start).days+1) if start<=today() else 0
     days=(end-start).days+1
     out=[]
@@ -284,9 +290,10 @@ def list_transactions(db,start=None,end=None,category=None,merchant=None,status=
     if category:q=q.where(T.category_id.in_(resolve_category(db,category,space_id=space_id) or ['-']))
     if merchant:q=q.where(or_(T.merchant_raw.ilike('%'+merchant+'%'),T.merchant_norm.ilike('%'+merchant.lower()+'%')))
     if status:q=q.where(T.status==status)
-    _,paths=category_tree(db,space_id)
-    return [{'id':x.id,'time':x.occurred_at.astimezone(TZ).strftime('%Y-%m-%d %H:%M'),'merchant':x.merchant_raw,'amount':money(x.amount),'currency':x.currency,'amount_twd':money(x.amount) if x.currency==fx.BASE else money(x.amount_twd) if x.amount_twd is not None else None,'direction':x.direction,'category':paths.get(x.category_id),'status':x.status,'source':x.source}
-            for x in db.scalars(q.order_by(T.occurred_at.desc()).limit(max(1,min(int(limit),500))))]
+    _,paths=category_tree(db,space_id);found=list(db.scalars(q.order_by(T.occurred_at.desc()).limit(max(1,min(int(limit),500)))))
+    own=dict(db.execute(select(TransactionLink.origin_tx_id,TransactionLink.own_amount).where(TransactionLink.origin_tx_id.in_([x.id for x in found]))).all())
+    return [{'id':x.id,'time':x.occurred_at.astimezone(TZ).strftime('%Y-%m-%d %H:%M'),'merchant':x.merchant_raw,'amount':money(x.amount),'currency':x.currency,'amount_twd':money(x.amount) if x.currency==fx.BASE else money(x.amount_twd) if x.amount_twd is not None else None,'direction':x.direction,'category':paths.get(x.category_id),'status':x.status,'source':x.source,**({'own_share':money(own[x.id])} if x.id in own else {})}
+            for x in found]
 
 
 # ---------- Market ----------
