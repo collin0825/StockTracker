@@ -1,5 +1,7 @@
 # 自動部署
 
+> 正式環境是 Windows Server，安裝與搬家步驟見 [部署到 Windows Server](windows-server.md)。這台 Mac 已改成只監看、不自動更新（`--channel none`）。
+
 合併進 `main` 後，執行 Wealth OS 的主機會自己換成新版本。主機**主動去拉**映像，不需要對外開放任何連接埠，GitHub 上也沒有這台主機的任何憑證。
 
 ```
@@ -19,15 +21,18 @@ python3 scripts/deploy.py install
 這會：
 
 - 建立 `~/.wealth-os/`（只有你的帳號能讀），放設定、`.env` 的副本、備份與紀錄。
-- 建立每 5 分鐘執行一次的定時器：macOS 用 launchd，Linux 用 systemd 使用者服務。
+- 建立每 5 分鐘執行一次的定時器：macOS 用 launchd；Linux 用 systemd，以 root 安裝時是系統服務，不需要登入，否則是使用者服務。
 
 不直接讀專案裡的 `.env` 與腳本，是因為 macOS 的背景工作不一定有權限讀外接磁碟，而且磁碟可能沒掛載。**改了專案的 `.env` 之後要執行 `sync-env`**，下次部署才會生效。
 
 | 選項 | 預設 | 說明 |
 | --- | --- | --- |
-| `--channel` | `latest` | `latest` 跟 `main`；`dev` 跟 `dev` 分支，適合測試機 |
+| `--channel` | `latest` | `latest` 跟 `main`；`dev` 跟 `dev` 分支，適合測試機；`none` 只監看，不更新 |
 | `--interval` | `300` | 檢查間隔（秒） |
 | `--env-file` | 專案的 `.env` | 要複製的設定檔 |
+| `--from` | — | 接手另一台主機用 `scripts/export.sh` 打包的資料夾，首次部署時匯入 |
+
+重新執行 `install` 時，沒有指定的選項沿用原本的設定。
 
 ## 日常操作
 
@@ -93,5 +98,5 @@ xargs podman start < /tmp/wos-services
 
 ## 限制
 
-- 主機要開機、已登入，而且 Podman machine 在執行。Podman 沒開時會跳過，等它啟動後再部署；**不會替你啟動 Podman**。
+- 在 macOS 上，主機要開機、已登入，而且 Podman machine 在執行。Podman 沒開時會跳過，等它啟動後再部署；**不會替你啟動 Podman**。
 - 沒有驗證映像簽章，信任來自 GitHub 帳號與 `main` 的合併權限。所以要為 `main` 開啟分支保護，並為 GitHub 帳號開啟兩步驟驗證。

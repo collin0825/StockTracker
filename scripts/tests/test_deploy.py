@@ -38,9 +38,10 @@ class Host:
     def keep_logs(self,release):self.calls.append(('logs',release['tag']));return Path('x.log')
     def healthy(self,release,timeout):
         if release['tag'] in self.broken:raise deploy.DeployError('健康檢查未通過')
+    def restore(self,release,path,expected):self.calls.append(('restore',path.read_bytes(),expected));return sum(expected.values())
 
 
-class DeployTest(unittest.TestCase):
+class Case(unittest.TestCase):
     def setUp(self):
         folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup)
         self.saved=(deploy.HOME,deploy.Host,deploy.Registry);self.addCleanup(self.restore)
@@ -57,6 +58,8 @@ class DeployTest(unittest.TestCase):
         with self.assertRaises(deploy.DeployError) as caught:self.run_once(*args,**kw)
         return str(caught.exception)
 
+
+class DeployTest(Case):
     def test_new_commit_is_backed_up_then_started(self):
         host=Host();state=self.run_once(Registry(A),host)
         self.assertEqual(state['current']['revision'],A)
@@ -138,6 +141,54 @@ class DeployTest(unittest.TestCase):
     def test_timer_never_contains_secrets(self):
         text=json.dumps({str(k):v for k,v in deploy.timer_files({**deploy.DEFAULTS}).items()})
         self.assertIn('deploy.py',text);self.assertNotIn('PASSWORD',text)
+
+
+    def test_watch_only_host_never_asks_for_a_release(self):
+        deploy.HOME.mkdir();(deploy.HOME/'config.json').write_text('{"channel":"none"}');registry=Registry(A);host=Host()
+        self.assertEqual(self.run_once(registry,host),{});self.assertEqual((registry.asked,host.calls),(0,[]))
+
+    def test_one_message_per_failing_version_not_one_every_five_minutes(self):
+        host=Host();host.pull=lambda prefix,tag:(_ for _ in ()).throw(deploy.DeployError('no network'));sent=[]
+        saved=deploy.tell;self.addCleanup(setattr,deploy,'tell',saved);deploy.tell=lambda text:(sent.append(text),True)[1]
+        for _ in range(3):self.fails(Registry(A),host)
+        self.assertEqual(len(sent),1);self.fails(Registry(B),host);self.assertEqual(len(sent),2)
+
+
+class MoveTest(Case):
+    """scripts/export.sh packs the folder on the old host; this is `install --from` on the new one."""
+    def setUp(self):
+        super().setUp();self.root=deploy.HOME.parent;self.folder=self.root/'move';self.folder.mkdir()
+        self.env=self.root/'source.env';self.env.write_text('POSTGRES_PASSWORD=secret-value\n')
+        (self.folder/'wealth-os.env').write_text(self.env.read_text());(self.folder/'database.dump').write_bytes(b'data');(self.folder/'counts.json').write_text('{"core.users":2,"public.prices":900}')
+        saved=(deploy.subprocess.run,deploy.timer_files);self.addCleanup(lambda:(setattr(deploy.subprocess,'run',saved[0]),setattr(deploy,'timer_files',saved[1])))
+        deploy.timer_files=lambda config:{self.root/'units/x':'unit'}
+
+    def install(self,**kw):
+        deploy.subprocess.run=lambda *a,**k:SimpleNamespace(returncode=0)
+        return self.run_once(None,None,'cmd_install',**{'bundle':None,'channel':None,'interval':None,'env_file':None,**kw})
+
+    def test_windows_can_read_the_scripts(self):
+        folder=Path(deploy.__file__).resolve().parents[1]/'deploy/windows'
+        self.assertTrue((folder/'setup.ps1').read_bytes().startswith(b'\xef\xbb\xbf'))  # PowerShell 5.1 reads anything else as ANSI
+        self.assertNotIn(b'\r',(folder/'setup.sh').read_bytes())
+
+    def test_an_incomplete_folder_changes_nothing(self):
+        (self.folder/'counts.json').unlink()
+        with self.assertRaises(deploy.DeployError):self.install(bundle=str(self.folder))
+        self.assertEqual(list(deploy.HOME.iterdir()),[])
+
+    def test_the_new_host_starts_with_the_moved_data_once(self):
+        self.install(bundle=str(self.folder));host=Host();self.assertNotIn('secret-value',self.output.getvalue())
+        self.assertEqual((deploy.HOME/'.env').read_text(),self.env.read_text());self.assertEqual(stat.S_IMODE((deploy.HOME/'restore.dump').stat().st_mode),0o600)
+        self.assertEqual(self.run_once(Registry(A),host)['current']['revision'],A)
+        self.assertEqual([c for c in host.calls if c[0] in ('restore','backup','up')],[('restore',b'data',{'core.users':2,'public.prices':900}),('up',deploy.tag_of(A))])
+        self.assertFalse((deploy.HOME/'restore.dump').exists());self.assertEqual(len(list((deploy.HOME/'backups').glob('*-moved.dump'))),1)
+        self.run_once(Registry(B),host);self.assertIn(('backup',deploy.tag_of(B)),host.calls)
+        with self.assertRaises(deploy.DeployError):self.install(bundle=str(self.folder))
+
+    def test_installing_again_keeps_the_chosen_channel_and_settings_file(self):
+        self.install(channel='none',env_file=str(self.env));self.install()
+        config=deploy.load()[0];self.assertEqual((config['channel'],config['interval'],config['env_file']),('none',300,str(self.env.resolve())))
 
 
 class WatchTest(unittest.TestCase):

@@ -9,9 +9,11 @@ internet can reach the host, and GitHub holds no credentials for it.
 The same timer is the outermost watchdog: when Podman or the site itself is down, nothing inside
 the containers can say so, and this script sends the Telegram message instead.
 
-  deploy.py install [--channel latest|dev] [--interval 300]   set up the state directory and timer
+  deploy.py install [--channel latest|dev|none] [--interval 300]  set up the state directory and timer
+                                                                 (none = only watch, never update)
+  deploy.py install --from FOLDER                                take over the data packed by export.sh on another host
   deploy.py run | status | rollback | sync-env | uninstall
-  deploy.py mute HOURS                                          no messages for a while (0 = on again)
+  deploy.py mute HOURS                                           no messages for a while (0 = on again)
 """
 import argparse
 import contextlib
@@ -34,6 +36,8 @@ HOME=Path(os.environ.get('WOS_DEPLOY_HOME') or Path.home()/'.wealth-os')
 PREFIX='ghcr.io/collin0825/stocktracker/'
 IMAGES=('backend','web','webhook-gateway','prometheus','grafana')
 LABEL='com.wealth-os.deploy'
+COUNTS="""select schemaname||'.'||tablename,(xpath('/row/c/text()',query_to_xml(format('select count(*) as c from %I.%I',schemaname,tablename),false,true,'')))[1]::text
+ from pg_tables where schemaname not in ('pg_catalog','information_schema') order by 1"""
 REVISION='org.opencontainers.image.revision'
 INDEX='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
 DEFAULTS={'channel':'latest','prefix':PREFIX,'interval':300,'keep_backups':5,'project':'twstock-research','web_url':'http://127.0.0.1:8088','health_timeout':240}
@@ -153,7 +157,7 @@ class Host:
 
     def problem(self):
         """For the watchdog: only what the containers cannot report themselves."""
-        if not self.ready():return '容器引擎 Podman 沒有在執行，整個系統停止中'
+        if not self.ready():return '容器引擎沒有在執行，整個系統停止中'
         down=[n for n in ('postgres','api','web','scheduler') if not self.running(n)]
         return '服務沒有在執行：'+'、'.join(down) if down else self.answers()
 
@@ -175,9 +179,26 @@ class Host:
         if 'IMAGE_TAG' not in text:raise DeployError('這個版本的映像沒有附 compose.yaml')
         return text
 
+    def start_database(self,release):
+        if not self.running('postgres'):self.compose(release,'up','-d','--no-build','--wait','postgres')
+
+    def counts(self):
+        """{table: rows}, to prove that a move lost nothing."""
+        out=self.run(self.engine,'exec',self.database,'psql','-U','twstock','-d','twstock','-At','-F','\t','-v','ON_ERROR_STOP=1','-c',COUNTS).stdout.decode()
+        return {k:int(v) for k,v in (x.split('\t') for x in out.splitlines())}
+
+    def restore(self,release,path,expected):
+        """Data moved from another host: into an empty database only, and all of it or nothing."""
+        self.start_database(release)
+        if self.counts():raise DeployError('這台主機的資料庫已經有資料，不會用搬來的資料覆蓋')
+        with path.open('rb') as f:self.run(self.engine,'exec','-i',self.database,'pg_restore','-U','twstock','-d','twstock','--single-transaction','--exit-on-error',stdin=f)
+        found=self.counts();wrong=[k for k in expected.keys()|found.keys() if expected.get(k)!=found.get(k)]
+        if wrong:raise DeployError('匯入後筆數不符：'+'、'.join(sorted(wrong)[:5]))
+        return sum(found.values())
+
     def backup(self,release,keep):
         """Custom-format dump, verified readable before anything is changed."""
-        if not self.running('postgres'):self.compose(release,'up','-d','--no-build','--wait','postgres')
+        self.start_database(release)
         folder=HOME/'backups';folder.mkdir(mode=0o700,exist_ok=True)
         path=folder/f"{datetime.now():%Y%m%d-%H%M%S}-before-{release['tag']}.dump"
         try:
@@ -279,7 +300,11 @@ def deploy(config,state,host,registry,revision):
     if not previous:
         running=host.current_image()
         if running and f"{running['prefix']}{running['tag']}"!=f"{release['prefix']}{release['tag']}":previous={**running,'revision':None,'compose':release['compose']}
-    log('備份資料庫：'+host.backup(release,config['keep_backups']).name)
+    moved=HOME/'restore.dump'
+    if moved.exists():
+        log(f"匯入搬移的資料：{host.restore(release,moved,read_json(HOME/'restore.json',{}))} 筆，與原主機一致")
+        (HOME/'backups').mkdir(mode=0o700,exist_ok=True);moved.replace(HOME/'backups'/f'{datetime.now():%Y%m%d-%H%M%S}-moved.dump')
+    else:log('備份資料庫：'+host.backup(release,config['keep_backups']).name)
     try:
         host.compose(release,'up','-d','--no-build','--remove-orphans')
         host.healthy(release,config['health_timeout'])
@@ -304,9 +329,11 @@ def note(state,message):
 
 def cmd_run(args):
     with locked():
-        config,state=load();host=Host(config);registry=Registry(config['prefix'])
+        config,state=load();host=Host(config)
         try:watch(host)
         except Exception as exc:log(f'監看檢查未完成：{type(exc).__name__}')  # must never block a deployment
+        if config['channel']=='none':return
+        registry=Registry(config['prefix'])
         if not host.ready():note(state,'容器引擎沒有在執行，等它啟動');return
         current=(state.get('current') or {}).get('revision')
         revision,why=wanted(registry,config['channel'],current)
@@ -317,7 +344,10 @@ def cmd_run(args):
             if revision==state.get('held'):return
         state.pop('held',None);state.pop('note',None)
         try:deploy(config,state,host,registry,revision)
-        except DeployError:tell(f'【部署失敗】\n▸ {tag_of(revision)} 沒有上線；原因在主機的 {HOME}/deploy.log');raise
+        except DeployError:
+            # A failed download or backup is retried every time; one message per version is enough.
+            if state.get('told_failed')!=revision and tell(f'【部署失敗】\n▸ {tag_of(revision)} 沒有上線；原因在主機的 {HOME}/deploy.log'):state['told_failed']=revision;save_state(state)
+            raise
         tell(f'【已更新】\n▸ 新版本 {tag_of(revision)} 已上線')
 
 
@@ -342,8 +372,13 @@ def cmd_mute(args):
     log(f'{args.hours:g} 小時內不送出主機監看訊息' if args.hours else '主機監看訊息已恢復')
 
 
+def env_source(args):
+    """The file named now, else the one used at install, else the project's own."""
+    return Path(args.env_file or load()[0].get('env_file') or Path(__file__).resolve().parents[1]/'.env').expanduser().resolve()
+
+
 def cmd_sync_env(args):
-    source=Path(args.env_file or load()[0].get('env_file','')).resolve()
+    source=env_source(args)
     if not source.is_file():raise DeployError(f'找不到 {source}')
     write_private(HOME/'.env',source.read_text());log(f'已更新 {HOME}/.env')
 
@@ -356,14 +391,29 @@ def timer_files(config):
         job={'Label':LABEL,'ProgramArguments':[python,str(HOME/'deploy.py'),'run'],'StartInterval':config['interval'],'RunAtLoad':True,'ProcessType':'Background','LowPriorityIO':True,
              'EnvironmentVariables':{'PATH':path,'WOS_DEPLOY_HOME':str(HOME)},'WorkingDirectory':str(HOME),'StandardOutPath':str(HOME/'deploy.log'),'StandardErrorPath':str(HOME/'deploy.log')}
         return {Path.home()/'Library/LaunchAgents'/(LABEL+'.plist'):dumps(job).decode()}
-    unit=Path.home()/'.config/systemd/user'
-    return {unit/'wealth-os-deploy.service':f'[Unit]\nDescription=Wealth OS deployment\n[Service]\nType=oneshot\nEnvironment=PATH={path} WOS_DEPLOY_HOME={HOME}\nWorkingDirectory={HOME}\nExecStart={python} {HOME}/deploy.py run\n',
+    # As root (a dedicated server) it is a system service and needs no login; otherwise it belongs to the user.
+    unit=Path('/etc/systemd/system') if os.geteuid()==0 else Path.home()/'.config/systemd/user'
+    return {unit/'wealth-os-deploy.service':f'[Unit]\nDescription=Wealth OS deployment\n[Service]\nType=oneshot\nEnvironment=PATH={path} WOS_DEPLOY_HOME={HOME}\nWorkingDirectory={HOME}\nExecStart={python} {HOME}/deploy.py run\nStandardOutput=append:{HOME}/deploy.log\nStandardError=append:{HOME}/deploy.log\n',
             unit/'wealth-os-deploy.timer':f"[Unit]\nDescription=Check for a new Wealth OS release\n[Timer]\nOnBootSec=60\nOnUnitInactiveSec={config['interval']}\n[Install]\nWantedBy=timers.target\n"}
+
+
+def systemctl(*args,**kw):return subprocess.run(['systemctl',*([] if os.geteuid()==0 else ['--user']),*args],**kw)
+
+
+def take_over(folder):
+    """First half of a move on the new host: keep the packed data for the first deployment."""
+    if load()[1].get('current'):raise DeployError('這台主機已經安裝過，不會用搬來的資料覆蓋')
+    for name in ('database.dump','counts.json','wealth-os.env'):
+        if not (folder/name).is_file():raise DeployError(f'{folder} 裡沒有 {name}')
+    write_private(HOME/'.env',(folder/'wealth-os.env').read_text());write_private(HOME/'restore.json',(folder/'counts.json').read_text())
+    with os.fdopen(os.open(HOME/'restore.tmp',os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600),'wb') as out,(folder/'database.dump').open('rb') as data:shutil.copyfileobj(data,out)
+    (HOME/'restore.tmp').replace(HOME/'restore.dump')
 
 
 def cmd_install(args):
     HOME.mkdir(mode=0o700,parents=True,exist_ok=True);HOME.chmod(0o700)
-    config={**load()[0],'channel':args.channel,'interval':args.interval,'env_file':str(Path(args.env_file).resolve())}
+    if args.bundle:take_over(Path(args.bundle).expanduser());args.env_file=str(HOME/'.env')
+    config=load()[0];config={**config,'channel':args.channel or config['channel'],'interval':args.interval or config['interval'],'env_file':str(env_source(args))}
     write_private(HOME/'config.json',json.dumps(config,indent=1))
     cmd_sync_env(args)
     if Path(__file__).resolve()!=(HOME/'deploy.py').resolve():shutil.copyfile(__file__,HOME/'deploy.py')
@@ -374,24 +424,23 @@ def cmd_install(args):
         subprocess.run(['launchctl','bootout',domain,plist],capture_output=True)
         subprocess.run(['launchctl','bootstrap',domain,plist],check=True)
     else:
-        subprocess.run(['systemctl','--user','daemon-reload'],check=True)
-        subprocess.run(['systemctl','--user','enable','--now','wealth-os-deploy.timer'],check=True)
-    log(f"已安裝：每 {args.interval} 秒檢查 {config['prefix']}*:{args.channel}；紀錄在 {HOME}/deploy.log")
+        systemctl('daemon-reload',check=True);systemctl('enable','--now','wealth-os-deploy.timer',check=True)
+    what='只監看，不自動更新' if config['channel']=='none' else f"檢查 {config['prefix']}*:{config['channel']}"
+    log(f"已安裝：每 {config['interval']} 秒{what}；紀錄在 {HOME}/deploy.log")
 
 
 def cmd_uninstall(args):
     """Stops automatic deployment. The running containers, data and backups are left alone."""
     files=timer_files(load()[0])
     if platform.system()=='Darwin':subprocess.run(['launchctl','bootout',f'gui/{os.getuid()}',str(next(iter(files)))],capture_output=True)
-    else:subprocess.run(['systemctl','--user','disable','--now','wealth-os-deploy.timer'],capture_output=True)
+    else:systemctl('disable','--now','wealth-os-deploy.timer',capture_output=True)
     for path in files:path.unlink(missing_ok=True)
     log(f'已停止自動部署；{HOME} 內的設定與備份保留')
 
 
 def main():
-    default_env=str(Path(__file__).resolve().parents[1]/'.env')
     parser=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter);sub=parser.add_subparsers(dest='command',required=True)
-    install=sub.add_parser('install');install.add_argument('--channel',default='latest',choices=['latest','dev']);install.add_argument('--interval',type=int,default=300);install.add_argument('--env-file',default=default_env);install.set_defaults(fn=cmd_install)
+    install=sub.add_parser('install');install.add_argument('--channel',choices=['latest','dev','none']);install.add_argument('--interval',type=int);install.add_argument('--env-file');install.add_argument('--from',dest='bundle',metavar='FOLDER',help='made by export.sh on the previous host');install.set_defaults(fn=cmd_install)
     run=sub.add_parser('run');run.add_argument('--force',action='store_true',help='also retry a version that failed or was rolled back');run.set_defaults(fn=cmd_run)
     env=sub.add_parser('sync-env');env.add_argument('--env-file',help='default: the file used at install');env.set_defaults(fn=cmd_sync_env)
     mute=sub.add_parser('mute');mute.add_argument('hours',type=float);mute.set_defaults(fn=cmd_mute)

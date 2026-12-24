@@ -22,7 +22,7 @@
 
 **外幣**：帳戶與交易支援 19 種外幣，依台灣銀行牌告中價換算進支出與淨值，見 [記帳說明](docs/ledger.md)。
 
-**自動部署**：合併進 `main` 後，主機自動備份資料庫、更新，失敗時自動回復上一版。見 [自動部署](docs/deploy.md)。
+**自動部署**：合併進 `main` 後，主機自動備份資料庫、更新，失敗時自動回復上一版。見 [自動部署](docs/deploy.md) 與 [部署到 Windows Server](docs/windows-server.md)。
 
 **接下來**：手機優先與家庭共享，見 [下一個里程碑](docs/next-milestone.md) 與 [權限與共享架構](docs/permissions-and-sharing.md)。
 
