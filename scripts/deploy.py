@@ -191,7 +191,7 @@ class Host:
         """Data moved from another host: into an empty database only, and all of it or nothing."""
         self.start_database(release)
         if self.counts():raise DeployError('這台主機的資料庫已經有資料，不會用搬來的資料覆蓋')
-        with path.open('rb') as f:self.run(self.engine,'exec','-i',self.database,'pg_restore','-U','twstock','-d','twstock','--single-transaction','--exit-on-error',stdin=f)
+        with path.open('rb') as f:self.run(self.engine,'exec','-i',self.database,'pg_restore','-U','twstock','-d','twstock','--no-privileges','--single-transaction','--exit-on-error',stdin=f)
         found=self.counts();wrong=[k for k in expected.keys()|found.keys() if expected.get(k)!=found.get(k)]
         if wrong:raise DeployError('匯入後筆數不符：'+'、'.join(sorted(wrong)[:5]))
         return sum(found.values())
@@ -202,7 +202,7 @@ class Host:
         folder=HOME/'backups';folder.mkdir(mode=0o700,exist_ok=True)
         path=folder/f"{datetime.now():%Y%m%d-%H%M%S}-before-{release['tag']}.dump"
         try:
-            with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'wb') as f:self.run(self.engine,'exec',self.database,'pg_dump','-Fc','-U','twstock','twstock',stdout=f)
+            with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'wb') as f:self.run(self.engine,'exec',self.database,'pg_dump','-Fc','--no-privileges','-U','twstock','twstock',stdout=f)
             with path.open('rb') as f:self.run(self.engine,'exec','-i',self.database,'pg_restore','--list',stdin=f)
         except DeployError:path.unlink();raise  # a partial file must not count as one of the kept backups
         for old in sorted(folder.glob('*-before-*.dump'))[:-keep]:old.unlink()

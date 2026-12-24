@@ -64,7 +64,8 @@ podman ps --format '{{.Names}}' | grep '^twstock-research-' | grep -v postgres >
 xargs podman stop < /tmp/wos-services
 podman exec twstock-research-postgres-1 dropdb -U twstock --maintenance-db postgres --force twstock
 podman exec twstock-research-postgres-1 createdb -U twstock --maintenance-db postgres twstock
-podman exec -i twstock-research-postgres-1 pg_restore -U twstock -d twstock --exit-on-error < ~/.wealth-os/backups/檔名.dump
+podman exec -i twstock-research-postgres-1 pg_restore -U twstock -d twstock --no-privileges --exit-on-error < ~/.wealth-os/backups/檔名.dump
+podman start -a twstock-research-migrate-1   # 重新建立程式用的資料庫角色與權限，少了這一步程式會連不上
 xargs podman start < /tmp/wos-services
 ```
 
@@ -76,6 +77,7 @@ xargs podman start < /tmp/wos-services
 
 - 同一版只能**新增**：可為空的欄位、有預設值的欄位、新資料表、新索引。
 - 刪除、改名、改型別或加上 `NOT NULL` 要拆成兩版：先讓程式不再使用，下一版再刪。
+- 在 `ledger` 或 `wealth` 新增資料表時，同時在 `core/rls.py` 決定它屬於哪個空間，否則測試會失敗。政策會在遷移前自動移除、遷移後重建，遷移裡不用處理。
 
 ## 實際演練（2026-12-24）
 

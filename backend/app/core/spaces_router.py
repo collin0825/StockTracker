@@ -10,7 +10,7 @@ from pydantic import BaseModel,ConfigDict,Field,field_validator
 from sqlalchemy import select,func
 from ..data import json_value
 from ..db import get_db,now
-from . import auth as A,policy,spaces
+from . import auth as A,policy,rls,spaces
 from .models import LoginEvent,Space,SpaceEvent,SpaceInvite,SpaceMember,User
 
 router=APIRouter(prefix='/api/v1/spaces',tags=['spaces'])
@@ -44,7 +44,7 @@ def membership(db,user,sid,owner=False,archived=False,lock=False):
     space=db.scalar(q.with_for_update() if lock else q);member=db.get(SpaceMember,(sid,user.id)) if space else None
     if not space or not member or member.left_at or (user.spaces is not None and sid not in user.spaces) or (space.archived_at and not (archived and member.role=='owner')):raise HTTPException(404,spaces.NOT_FOUND)
     if owner and member.role!='owner':raise HTTPException(403,f'只有「{space.name}」的擁有者可以這樣做')
-    return space,member
+    rls.allow(db,sid);return space,member
 
 
 @router.get('')
@@ -185,5 +185,5 @@ def accept(data:InviteToken,request:Request,user=Depends(A.current_user),db=Depe
     if len(spaces.households(db,user))>=spaces.MAX_HOUSEHOLDS:raise ValueError(f'最多同時參加 {spaces.MAX_HOUSEHOLDS} 個共用帳本')
     if place:place.left_at=None;place.joined_at=now();place.role=row.role;place.display_name=user.display_name
     else:place=SpaceMember(space_id=space.id,user_id=user.id,role=row.role,display_name=user.display_name);db.add(place)
-    row.used_by=user.id;row.used_at=now();spaces.log(db,space.id,user.id,'member_joined',f'{user.display_name} 加入（{spaces.ROLE_NAMES[row.role]}）',user.id);db.commit()
+    rls.allow(db,space.id);row.used_by=user.id;row.used_at=now();spaces.log(db,space.id,user.id,'member_joined',f'{user.display_name} 加入（{spaces.ROLE_NAMES[row.role]}）',user.id);db.commit()
     return json_value(space_view(db,space,place))

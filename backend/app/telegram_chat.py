@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime,time,timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
-from .core import spaces
+from .core import rls,spaces
 from .core.auth import principal_for
 from .core.models import Space,User
 from .db import now,transaction
@@ -90,6 +90,7 @@ class Chat:
         if not user or not user.active:raise Refused('這個帳號已停用。')
         self.who=principal_for(user,'telegram')
         if not self.who.has(*scopes):raise Refused('你的帳號沒有這項權限。')
+        rls.allow(db,user.id,*[s.id for s,_ in spaces.households(db,self.who) if not s.archived_at])   # a button only names a transaction, not its ledger
         return user
 
     def home(self,db):
@@ -188,7 +189,7 @@ class Chat:
         number=tell(*answer)
         if not tx_id:return
         with transaction() as db:
-            tx=db.get(LedgerTransaction,tx_id,with_for_update=True)
+            rls.allow(db,home.space_id);tx=db.get(LedgerTransaction,tx_id,with_for_update=True)
             if not tx:return
             tx.raw_payload={**(tx.raw_payload or {}),'telegram_message':number}
             if tx.status=='pending':
@@ -264,7 +265,7 @@ class Chat:
             if name=='assets' and not configuration(db,self.user_id)['show_balances']:raise Refused('為了隱私，總資產和帳戶餘額預設不在 Telegram 顯示。\n\n可以到網站的「我的 Telegram」開啟。')
             space=self.named(db,argument) if argument else self.shared(db) if name=='owe' else self.home(db)
             if name=='owe' and space.personal:raise Refused('個人帳本沒有分帳。')
-            text=('' if space.personal else f'【{space.name}】\n')+view(db,access.view(db,space))
+            with rls.only(db,space.space_id):text=('' if space.personal else f'【{space.name}】\n')+view(db,access.view(db,space))
         self.say(text)
 
     def shared(self,db):
@@ -427,7 +428,8 @@ def edit(token,chat_id,number,text,keyboard=None):
 def classified(tx_id):
     """After the background classification: complete the message that announced the entry."""
     with transaction() as db:
-        tx=db.get(LedgerTransaction,tx_id);number=(tx.raw_payload or {}).get('telegram_message') if tx and tx.source=='telegram' else None
+        with rls.everything(db):tx=db.get(LedgerTransaction,tx_id)
+        number=(tx.raw_payload or {}).get('telegram_message') if tx and tx.source=='telegram' else None
         if not number:return False
         user=db.get(User,tx.created_by or tx.space_id);who=principal_for(user,'telegram') if user and user.active else None
         if not who or not spaces.resolve(db,who,tx.space_id):return False   # no longer in that household

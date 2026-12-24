@@ -94,7 +94,8 @@ async def read(fn):
 
 def place(db,who,space,capability='view'):
     """The ledger a tool works on: membership and role are looked up on every call."""
-    from .core import spaces
+    from .core import rls,spaces
+    if not who.principal:rls.allow(db,who.user_id)
     found=spaces.resolve(db,who.principal,space) if who.principal else spaces.personal(who.user_id) if not space else None
     if not found:raise ValueError('找不到這本帳，或這個權杖不能使用它；請先呼叫 spaces')
     if not found.can(capability):raise ValueError(f'你在「{found.name}」的角色不能做這件事')

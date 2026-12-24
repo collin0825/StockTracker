@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 35
     env:
       DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
+      # That database may not have the role wos_app, and nobody's ledger is read here.
+      DB_RLS: 'off'
       CREDENTIAL_ENCRYPTION_KEY: ${{ secrets.RESEARCH_CREDENTIAL_ENCRYPTION_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}

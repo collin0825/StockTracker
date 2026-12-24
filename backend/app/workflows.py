@@ -387,8 +387,9 @@ def handle_job(db,job):
             result={'strategy_runs':runs,'outcomes':update_outcomes(db),'paper_accounts':[process_paper(db,a.id) for a in db.scalars(select(PaperAccount))]}
         elif aid in ('A6','A7'):result={'report_id':build_report(db,job.id).id}
         elif aid=='A9':
+            from .core import rls
             from .modules.ledger.models import LedgerTransaction
-            ids=list(db.scalars(select(LedgerTransaction.id).where(LedgerTransaction.status=='pending').limit(500)))
+            with rls.everything(db):ids=list(db.scalars(select(LedgerTransaction.id).where(LedgerTransaction.status=='pending').limit(500)))
             result={'queued':[enqueue(db,'ledger_classify',{'transaction_id':x},queue='ledger',priority=40).id for x in ids]}
         elif aid=='A10':
             from .modules.jobs import snapshot_all

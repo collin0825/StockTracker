@@ -49,6 +49,7 @@ class DatabaseCollector:
     def collect(self):
         from sqlalchemy import text
         from ..db import Session
+        from .rls import everything
         depth=GaugeMetricFamily('jobs_queue_depth','Jobs waiting or running',labels=['queue','status'])
         oldest=GaugeMetricFamily('jobs_oldest_pending_seconds','Age of the oldest runnable pending job',labels=['queue'])
         failed=GaugeMetricFamily('jobs_failed_24h','Jobs failed in the last 24 hours',labels=['queue'])
@@ -61,7 +62,7 @@ class DatabaseCollector:
         usage=GaugeMetricFamily('llm_usage_cost_usd_today','LLM spend today (Asia/Taipei) from llm_usage',labels=['model'])
         up=GaugeMetricFamily('wealth_os_database_up','Database reachable from the API')
         try:
-            with Session() as db:
+            with Session() as db,everything(db):   # counts only
                 for q,s,n in db.execute(text("select queue,status,count(*) from jobs where status in ('pending','running') group by 1,2")):depth.add_metric([q,s],n)
                 for q,age in db.execute(text("select queue,extract(epoch from now()-min(scheduled_at)) from jobs where status='pending' and scheduled_at<=now() group by 1")):oldest.add_metric([q],float(age or 0))
                 for q,n in db.execute(text("select queue,count(*) from jobs where status='failed' and updated_at>now()-interval '24 hours' group by 1")):failed.add_metric([q],n)

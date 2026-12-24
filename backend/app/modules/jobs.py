@@ -2,6 +2,7 @@
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
+from ..core import rls
 from ..db import now
 from ..models import AppSetting,Outbox
 from ..workflows import enqueue
@@ -16,11 +17,13 @@ def handle(db,job):
     p=job.payload
     if job.kind=='ledger_classify':
         from .ledger.classify import classify_transaction
-        return classify_transaction(db,p['transaction_id'],force=p.get('force',False))
+        from .ledger.models import LedgerTransaction
+        with rls.everything(db):tx=db.get(LedgerTransaction,p['transaction_id'])
+        with rls.only(db,tx.space_id if tx else None):return classify_transaction(db,p['transaction_id'],force=p.get('force',False))
     if job.kind=='ledger_embed_memory':
         from .ledger.classify import embed_missing_memories
         from .market.rag import embed_missing
-        memory=embed_missing_memories(db,limit=500 if p.get('all') else 64)
+        with rls.everything(db):memory=embed_missing_memories(db,limit=500 if p.get('all') else 64)
         return {'memory':memory,'chunks':embed_missing(db,limit=500) if p.get('all') else {'skipped':True}}
     if job.kind=='rag_index':
         from .market.rag import index_events,embed_missing
@@ -34,7 +37,7 @@ def handle(db,job):
         from .wealth.advisor import ask
         from .wealth.models import AdvisorQuestion
         from .ledger import settings as ledger_settings
-        row=db.get(AdvisorQuestion,p['question_id'])
+        rls.allow(db,p.get('user_id'));row=db.get(AdvisorQuestion,p['question_id'])
         if not row:raise ValueError('問題不存在')
         try:
             from ..core import spaces
@@ -43,7 +46,7 @@ def handle(db,job):
             from .ledger import access
             space=spaces.resolve(db,principal_for(db.get(User,row.user_id),'job'),row.space_id)   # still a member when it runs?
             if not space:raise ValueError('你已經不是這本帳的成員')
-            result=ask(db,row.question,ledger_settings.route_dict(ledger_settings.load(db).advisor_route),view=access.view(db,space),user_id=row.user_id)
+            with rls.only(db,space.space_id):result=ask(db,row.question,ledger_settings.route_dict(ledger_settings.load(db).advisor_route),view=access.view(db,space),user_id=row.user_id)
             row.plan=result['plan'];row.results=result['results'];row.answer=result['answer'];row.status='answered'
             return {'question_id':row.id,'status':'answered'}
         except ValueError as exc:
@@ -51,7 +54,7 @@ def handle(db,job):
             return {'question_id':row.id,'status':'failed','error':row.error}
     if job.kind=='fx_sync':
         from .wealth.fx import sync
-        return sync(db)
+        with rls.everything(db):return sync(db)
     if job.kind=='net_worth_snapshot':return snapshot_all(db)
     if job.kind=='budget_alert':return budget_alert(db,p.get('user_id'))
 
@@ -62,7 +65,8 @@ def snapshot_all(db):
     from .wealth.queries import save_snapshot
     from ..core.models import Space,User
     done=0
-    for sid in [*db.scalars(select(User.id).where(User.active.is_(True))),*db.scalars(select(Space.id).where(Space.kind=='household',Space.archived_at.is_(None)))]:save_snapshot(db,space_id=sid,view=whole(db,sid));done+=1
+    for sid in [*db.scalars(select(User.id).where(User.active.is_(True))),*db.scalars(select(Space.id).where(Space.kind=='household',Space.archived_at.is_(None)))]:
+        with rls.only(db,sid):save_snapshot(db,space_id=sid,view=whole(db,sid));done+=1
     return {'snapshots':done}  # a count only: job results are visible to administrators
 
 
@@ -88,7 +92,10 @@ def budget_alert(db,user_id):
     person=principal_for(db.get(User,user_id),'job');lines=[];keys=[]
     # Their own budgets, then those of each household they are in, as far as they may see them.
     ledgers=[('',spaces.personal(user_id))]+[(f'{s.name}・',spaces.SpaceContext(s.id,user_id,m.role,s.name)) for s,m in spaces.households(db,person) if not s.archived_at]
-    for home,row in [(home,row) for home,space in ledgers for row in budget_status(db,month,**access.view(db,space).rows)]:
+    found=[]
+    for home,space in ledgers:
+        with rls.only(db,space.space_id):found+=[(home,row) for row in budget_status(db,month,**access.view(db,space).rows)]
+    for home,row in found:
         if row['ratio'] is None:continue
         level=max((x for x in config.budget_alert_levels if row['ratio']>=x),default=None)
         if level is None:continue
@@ -115,8 +122,10 @@ def maintenance(db,stamp):
     # Bank rates for foreign-currency accounts: after the bank closes, and every half hour while a
     # transaction is still waiting for its first rate (e.g. an overseas Apple Pay purchase).
     from .wealth import fx
-    if tw.strftime('%H:%M')=='17:30' and fx.needed(db):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+tw.date().isoformat(),priority=40)
-    elif tw.minute in (0,30) and fx.pending(db):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+slot,priority=40)
+    def anywhere(question):
+        with rls.everything(db):return question(db)
+    if tw.strftime('%H:%M')=='17:30' and anywhere(fx.needed):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+tw.date().isoformat(),priority=40)
+    elif tw.minute in (0,30) and anywhere(fx.pending):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+slot,priority=40)
     if tw.strftime('%H:%M')=='23:50':enqueue(db,'net_worth_snapshot',{},queue='ledger',dedup_key='maintenance:net_worth:'+tw.date().isoformat(),priority=50)
     if tw.strftime('%H:%M')=='21:00':
         from ..telegram import recipients

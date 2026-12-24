@@ -262,9 +262,10 @@ git log -1 --oneline
 sh scripts/test.sh                      # 全部：部署腳本＋後端
 sh scripts/test.sh tests/test_auth.py   # 只跑指定的後端測試，可加 --cov=app 看覆蓋率
 podman compose build web                # 前端建置檢查
+sh scripts/test-ui.sh                   # 用瀏覽器走一次兩人共用帳本；先 podman compose build api web
 ```
 
-全部在容器裡執行，測的是目前的原始碼，不必先重建映像，電腦上也不用安裝 Python 或 Node。系統要先啟動，因為會借用它的 PostgreSQL。測試不連 embedding server，用假向量取代。
+全部在容器裡執行，測的是目前的原始碼，不必先重建映像，電腦上也不用安裝 Python 或 Node。系統要先啟動，因為會借用它的 PostgreSQL。測試不連 embedding server，用假向量取代。瀏覽器測試另外啟動一份空的系統，不碰執行中的服務。
 
 ## 本機開發
 
@@ -295,7 +296,7 @@ npm run dev
 ## 備份
 
 ```bash
-podman compose exec -T postgres pg_dump -U twstock -d twstock > twstock-backup.sql
+podman compose exec -T postgres pg_dump --no-privileges -U twstock -d twstock > twstock-backup.sql
 ```
 
 記帳、淨資產與向量也都在同一個資料庫（`ledger`、`wealth` schema），一併備份。密鑰另外保管，尤其 `.env` 中的 `CREDENTIAL_ENCRYPTION_KEY`；遺失主金鑰將無法解密已保存的來源及 Telegram 憑證。來源與模型設定隨 PostgreSQL 備份保存；來源資料、回測、工作與成本紀錄也都在 PostgreSQL。

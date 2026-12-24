@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from fastapi import Depends,HTTPException,Query,Request
 from sqlalchemy import select,func,delete,update,text
 from ..db import get_db,now
-from . import policy
+from . import policy,rls
 from .auth import current_user
 from .models import Space,SpaceEvent,SpaceMember,User
 
@@ -39,12 +39,13 @@ def personal(user_id):return SpaceContext(user_id,user_id,'owner')
 
 
 def resolve(db,principal,space_id=None):
-    """The caller's place in a space, or None when there is none to know about."""
-    if not space_id or space_id==principal.id:return personal(principal.id)
+    """The caller's place in a space, or None when there is none to know about. The database opens the space too."""
+    if not space_id or space_id==principal.id:rls.allow(db,principal.id);return personal(principal.id)
     if principal.spaces is not None and space_id not in principal.spaces:return None
     found=db.execute(select(SpaceMember.role,Space.name).join(Space,Space.id==SpaceMember.space_id).where(
         SpaceMember.space_id==space_id,SpaceMember.user_id==principal.id,SpaceMember.left_at.is_(None),Space.archived_at.is_(None),Space.kind=='household')).first()
-    return SpaceContext(space_id,principal.id,found.role,found.name) if found and found.role in policy.SPACE_ROLES else None
+    if not found or found.role not in policy.SPACE_ROLES:return None
+    rls.allow(db,space_id);return SpaceContext(space_id,principal.id,found.role,found.name)
 
 
 def current_space(request:Request,space:str|None=Query(None,max_length=36,description='空間 id；省略＝個人空間'),principal=Depends(current_user),db=Depends(get_db)):
@@ -102,7 +103,7 @@ def create_household(db,user,name):
     from ..modules.ledger.service import seed_ledger
     owned=db.scalar(select(func.count()).select_from(SpaceMember).join(Space,Space.id==SpaceMember.space_id).where(SpaceMember.user_id==user.id,SpaceMember.left_at.is_(None),Space.kind=='household'))
     if owned>=MAX_HOUSEHOLDS:raise ValueError(f'最多同時參加 {MAX_HOUSEHOLDS} 個共用帳本')
-    space=Space(kind='household',name=name,created_by=user.id);db.add(space);db.flush()
+    space=Space(kind='household',name=name,created_by=user.id);db.add(space);db.flush();rls.allow(db,space.id)
     db.add(SpaceMember(space_id=space.id,user_id=user.id,role='owner',display_name=user.display_name or user.username))
     seed_ledger(db,space.id);log(db,space.id,user.id,'space_created',f'建立「{name}」');db.flush()
     return space
@@ -129,7 +130,7 @@ LEDGER_TABLES=('wealth.holdings','wealth.net_worth_snapshots','ledger.transactio
 
 def purge_ledger(db,space_id):
     """Delete every ledger row of a space. Returns how many rows went, by table."""
-    p={'s':space_id};removed={'ledger.statement_lines':db.execute(text('DELETE FROM ledger.statement_lines WHERE import_id IN (SELECT id FROM ledger.statement_imports WHERE user_id=:s)'),p).rowcount}
+    rls.allow(db,space_id);p={'s':space_id};removed={'ledger.statement_lines':db.execute(text('DELETE FROM ledger.statement_lines WHERE import_id IN (SELECT id FROM ledger.statement_imports WHERE user_id=:s)'),p).rowcount}
     db.execute(text('DELETE FROM ledger.settlements WHERE space_id=:s'),p)
     for table in LEDGER_TABLES:removed[table]=db.execute(text(f'DELETE FROM {table} WHERE user_id=:s'),p).rowcount
     return removed
@@ -143,6 +144,7 @@ def prepare_deletion(db,user):
         others=[m for m in active_members(db,space.id) if m.user_id!=user.id]
         if not others:alone.append(space)
         elif member.role=='owner' and not other_owners(db,space.id,user.id):raise ValueError('這個帳號是共用帳本的唯一擁有者，請對方先把擁有者交給另一位成員，再刪除帳號')
+    rls.allow(db,user.id,*[space.id for space,_ in mine])
     for space,member in mine:
         if space in alone:purge_ledger(db,space.id);db.delete(space)
         else:end_membership(db,member);log(db,space.id,None,'member_left',f'{member.display_name} 的帳號已刪除',user.id)

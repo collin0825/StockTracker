@@ -29,7 +29,7 @@ back() { status=$?; trap - EXIT; [ $status = 0 ] || { echo '匯出失敗，重�
 trap back EXIT
 trap 'exit 130' INT TERM
 [ -z "$services" ] || "$engine" stop $services >/dev/null
-"$engine" exec "$database" pg_dump -Fc -U twstock twstock > "$folder/database.dump"
+"$engine" exec "$database" pg_dump -Fc --no-privileges -U twstock twstock > "$folder/database.dump"
 "$engine" exec -i "$database" pg_restore --list < "$folder/database.dump" >/dev/null
 "$engine" exec "$database" psql -U twstock -d twstock -At -v ON_ERROR_STOP=1 -c "select json_object_agg(schemaname||'.'||tablename,(xpath('/row/c/text()',query_to_xml(format('select count(*) as c from %I.%I',schemaname,tablename),false,true,'')))[1]::text::bigint) from pg_tables where schemaname not in ('pg_catalog','information_schema')" > "$folder/counts.json"
 cp "$root/.env" "$folder/wealth-os.env"

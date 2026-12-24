@@ -22,3 +22,6 @@ docs/screenshots/industry-report.png
 
 # Local database dumps
 backups/
+
+# Screenshots of failed browser tests
+e2e/shots/

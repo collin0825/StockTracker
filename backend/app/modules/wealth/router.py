@@ -10,7 +10,7 @@ from ...models import Instrument
 from ...workflows import enqueue
 from ...core.auth import current_user
 from ...core.spaces import current_space
-from ...core import quota
+from ...core import quota,rls
 from ..ledger import access,settings as ledger_settings
 from ..ledger.models import LedgerAccount
 from ..market import rag
@@ -90,6 +90,7 @@ class AskInput(Strict):question:str=Field(min_length=2,max_length=500)
 def ask(data:AskInput,space=Depends(current_space),db=Depends(get_db)):
     if not ledger_settings.route_dict(ledger_settings.load(db).advisor_route):raise HTTPException(409,'系統管理員尚未設定 AI 財務顧問的模型')
     quota.ensure(db,space.user_id)
+    rls.allow(db,space.user_id)   # the question is the person's, also when it is about a household
     row=AdvisorQuestion(user_id=space.user_id,space_id=None if space.personal else space.space_id,question=data.question);db.add(row);db.flush()
     job=enqueue(db,'wealth_ask',{'question_id':row.id,'user_id':space.user_id},queue='ledger',priority=30)
     db.commit();return {'question_id':row.id,'job_id':job.id,'status':job.status}
@@ -97,12 +98,13 @@ def ask(data:AskInput,space=Depends(current_space),db=Depends(get_db)):
 
 @router.get('/questions')
 def questions(user=Depends(current_user),db=Depends(get_db)):
+    rls.allow(db,user.id)
     return json_value([public(x) for x in db.scalars(select(AdvisorQuestion).where(AdvisorQuestion.user_id==user.id).order_by(AdvisorQuestion.created_at.desc()).limit(30))])
 
 
 @router.get('/questions/{qid}')
 def question(qid:str,user=Depends(current_user),db=Depends(get_db)):
-    row=db.get(AdvisorQuestion,qid)
+    rls.allow(db,user.id);row=db.get(AdvisorQuestion,qid)
     if not row or row.user_id!=user.id:raise HTTPException(404,'找不到問題')
     return json_value(public(row))
 

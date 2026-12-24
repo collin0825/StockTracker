@@ -10,3 +10,4 @@ frontend/dist
 runtime
 .git
 backups
+e2e/shots

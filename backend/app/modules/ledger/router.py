@@ -1,5 +1,6 @@
 """Ledger API. Webhooks authenticate with X-API-Key (bound to one user); every other route works in one space (core/spaces.py)."""
 import json
+from contextlib import nullcontext
 from datetime import date,datetime,time,timedelta
 from decimal import Decimal
 from typing import Literal
@@ -13,7 +14,7 @@ from ...data import public,json_value
 from ...workflows import enqueue
 from ...core import api_keys,embeddings,metrics
 from ...core.auth import current_user,require_admin
-from ...core import spaces
+from ...core import rls,spaces
 from ...core.spaces import current_space
 from .models import AccountGrant,AccountOwner,Settlement,TransactionLink,TransactionShare,LedgerAccount,Category,LedgerTransaction,MerchantMemory,WebhookKey,StatementImport,StatementLine
 from .service import delete_transaction,embed_soon,ingest,tx_view,category_map,review_counts
@@ -95,7 +96,7 @@ def webhook_key(db,x_api_key):
         metrics.WEBHOOK.labels('unauthorized').inc();raise HTTPException(401,'X-API-Key 無效或已撤銷')
     if not principal_for(owner,'webhook').has('ledger:write'):
         metrics.WEBHOOK.labels('unauthorized').inc();raise HTTPException(403,'這個帳號沒有記帳權限')
-    key.last_used_at=now()
+    rls.allow(db,owner.id);key.last_used_at=now()
     return key
 
 
@@ -255,6 +256,7 @@ def account_grant(aid:str,data:GrantInput,space=Depends(current_space),db=Depend
         if data.level=='full':raise ValueError('分享給家人的帳戶只能看，不能讓別人修改')
         home=membership_of(db,data.id,space.user_id)
         if not home:raise ValueError('找不到這本共用帳本')
+        rls.allow(db,data.id)   # its activity list says so
         told,summary=data.id,f'{home.display_name} 分享帳戶「{row.name}」（{access.LEVELS[data.level]}）' if data.level!='none' else f'{home.display_name} 停止分享帳戶「{row.name}」'
     else:
         member=membership_of(db,space.space_id,data.id)
@@ -405,7 +407,8 @@ def transactions(start:date|None=None,end:date|None=None,status:str|None=None,ca
     if direction:query=query.where(LedgerTransaction.direction==direction)
     if account_id:query=query.where(or_(LedgerTransaction.account_id==account_id,LedgerTransaction.counter_account_id==account_id))
     if q:query=query.where(or_(LedgerTransaction.merchant_raw.ilike('%'+q+'%'),LedgerTransaction.note.ilike('%'+q+'%')))
-    cats=category_map(db,home);rows=list(db.scalars(query.order_by(LedgerTransaction.occurred_at.desc()).limit(limit)))
+    with rls.only(db,home) if looking else nullcontext():cats=category_map(db,home)   # the names belong to the transactions shown
+    rows=list(db.scalars(query.order_by(LedgerTransaction.occurred_at.desc()).limit(limit)))
     shares,links=({},{}) if looking else split.details(db,[x.id for x in rows])   # where else a member shared something is their business
     return [{**tx_view(db,x,cats),'editable':not looking and editable(space,view,x),'shares':shares.get(x.id,[]),'shared':links.get(x.id)} for x in rows]
 
@@ -615,7 +618,7 @@ def settings_put(data:ledger_settings.LedgerSettings,admin=Depends(require_admin
 @router.get('/embedding/status')
 def embedding_status(user=Depends(current_user),db=Depends(get_db)):
     from ..market.models import DocumentChunk
-    memory=dict(db.execute(select(MerchantMemory.embedding.is_not(None),func.count()).where(MerchantMemory.space_id==user.id).group_by(MerchantMemory.embedding.is_not(None))).all())
+    rls.allow(db,user.id);memory=dict(db.execute(select(MerchantMemory.embedding.is_not(None),func.count()).where(MerchantMemory.space_id==user.id).group_by(MerchantMemory.embedding.is_not(None))).all())
     chunks=dict(db.execute(select(DocumentChunk.embedding.is_not(None),func.count()).group_by(DocumentChunk.embedding.is_not(None))).all())
     return {**embeddings.probe(),'memory':{'embedded':memory.get(True,0),'missing':memory.get(False,0)},'document_chunks':{'embedded':chunks.get(True,0),'missing':chunks.get(False,0)}}
 
@@ -623,7 +626,7 @@ def embedding_status(user=Depends(current_user),db=Depends(get_db)):
 @router.post('/embeddings/rebuild',status_code=202)
 def embedding_rebuild(admin=Depends(require_admin),db=Depends(get_db)):
     from ..market.rag import clear_embeddings
-    result={**rebuild_memory_embeddings(db),**clear_embeddings(db)}
+    with rls.everything(db):result={**rebuild_memory_embeddings(db),**clear_embeddings(db)}
     job=enqueue(db,'ledger_embed_memory',{'all':True},queue='ledger',priority=60)
     db.commit();return {**result,'job_id':job.id}
 

@@ -19,25 +19,28 @@ os.environ['METRICS_PORT']='0'
 os.environ['INITIAL_ADMIN_PASSWORD']=''
 os.environ['MCP_TOKEN']=''
 
-from app.db import Base,engine,Session
+from app.core import rls
+from app.db import Base,owner_engine,Session
 from app.seed import seed
 
 
 @pytest.fixture
 def db():
-    assert engine.url.database.startswith('twstock_test'), 'Never reset a non-test database'
-    with engine.begin() as connection:
+    """An empty database, and a session that sees all of it; the program under test signs in as wos_app."""
+    assert owner_engine.url.database.startswith('twstock_test'), 'Never reset a non-test database'
+    with owner_engine.begin() as connection:
         for statement in ('CREATE EXTENSION IF NOT EXISTS vector','CREATE SCHEMA IF NOT EXISTS core','CREATE SCHEMA IF NOT EXISTS ledger','CREATE SCHEMA IF NOT EXISTS wealth'):connection.execute(text(statement))
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
-    with Session.begin() as session:
+    Base.metadata.drop_all(owner_engine)
+    Base.metadata.create_all(owner_engine)
+    with owner_engine.begin() as connection:rls.install(connection)
+    with Session(bind=owner_engine) as session,session.begin():
         seed(session)
         # The default test account (id 'owner') claims the seeded templates, like a first admin.
         from app.core.auth import claim_legacy,seed_user,hash_password
         from app.core.models import User
         session.add(User(id=OWNER,username='owner',display_name='Owner',role='admin',password_hash=hash_password(OWNER_PASSWORD),must_change_password=False));session.flush()
         claim_legacy(session,OWNER);seed_user(session,OWNER)
-    with Session() as session:yield session
+    with Session(bind=owner_engine) as session:yield session
 
 
 OWNER='owner'

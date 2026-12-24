@@ -5,6 +5,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=('../.env','.env'), extra='ignore')
     database_url: str = 'postgresql+psycopg://twstock:twstock@127.0.0.1:55432/twstock'
+    # The application signs in as the limited role `wos_app` (core/rls.py); off: as the user of DATABASE_URL.
+    db_rls: bool = True
     app_token: str = ''
     llm_enabled: bool = False
     allow_paid_llm: bool = False

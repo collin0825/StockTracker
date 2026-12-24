@@ -1,6 +1,6 @@
 from logging.config import fileConfig
 from alembic import context
-from app.db import engine,Base
+from app.db import owner_engine,Base
 from app import models
 
 SCHEMAS={None,'public','core','ledger','wealth'}
@@ -13,6 +13,6 @@ def include_name(name,type_,parent_names):
 
 config=context.config
 if config.config_file_name:fileConfig(config.config_file_name)
-with engine.connect() as connection:
+with owner_engine.connect() as connection:
     context.configure(connection=connection,target_metadata=Base.metadata,compare_type=True,include_schemas=True,include_name=include_name)
     with context.begin_transaction():context.run_migrations()

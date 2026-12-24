@@ -68,7 +68,7 @@ jobs:
     # Starts the real containers on an empty database: catches a broken image, migration, compose
     # file or web proxy before the images are published and scripts/deploy.py picks them up.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s scripts/tests
@@ -91,6 +91,14 @@ jobs:
           curl -fsS http://127.0.0.1:8088/ | grep -q '<div id="root"'
           # Nothing private without a login.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/v1/wealth/overview)" = 401
+      - name: Two people share a ledger in a browser
+        run: sh scripts/test-ui.sh
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-screenshots
+          path: e2e/shots
+          if-no-files-found: ignore
       - if: failure()
         run: docker compose ps -a && docker compose logs --tail 80 migrate api web
   images:

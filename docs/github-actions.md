@@ -4,7 +4,7 @@
 
 | 工作流程 | 觸發 | 用途 |
 | --- | --- | --- |
-| `Wealth OS checks` | `main`／`dev` push、`v*` tag、指向 `main`／`dev` 的 PR、手動 | `backend`：遷移、模型一致性、退版再升版、測試與覆蓋率。`frontend`：Node 24 建置。`smoke`：部署腳本測試，並在空資料庫上實際啟動容器，確認網頁與 API 能用。push 另外以 buildx 建 `linux/amd64,linux/arm64` 映像推到 GHCR |
+| `Wealth OS checks` | `main`／`dev` push、`v*` tag、指向 `main`／`dev` 的 PR、手動 | `backend`：遷移、模型一致性、退版再升版、測試與覆蓋率。`frontend`：Node 24 建置。`smoke`：部署腳本測試，並在空資料庫上實際啟動容器，確認網頁與 API 能用，再用瀏覽器走一次兩人共用帳本的流程（失敗時附上截圖）。push 另外以 buildx 建 `linux/amd64,linux/arm64` 映像推到 GHCR |
 | `Optional research batch` | 僅手動 | 透過持久化資料庫執行指定事件，預設不寄送 |
 
 映像發佈（`images` job）只在 push（不含 PR，避免 fork 程式取得寫入權限）且 `backend`、`frontend`、`smoke` 都通過後執行，以 `GITHUB_TOKEN` 推到 `ghcr.io/<owner>/<repo>/{backend,web,webhook-gateway,prometheus,grafana}`：

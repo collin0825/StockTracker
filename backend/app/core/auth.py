@@ -22,7 +22,7 @@ from sqlalchemy import select,func,update,delete,text,exists
 from starlette.requests import HTTPConnection
 from ..config import settings
 from ..db import Session,now
-from . import policy
+from . import policy,rls
 from .models import User,UserSession,ApiToken,LoginEvent,Space,ROLES
 
 COOKIE='wos_session'
@@ -310,7 +310,7 @@ def seed_user(db,user_id):
     """Every new account starts with the default ledger categories and strategy templates."""
     from ..modules.ledger.service import seed_ledger
     from ..strategy_service import seed_user_strategies
-    seed_ledger(db,user_id);seed_user_strategies(db,user_id)
+    rls.allow(db,user_id);seed_ledger(db,user_id);seed_user_strategies(db,user_id)
 
 
 LEDGER_OWNED=('ledger.accounts','ledger.categories','ledger.transactions','ledger.merchant_memory','ledger.webhook_keys','ledger.statement_imports','wealth.holdings','wealth.net_worth_snapshots','wealth.advisor_questions')
@@ -320,7 +320,8 @@ MARKET_OWNED=('strategies','strategy_drafts','backtests','paper_accounts','alert
 def claim_legacy(db,user_id):
     """Give data created before accounts existed to the first admin."""
     claimed={}
-    for table in LEDGER_OWNED:claimed[table]=db.execute(text(f"UPDATE {table} SET user_id=:u WHERE user_id='owner'"),{'u':user_id}).rowcount
+    with rls.everything(db):
+        for table in LEDGER_OWNED:claimed[table]=db.execute(text(f"UPDATE {table} SET user_id=:u WHERE user_id='owner'"),{'u':user_id}).rowcount
     for table in MARKET_OWNED:claimed[table]=db.execute(text(f'UPDATE {table} SET user_id=:u WHERE user_id IS NULL'),{'u':user_id}).rowcount
     from ..models import Instrument,WatchItem,AppSetting
     if not db.scalar(select(func.count()).select_from(WatchItem).where(WatchItem.user_id==user_id)):
@@ -337,7 +338,7 @@ def delete_user(db,user):
     """Remove one account and everything it owns. Shared market data is untouched, and so is what the
     person recorded in a household that others still use."""
     from . import spaces
-    uid=user.id;p={'u':uid};spaces.prepare_deletion(db,user)
+    uid=user.id;p={'u':uid};rls.allow(db,uid);spaces.prepare_deletion(db,user)
     statements=[
         'DELETE FROM signal_outcomes WHERE signal_id IN (SELECT s.id FROM strategy_signals s JOIN strategies t ON t.id=s.strategy_id WHERE t.user_id=:u)',
         'DELETE FROM strategy_signals WHERE strategy_id IN (SELECT id FROM strategies WHERE user_id=:u)',
