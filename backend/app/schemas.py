@@ -44,6 +44,9 @@ class TelegramInput(Strict):
     budget_alerts: bool = True
     system_alerts: bool = True
     system_alert_level: Literal['warning','info'] = 'warning'
+    # Bookkeeping by message; None = leave as it is.
+    chat: bool | None = None
+    show_balances: bool = False
 
     @field_validator('bot_token','chat_id',mode='before')
     @classmethod

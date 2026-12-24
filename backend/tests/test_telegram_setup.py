@@ -149,9 +149,9 @@ def test_tokens_cannot_be_used_to_redirect_messages():
 
 def test_listener_reads_each_bot_once_and_survives_errors(db,tg):
     db.add_all([AppSetting(key=setup.MANAGER,value={'encrypted_token':seal(SETUP_TOKEN),'username':'WealthSetupBot','bot_id':1})]);db.commit()
-    running={};launched=[];telegram_listener.supervise(running,launched.append);telegram_listener.supervise(running,launched.append);assert [r.kind for r in launched]==['manager']
+    running={};launched=[];telegram_listener.supervise(running,launched.append);telegram_listener.supervise(running,launched.append);assert [r.kinds for r in launched]==[('manager',)]
     db.expire_all();assert telegram_listener.listening(db)=={'manager':''}
     tg.started.add((111111111,'42'));message=lambda n,text:{'update_id':n,'message':{'chat':{'id':42,'type':'private'},'from':{'id':42,'first_name':'a'},'text':text}}
-    tg.updates[SETUP_TOKEN]=[{'update_id':7,'managed_bot':{}},message(8,'/start')];receiver=running['manager'];receiver.step()  # the broken update is skipped
+    tg.updates[SETUP_TOKEN]=[{'update_id':7,'managed_bot':{}},message(8,'/start')];receiver=running[SETUP_TOKEN];receiver.step()  # the broken update is skipped
     assert receiver.offset==9 and len(tg.sent)==1;receiver.step();assert len(tg.sent)==1
     row=db.get(AppSetting,setup.MANAGER);db.delete(row);db.commit();telegram_listener.supervise(running,launched.append);assert not running and receiver.stopped.is_set()

@@ -14,7 +14,7 @@ from ...workflows import enqueue
 from ...core import api_keys,embeddings,metrics
 from ...core.auth import current_user,require_admin
 from .models import LedgerAccount,Category,LedgerTransaction,MerchantMemory,WebhookKey,StatementImport,StatementLine
-from .service import ingest,tx_view,category_map,review_counts
+from .service import delete_transaction,embed_soon,ingest,tx_view,category_map,review_counts
 from . import settings as ledger_settings
 from .classify import correct,rebuild_memory_embeddings
 from .reconcile import import_statement
@@ -43,10 +43,6 @@ def check_refs(db,user,account_ids=(),category_id=None):
     if category_id:
         row=db.get(Category,category_id)
         if not row or row.user_id!=user.id:raise ValueError('分類不存在')
-
-
-def embed_soon(db,user):
-    enqueue(db,'ledger_embed_memory',{},queue='ledger',priority=30,dedup_key='ledger_embed_memory:'+now().strftime('%Y%m%d%H%M'))
 
 
 # ---------- Apple Pay webhook ----------
@@ -296,7 +292,7 @@ def transaction_patch(tid:str,data:TxPatch,user=Depends(current_user),db=Depends
     if 'category_id' in fields and data.category_id:
         check_refs(db,user,category_id=data.category_id)
         result=correct(db,tx,data.category_id,data.apply_to_same_merchant)
-        if result.get('embedding_pending'):embed_soon(db,user)
+        if result.get('embedding_pending'):embed_soon(db)
     tx.updated_at=now();db.commit()
     return {**tx_view(db,tx,category_map(db,user.id)),'learning':result}
 
@@ -304,10 +300,7 @@ def transaction_patch(tid:str,data:TxPatch,user=Depends(current_user),db=Depends
 @router.delete('/transactions/{tid}')
 def transaction_delete(tid:str,user=Depends(current_user),db=Depends(get_db)):
     tx=owned(db,LedgerTransaction,tid,user,'找不到交易')
-    if tx.statement_line_id:
-        line=db.get(StatementLine,tx.statement_line_id)
-        if line:line.transaction_id=None
-    db.delete(tx);db.commit();return {'id':tid,'deleted':True}
+    delete_transaction(db,tx);db.commit();return {'id':tid,'deleted':True}
 
 
 @router.post('/transactions/{tid}/classify',status_code=202)
@@ -337,7 +330,7 @@ def confirm_suggestions(data:BulkConfirm,user=Depends(current_user),db=Depends(g
         suggestion=(tx.classify_detail or {}).get('suggested_category_id')
         category=db.get(Category,suggestion) if suggestion else None
         if category and category.user_id==user.id:correct(db,tx,suggestion,False);done+=1
-    if done:embed_soon(db,user)
+    if done:embed_soon(db)
     db.commit();return {'confirmed':done}
 
 

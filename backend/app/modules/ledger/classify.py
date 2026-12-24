@@ -64,6 +64,15 @@ def apply(tx,category_id,source,confidence,detail,status='classified'):
     metrics.CLASSIFY.labels(source if status=='classified' else 'needs_review').inc()
 
 
+def classify_known(db,tx):
+    """Stage 0: a merchant seen before under exactly this name. Costs nothing and asks nobody."""
+    mem=db.scalar(select(MerchantMemory).where(MerchantMemory.user_id==tx.user_id,MerchantMemory.merchant_norm==tx.merchant_norm)) if tx.merchant_norm else None
+    if not mem:return False
+    mem.hits+=1
+    apply(tx,mem.category_id,'memory_exact',1.0,{'stages':['memory_exact'],'memory_id':mem.id,'memory_source':mem.source})
+    return True
+
+
 def classify_transaction(db,tx_id,force=False,http=None,embed=None,llm=None):
     tx=db.scalar(select(LedgerTransaction).where(LedgerTransaction.id==tx_id).with_for_update())
     if not tx:return {'status':'missing'}
@@ -75,11 +84,7 @@ def classify_transaction(db,tx_id,force=False,http=None,embed=None,llm=None):
         apply(tx,tx.category_id,'rule',None,{'stages':['transfer']},status='classified' if tx.category_id else 'needs_review')
         return {'status':tx.status,'source':'rule'}
     # Stage 0: exact normalised merchant.
-    mem=db.scalar(select(MerchantMemory).where(MerchantMemory.user_id==tx.user_id,MerchantMemory.merchant_norm==tx.merchant_norm)) if tx.merchant_norm else None
-    if mem:
-        mem.hits+=1
-        apply(tx,mem.category_id,'memory_exact',1.0,{'stages':['memory_exact'],'memory_id':mem.id,'memory_source':mem.source})
-        return {'status':'classified','source':'memory_exact'}
+    if classify_known(db,tx):return {'status':'classified','source':'memory_exact'}
     detail['stages'].append('memory_exact:miss')
     # Stage 1: vector memory on the remote embedding server.
     vector=None;neighbours=[]

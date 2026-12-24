@@ -187,7 +187,7 @@ def finish_waiting():
     with transaction() as db:waiting=[(r.key,dict(r.value)) for r in _rows(db,'start')]
     for key,value in waiting:
         purpose=key.split(':')[1];config={'token':token_of(value),'chat_id':str(value['telegram_id'])}
-        try:send_text(config,'連接完成。Wealth OS 的系統告警會送到這裡。' if purpose=='alerts' else '連接完成。之後 Wealth OS 的報告和提醒會送到這裡，可以在網站的「我的 Telegram」選擇要收哪些。')
+        try:send_text(config,'連接完成。Wealth OS 的系統告警會送到這裡。' if purpose=='alerts' else '連接完成。Wealth OS 的報告和提醒會送到這裡，在網站的「我的 Telegram」可以選擇要收哪些。\n\n也可以直接在這裡記帳，例如傳：午餐 120')
         except TelegramError:continue
         with transaction() as db:
             current=read(db,key,lock=True);purpose,user=_account(db,key)

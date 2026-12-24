@@ -181,14 +181,8 @@ def create_outbox(db,report):
     existing=db.scalar(select(Outbox).where(Outbox.report_id==report.id))
     if existing:return existing
     owner_id=report_owner(db,report)
-    parts=[]
-    text=report.content
-    while text:
-        if len(text)<=3500:parts.append(text);break
-        pos=text.rfind('\n',0,3500)
-        if pos<100:pos=3500
-        parts.append(text[:pos])
-        text=text[pos:].lstrip('\n')
+    from .telegram import split_text
+    parts=split_text(report.content)
     if telegram_configuration(db,owner_id).get('include_charts',True) and report.evidence.get('charts'):
         parts.insert(0,{'type':'photo','report_id':report.id,'caption':report.title+'｜大盤、產業強弱、交易熱度及法人方向；方法與資料日期見報告。'})
     box=Outbox(report_id=report.id,user_id=owner_id,parts=parts)

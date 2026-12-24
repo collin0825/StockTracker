@@ -66,7 +66,7 @@ class LedgerTransaction(Base):
     merchant_norm:Mapped[str]=mapped_column(String(200),default='',index=True)
     card_label:Mapped[str]=mapped_column(String(100),default='')
     note:Mapped[str]=mapped_column(Text,default='')
-    source:Mapped[str]=mapped_column(String(20),default='manual')  # applepay | import | manual
+    source:Mapped[str]=mapped_column(String(20),default='manual')  # applepay | import | manual | telegram
     status:Mapped[str]=mapped_column(String(20),default='pending')  # pending | classified | needs_review
     category_id:Mapped[str|None]=mapped_column(ForeignKey(SCHEMA+'.categories.id'),nullable=True,index=True)
     ai_confidence:Mapped[Decimal|None]=mapped_column(Numeric(4,3),nullable=True)

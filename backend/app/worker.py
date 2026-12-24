@@ -54,6 +54,7 @@ def run_one(queue):
                 job.lease_until=None
                 job.updated_at=now()
         observe(queue,kind,'succeeded',started)
+        if kind=='ledger_classify' and result.get('status') in ('classified','needs_review'):complete_message(jid)
     except Exception as exc:
         with transaction() as db:
             job=db.get(Job,jid)
@@ -81,6 +82,15 @@ def run_one(queue):
         observe(queue,kind,'failed',started)
         log.warning('Job %s failed: %s',jid,type(exc).__name__)
     return True
+
+
+def complete_message(jid):
+    """An entry made in Telegram said 'being classified'; show the category there. Never fails the job."""
+    from .telegram_chat import classified
+    try:
+        with transaction() as db:tx_id=db.get(Job,jid).payload['transaction_id']
+        classified(tx_id)
+    except Exception as exc:log.warning('Telegram message not updated: %s',type(exc).__name__)
 
 
 def observe(queue,kind,status,started):

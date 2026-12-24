@@ -12,7 +12,8 @@ router=APIRouter(prefix='/api/v1',tags=['telegram'])
 
 
 def _mine(db,user):
-    return {**public_configuration(db,user.id),'connect':setup.state(db,user.id,'personal'),'easy_setup':bool(setup.read(db,setup.MANAGER)),
+    heard=listening(db);error=heard.get('user:'+user.id)
+    return {**public_configuration(db,user.id),'receiving':error=='','receiving_error':error or '','connect':setup.state(db,user.id,'personal'),'easy_setup':bool(setup.read(db,setup.MANAGER)),
             # Connected to the alert bot: the choice on the own bot no longer applies.
             'alerts_by_alert_bot':user.is_admin and user.id in setup.read(db,setup.ALERTS).get('people',{})}
 

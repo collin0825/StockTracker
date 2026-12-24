@@ -44,7 +44,9 @@ def configuration(db,user_id):
     value=row.value if row else {}
     env_token,env_chat,env_enabled=_env(db,user_id) if user_id else ('','',False)
     return {'enabled':value.get('enabled',env_enabled),'include_charts':value.get('include_charts',True),'token':_token(value,env_token),'chat_id':value.get('chat_id',env_chat),
-            'last_check':value.get('last_check'),'bot_username':value.get('username',''),'chat_name':value.get('chat_name',''),'managed':bool(value.get('managed')),'system_alert_level':value.get('system_alert_level','warning'),**{t:value.get(t,True) for t in TOPICS}}
+            'last_check':value.get('last_check'),'bot_username':value.get('username',''),'chat_name':value.get('chat_name',''),'managed':bool(value.get('managed')),
+            # Bookkeeping by message: on together with the bot unless chosen otherwise; balances only when asked for.
+            'chat':value.get('chat',value.get('enabled',env_enabled)),'show_balances':value.get('show_balances',False),'system_alert_level':value.get('system_alert_level','warning'),**{t:value.get(t,True) for t in TOPICS}}
 
 
 def public_configuration(db,user_id):
@@ -69,12 +71,23 @@ def recipients(db,topic):
     return found
 
 
+def chatters(db):
+    """[(user id, configuration)] of everyone whose bot also listens: private chats only, never groups."""
+    from .core.models import User
+    found=[]
+    for uid in db.scalars(select(User.id).where(User.active.is_(True)).order_by(User.created_at,User.id)):
+        try:config=configuration(db,uid)
+        except ValueError:continue
+        if config['chat'] and config['token'] and config['chat_id'].isdigit():found.append((uid,config))
+    return found
+
+
 def update_configuration(db,user_id,data):
     row=db.get(AppSetting,key_for(user_id))
     value=dict(row.value) if row else {}
     env_token,env_chat,_=_env(db,user_id)
     changed=(data.chat_id!=value.get('chat_id',env_chat)) or bool(data.bot_token) or data.clear_token
-    value.update(enabled=data.enabled,chat_id=data.chat_id,include_charts=data.include_charts,system_alert_level=data.system_alert_level,**{t:getattr(data,t) for t in TOPICS})
+    value.update(enabled=data.enabled,chat_id=data.chat_id,include_charts=data.include_charts,system_alert_level=data.system_alert_level,show_balances=data.show_balances,**({} if data.chat is None else {'chat':data.chat}),**{t:getattr(data,t) for t in TOPICS})
     if changed:
         for k in ('chat_name',)+(('username','bot_id','managed') if data.bot_token or data.clear_token else ()):value.pop(k,None)
     if data.clear_token:value.pop('encrypted_token',None);value['ignore_env_token']=True
@@ -98,7 +111,7 @@ def check_token(token):
 
 
 def call(token,method,payload=None,photo=None,timeout=None):
-    if method not in {'getMe','getChat','getUpdates','sendMessage','sendPhoto','setMySettings','getManagedBotToken','setManagedBotAccessSettings'}:raise ValueError('不支援的 Telegram 操作')
+    if method not in {'getMe','getChat','getUpdates','sendMessage','sendPhoto','setMySettings','getManagedBotToken','setManagedBotAccessSettings','setMyCommands','answerCallbackQuery','editMessageText'}:raise ValueError('不支援的 Telegram 操作')
     if not token:raise ValueError('尚未設定 Telegram Bot Token')
     from .connectors import client
     logging.getLogger('httpx').setLevel(logging.WARNING)
@@ -120,6 +133,17 @@ def call(token,method,payload=None,photo=None,timeout=None):
     except (httpx.RequestError,ValueError) as exc:
         if isinstance(exc,TelegramError):raise
         raise TelegramError('Telegram 連線未確認，請稍後檢查；錯誤內容已隱藏憑證') from None
+
+
+def split_text(text,limit=3500):
+    """Telegram accepts 4096 characters per message; break at line ends."""
+    parts=[]
+    while text:
+        if len(text)<=limit:parts.append(text);break
+        pos=text.rfind('\n',0,limit)
+        if pos<100:pos=limit
+        parts.append(text[:pos]);text=text[pos:].lstrip('\n')
+    return parts
 
 
 def send_text(config,text):
@@ -145,12 +169,30 @@ def send_test(db,user_id):
     return {'status':'sent','message_id':message['message_id']}
 
 
+def chat_name(chat):return (chat.get('title') or ' '.join(x for x in (chat.get('first_name'),chat.get('last_name')) if x) or chat.get('username') or str(chat['id']))[:80]
+
+
+def note_chat(db,user_id,chat):
+    """While the bot is being read, 'load recent chats' cannot read it too; so remember who wrote."""
+    key='tg_chats:'+user_id;row=db.get(AppSetting,key);item={'id':str(chat['id']),'type':chat.get('type',''),'name':chat_name(chat)}
+    known=row.value.get('chats',[]) if row else []
+    if item in known:return
+    value={'chats':[item]+[c for c in known if c['id']!=item['id']][:9]}
+    if row:row.value=value
+    else:db.add(AppSetting(key=key,value=value))
+    db.flush()
+
+
 def discover_chats(db,user_id):
     config=configuration(db,user_id)
+    from .telegram_listener import listening
+    if 'user:'+user_id in listening(db):
+        row=db.get(AppSetting,'tg_chats:'+user_id);chats=[{'id':config['chat_id'],'type':'private','name':config['chat_name'] or '目前的對話'}]+[c for c in (row.value['chats'] if row else []) if c['id']!=config['chat_id']]
+        return {'chats':chats,'message':'要改用其他對話或群組：先在那裡傳一則訊息給 Bot，再按一次「載入最近對話」。'}
     updates=call(config['token'],'getUpdates',{'limit':100,'timeout':0,'allowed_updates':['message','channel_post','my_chat_member']})
     chats={}
     for update in updates:
         for kind in ['message','channel_post','my_chat_member']:
             chat=update.get(kind,{}).get('chat')
-            if chat:chats[str(chat['id'])]={'id':str(chat['id']),'type':chat.get('type',''),'name':chat.get('title') or chat.get('first_name') or chat.get('username') or str(chat['id'])}
+            if chat:chats[str(chat['id'])]={'id':str(chat['id']),'type':chat.get('type',''),'name':chat_name(chat)}
     return {'chats':list(chats.values()),'message':'若沒有對話，請先對 Bot 傳送 /start 再重試；已有 Webhook 的 Bot 請手動填入 Chat ID。'}

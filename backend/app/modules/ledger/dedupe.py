@@ -22,10 +22,12 @@ def lock(db,key):
 
 
 def find_duplicate(db,user_id,dedupe_hash,occurred_at,client_ref=None,window=WINDOW):
+    """window=None: only the same client_ref counts (the person confirmed it is another purchase)."""
     lock(db,'ledger:'+dedupe_hash)
     if client_ref:
         existing=db.scalar(select(LedgerTransaction).where(LedgerTransaction.user_id==user_id,LedgerTransaction.client_ref==client_ref))
         if existing:return existing
+    if window is None:return None
     return db.scalar(select(LedgerTransaction).where(
         LedgerTransaction.user_id==user_id,
         LedgerTransaction.dedupe_hash==dedupe_hash,

@@ -9,8 +9,8 @@ export COPYFILE_DISABLE=1
 engine=$(command -v podman || command -v docker)
 unpack='mkdir -p /tmp/w && cd /tmp/w && tar xf -'
 if [ $# = 0 ]; then
-  tar --exclude '._*' --exclude __pycache__ -cf - scripts deploy/windows |
+  tar --no-xattrs --exclude '._*' --exclude __pycache__ -cf - scripts deploy/windows |
     "$engine" run -i --rm --network none docker.io/library/python:3.13-slim sh -c "$unpack && python3 -m unittest discover -s scripts/tests"
 fi
-tar --exclude '._*' --exclude __pycache__ -cf - backend |
+tar --no-xattrs --exclude '._*' --exclude __pycache__ -cf - backend |
   "$engine" compose run --rm -T --no-deps -e SCHEDULER_ENABLED=false -e METRICS_PORT=0 -e COVERAGE_FILE=/tmp/.coverage --entrypoint sh api -c "$unpack && cd backend && exec python -m app.testing \"\$@\"" sh "$@"
