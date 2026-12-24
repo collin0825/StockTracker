@@ -1,7 +1,9 @@
+# Images are built locally by default. scripts/deploy.py sets IMAGE_PREFIX and IMAGE_TAG to run
+# a published release instead (docs/deploy.md).
 name: twstock-research
 
 x-backend: &backend
-  image: localhost/twstock-backend:0.2
+  image: ${IMAGE_PREFIX:-localhost/twstock-}backend:${IMAGE_TAG:-0.2}
   build:
     context: .
     dockerfile: deploy/backend.Containerfile
@@ -84,7 +86,7 @@ services:
     depends_on:
       api: {condition: service_healthy}
   web:
-    image: localhost/twstock-web:0.2
+    image: ${IMAGE_PREFIX:-localhost/twstock-}web:${IMAGE_TAG:-0.2}
     build:
       context: .
       dockerfile: deploy/frontend.Containerfile
@@ -96,7 +98,7 @@ services:
     # Optional: the only surface meant for Tailscale Funnel. Exposes the Apple Pay
     # webhook paths and returns 403 for everything else. `podman compose --profile funnel up -d`
     profiles: ["funnel"]
-    image: localhost/twstock-webhook-gateway:0.2
+    image: ${IMAGE_PREFIX:-localhost/twstock-}webhook-gateway:${IMAGE_TAG:-0.2}
     build:
       context: .
       dockerfile: deploy/webhook-gateway.Containerfile
@@ -107,7 +109,7 @@ services:
   prometheus:
     # Config is baked into the image: the project lives on an external disk that
     # the Podman VM cannot bind-mount.
-    image: localhost/twstock-prometheus:0.2
+    image: ${IMAGE_PREFIX:-localhost/twstock-}prometheus:${IMAGE_TAG:-0.2}
     build:
       context: .
       dockerfile: deploy/prometheus.Containerfile
@@ -118,7 +120,7 @@ services:
       api: {condition: service_healthy}
     restart: unless-stopped
   grafana:
-    image: localhost/twstock-grafana:0.2
+    image: ${IMAGE_PREFIX:-localhost/twstock-}grafana:${IMAGE_TAG:-0.2}
     build:
       context: .
       dockerfile: deploy/grafana.Containerfile

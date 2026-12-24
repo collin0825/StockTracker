@@ -1,0 +1,141 @@
+"""Deployment decisions, with the registry and container engine replaced by fakes.
+Run: python3 -m unittest discover -s scripts/tests"""
+import contextlib
+import importlib.util
+import io
+import json
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+spec=importlib.util.spec_from_file_location('deploy',Path(__file__).resolve().parents[1]/'deploy.py')
+deploy=importlib.util.module_from_spec(spec);spec.loader.exec_module(deploy)
+A,B,C=('a'*40,'b'*40,'c'*40)
+
+
+class Registry:
+    """channel -> commit, plus which images of each commit are already published."""
+    def __init__(self,head,missing=()):self.head=head;self.missing=set(missing);self.asked=0
+    def revision(self,name,tag):
+        self.asked+=1
+        if tag in ('latest','dev'):return self.head
+        return next((r for r in (A,B,C) if deploy.tag_of(r)==tag and name not in self.missing),None)
+
+
+class Host:
+    def __init__(self,broken=(),image=None,up=True):self.calls=[];self.broken=set(broken);self.image=image;self.up=up
+    def ready(self):return self.up
+    def pull(self,prefix,tag):self.calls.append(('pull',tag))
+    def release_compose(self,prefix,tag):return 'image: ${IMAGE_TAG}'
+    def compose(self,release,*args):self.calls.append((args[0],release['tag'],*[a for a in args[1:] if a in ('--no-deps',)]))
+    def current_image(self):return self.image
+    def backup(self,release,keep):self.calls.append(('backup',release['tag']));return Path('x.dump')
+    def services(self,release):return ['api','web']
+    def keep_logs(self,release):self.calls.append(('logs',release['tag']));return Path('x.log')
+    def healthy(self,release,timeout):
+        if release['tag'] in self.broken:raise deploy.DeployError('健康檢查未通過')
+
+
+class DeployTest(unittest.TestCase):
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup)
+        self.saved=(deploy.HOME,deploy.Host,deploy.Registry);self.addCleanup(self.restore)
+        deploy.HOME=Path(folder.name)/'home'
+
+    def restore(self):deploy.HOME,deploy.Host,deploy.Registry=self.saved
+
+    def run_once(self,registry,host,command='cmd_run',**args):
+        deploy.Host=lambda config:host;deploy.Registry=lambda prefix:registry;self.output=io.StringIO()
+        with contextlib.redirect_stdout(self.output):getattr(deploy,command)(SimpleNamespace(force=False,**args) if 'force' not in args else SimpleNamespace(**args))
+        return deploy.load()[1]
+
+    def fails(self,*args,**kw):
+        with self.assertRaises(deploy.DeployError) as caught:self.run_once(*args,**kw)
+        return str(caught.exception)
+
+    def test_new_commit_is_backed_up_then_started(self):
+        host=Host();state=self.run_once(Registry(A),host)
+        self.assertEqual(state['current']['revision'],A)
+        steps=[c[0] for c in host.calls]
+        self.assertLess(steps.index('pull'),steps.index('backup'));self.assertLess(steps.index('backup'),steps.index('up'))
+
+    def test_same_commit_does_nothing_and_asks_only_once(self):
+        self.run_once(Registry(A),Host());host,registry=Host(),Registry(A);self.run_once(registry,host)
+        self.assertEqual((host.calls,registry.asked),([],1))
+
+    def test_waits_until_every_image_is_published(self):
+        host=Host();state=self.run_once(Registry(A,missing=['grafana']),host)
+        self.assertNotIn('current',state);self.assertEqual(host.calls,[]);self.assertIn('grafana',self.output.getvalue())
+        self.run_once(Registry(A,missing=['grafana']),host);self.assertEqual(self.output.getvalue(),'')  # logged once
+        self.assertEqual(self.run_once(Registry(A),host)['current']['revision'],A)
+
+    def test_missing_channel_and_stopped_engine_change_nothing(self):
+        host=Host();self.assertNotIn('current',self.run_once(Registry(None),host))
+        self.assertNotIn('current',self.run_once(Registry(A),Host(up=False)));self.assertEqual(host.calls,[])
+
+    def test_broken_release_goes_back_without_running_old_migrations(self):
+        self.run_once(Registry(A),Host());host=Host(broken=[deploy.tag_of(B)])
+        self.assertIn('已回復到 sha-aaaaaaa',self.fails(Registry(B),host))
+        self.assertEqual(host.calls[-1],('up',deploy.tag_of(A),'--no-deps'))
+        self.assertLess(host.calls.index(('logs',deploy.tag_of(B))),len(host.calls)-1)  # saved before the containers are replaced
+        state=deploy.load()[1];self.assertEqual((state['current']['revision'],state['failed']['revision']),(A,B))
+
+    def test_failed_release_is_not_retried_until_a_newer_one_or_force(self):
+        self.run_once(Registry(A),Host());self.fails(Registry(B),Host(broken=[deploy.tag_of(B)]))
+        host=Host();self.run_once(Registry(B),host);self.assertEqual(host.calls,[])
+        self.assertEqual(self.run_once(Registry(C),host)['current']['revision'],C)
+        self.assertNotIn('failed',deploy.load()[1])
+
+    def test_force_retries_a_failed_release(self):
+        self.run_once(Registry(A),Host());self.fails(Registry(B),Host(broken=[deploy.tag_of(B)]))
+        self.assertEqual(self.run_once(Registry(B),Host(),force=True)['current']['revision'],B)
+
+    def test_first_deployment_can_return_to_locally_built_images(self):
+        host=Host(broken=[deploy.tag_of(A)],image={'prefix':'localhost/twstock-','tag':'0.2'})
+        self.assertIn('已回復到 0.2',self.fails(Registry(A),host));self.assertEqual(host.calls[-1],('up','0.2','--no-deps'))
+
+    def test_first_deployment_without_anything_running_reports_the_failure(self):
+        self.fails(Registry(A),Host(broken=[deploy.tag_of(A)]));self.assertEqual(deploy.load()[1]['failed']['revision'],A)
+
+    def test_manual_rollback_is_not_undone_by_the_timer(self):
+        self.run_once(Registry(A),Host());self.run_once(Registry(B),Host())
+        self.assertEqual(self.run_once(Registry(B),Host(),'cmd_rollback')['current']['revision'],A)
+        host=Host();self.run_once(Registry(B),host);self.assertEqual(host.calls,[])
+        self.assertEqual(self.run_once(Registry(C),host)['current']['revision'],C)
+        self.assertNotIn('held',deploy.load()[1])
+
+    def test_rollback_needs_a_previous_release(self):
+        self.run_once(Registry(A),Host());self.assertIn('沒有上一個版本',self.fails(Registry(A),Host(),'cmd_rollback'))
+
+    def test_only_one_deployment_at_a_time(self):
+        with deploy.locked():self.assertIn('另一個部署',self.fails(Registry(A),Host()))
+
+    def test_old_release_files_are_removed(self):
+        for commit in (A,B,C):self.run_once(Registry(commit),Host())
+        self.assertEqual(sorted(p.name for p in deploy.HOME.glob('compose-*.yaml')),['compose-sha-bbbbbbb.yaml','compose-sha-ccccccc.yaml'])
+
+    def test_env_copy_is_private(self):
+        deploy.HOME.mkdir();source=deploy.HOME.parent/'source.env';source.write_text('POSTGRES_PASSWORD=x\n');source.chmod(0o644)
+        self.run_once(None,None,'cmd_sync_env',env_file=str(source))
+        self.assertEqual(stat.S_IMODE((deploy.HOME/'.env').stat().st_mode),0o600)
+
+    def test_registry_reads_the_label_of_the_right_architecture(self):
+        registry=deploy.Registry('localhost:1/x/');arch={'x86_64':'amd64','aarch64':'arm64'}.get(deploy.platform.machine(),deploy.platform.machine())
+        pages={'manifests/dev':{'manifests':[{'digest':'attestation','platform':{'os':'unknown','architecture':'unknown'}},{'digest':'other','platform':{'os':'linux','architecture':'s390x'}},{'digest':'mine','platform':{'os':'linux','architecture':arch}}]},
+               'manifests/mine':{'config':{'digest':'cfg'}},'blobs/cfg':{'config':{'Labels':{deploy.REVISION:A}}}}
+        registry.get=lambda name,path,accept=None:pages[path]
+        self.assertEqual(registry.revision('backend','dev'),A)
+
+    def test_error_names_the_cause_not_the_command(self):
+        host=self.saved[1]({**deploy.DEFAULTS,'engine':'sh'})
+        with self.assertRaises(deploy.DeployError) as caught:host.run('sh','-c','printf "pulling 10%%\\rContainer api unhealthy\\nError: executing docker-compose --env-file x: exit status 1\\n" >&2; exit 1')
+        self.assertIn('api unhealthy',str(caught.exception));self.assertNotIn('--env-file',str(caught.exception))
+
+    def test_timer_never_contains_secrets(self):
+        text=json.dumps({str(k):v for k,v in deploy.timer_files({**deploy.DEFAULTS}).items()})
+        self.assertIn('deploy.py',text);self.assertNotIn('PASSWORD',text)
+
+
+if __name__=='__main__':unittest.main()
