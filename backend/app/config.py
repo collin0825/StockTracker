@@ -27,6 +27,24 @@ class Settings(BaseSettings):
     sec_user_agent: str = ''
     market_ingest_token: str = ''
     credential_encryption_key: str = ''
+    # Embeddings run on a separate server (docs/embedding-server.md). The base URL
+    # falls back to OLLAMA_BASE_URL; the vector columns are fixed at 1024 dims.
+    embedding_base_url: str = ''
+    embedding_model: str = 'bge-m3'
+    embedding_dim: int = 1024
+    embedding_api_key: str = ''
+    embedding_timeout_seconds: float = 10
+    metrics_port: int = 0
+    mcp_token: str = ''
+    mcp_port: int = 8090
+    # Login (docs/auth.md). The initial admin is created once, only while no account exists.
+    initial_admin_username: str = 'admin'
+    initial_admin_password: str = ''
+    session_hours: int = 12
+    session_remember_days: int = 30
+    session_remember_idle_days: int = 7
+    # auto: Secure cookie when the request arrived over HTTPS (X-Forwarded-Proto); true/false to force.
+    cookie_secure: str = 'auto'
 
 
 @lru_cache

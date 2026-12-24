@@ -18,7 +18,7 @@ function QuietAction({act,fn,message,children,...props}){return <Button {...prop
 export function OrderBook({iid}){
  const [quote,setQuote]=useState(null),[status,setStatus]=useState('未接入即時行情')
  useEffect(()=>{setQuote(null);if(!iid)return;let stopped=false,ws,timer
-  function connect(){ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/v1/ws/market`);ws.onopen=()=>ws.send(JSON.stringify({instrument_id:iid,token:sessionStorage.getItem('app_token')||''}));ws.onmessage=e=>{try{const x=JSON.parse(e.data);setQuote(x.quote);setStatus(x.status||'等待行情')}catch{}};ws.onclose=()=>{if(!stopped){setStatus('行情尚未接入');timer=setTimeout(connect,10000)}};ws.onerror=()=>ws.close()}
+  function connect(){ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/v1/ws/market`);ws.onopen=()=>ws.send(JSON.stringify({instrument_id:iid}));ws.onmessage=e=>{try{const x=JSON.parse(e.data);setQuote(x.quote);setStatus(x.status||'等待行情')}catch{}};ws.onclose=()=>{if(!stopped){setStatus('行情尚未接入');timer=setTimeout(connect,10000)}};ws.onerror=()=>ws.close()}
   connect();return()=>{stopped=true;clearTimeout(timer);ws?.close()}
  },[iid])
  const bids=quote?.bids||[],asks=quote?.asks||[]

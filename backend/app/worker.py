@@ -31,9 +31,11 @@ def run_one(queue):
         job.status='running'
         job.error=''
         job.attempts+=1
+        kind=job.kind
         job.lease_until=now()+timedelta(minutes=10)
         job.updated_at=now()
         jid=job.id
+    started=time.monotonic()
     try:
         with transaction() as db:
             job=db.get(Job,jid)
@@ -50,6 +52,7 @@ def run_one(queue):
                 job.result=delivered
                 job.lease_until=None
                 job.updated_at=now()
+        observe(queue,kind,'succeeded',started)
     except Exception as exc:
         with transaction() as db:
             job=db.get(Job,jid)
@@ -60,6 +63,7 @@ def run_one(queue):
                 job.lease_until=None
                 job.error=str(exc)
                 job.updated_at=now()
+                observe(queue,kind,'deferred',started)
                 return True
             # External-library exceptions can embed URLs or API keys: expose only safe application errors.
             safe=str(exc)[:1000] if isinstance(exc,ValueError) else '工作失敗：'+type(exc).__name__
@@ -73,16 +77,30 @@ def run_one(queue):
             if job.kind=='agent_run':
                 agent=db.get(Agent,job.payload['agent_id'])
                 if agent:agent.last_status='error';agent.last_run_at=now()
+        observe(queue,kind,'failed',started)
         log.warning('Job %s failed: %s',jid,type(exc).__name__)
     return True
 
 
+def observe(queue,kind,status,started):
+    from .core.metrics import JOBS,JOB_DURATION
+    JOBS.labels(queue,kind,status).inc()
+    JOB_DURATION.labels(queue,kind).observe(time.monotonic()-started)
+
+
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('--queue',default='data',choices=['data','research','backtest','monitor'])
+    parser.add_argument('--queue',default='data',choices=['data','research','backtest','monitor','ledger'])
     parser.add_argument('--once',action='store_true')
     args=parser.parse_args()
     logging.basicConfig(level=logging.INFO)
+    from .config import settings
+    from .core.metrics import start_metrics_server
+    if not args.once:start_metrics_server(settings().metrics_port)
+    if args.queue=='ledger':
+        from .core.embeddings import probe
+        state=probe()
+        log.info('Embedding server: %s',{k:v for k,v in state.items() if k!='message'} if state['ok'] else state)
     while True:
         worked=run_one(args.queue)
         if args.once:break

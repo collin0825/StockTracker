@@ -102,10 +102,12 @@ def research(db,iid,cutoff=None,timeframe='day'):
     return {'instrument':public(inst),'bars':bars,'indicators':indicators,'coverage':coverage,'evidence':evidence,'facts':[public(x) for x in db.scalars(facts)],'demo':inst.market=='DEMO','limitations':['原始價格，未還原權息；ETF 分割及除權息可能造成跳空。','週／月／年 K 由已入庫日線彙整；目前週期可能尚未完成，資料範圍外不補造 K 棒。','財務及新聞資訊僅作研究，不用於此版價格策略的歷史訊號。']}
 
 
-def screener(db,min_bars=60,watched_only=False,cutoff=None,include_demo=False):
+def screener(db,min_bars=60,watched_only=False,cutoff=None,include_demo=False,instrument_ids=None):
+    """instrument_ids limits to one user's watchlist; watched_only means anyone's (shared jobs)."""
     q=select(Instrument).where(Instrument.kind=='stock')
     if not include_demo:q=q.where(Instrument.market!='DEMO')
     if watched_only:q=q.where(Instrument.watched.is_(True))
+    if instrument_ids is not None:q=q.where(Instrument.id.in_(list(instrument_ids) or ['-']))
     instruments=list(db.scalars(q));ids=[x.id for x in instruments]
     if not ids:return []
     versions=select(Bar).where(Bar.instrument_id.in_(ids))

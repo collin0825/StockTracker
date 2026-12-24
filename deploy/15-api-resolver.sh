@@ -4,4 +4,4 @@ set -eu
 resolver_address="$(awk '$1 == "nameserver" { print $2; exit }' /etc/resolv.conf)"
 test -n "$resolver_address"
 case "$resolver_address" in *:*) resolver_address="[$resolver_address]" ;; esac
-sed "s|__UPSTREAM_DNS__|$resolver_address|g" /etc/nginx/stock-proxy.conf.template > /etc/nginx/conf.d/default.conf
+sed "s|__UPSTREAM_DNS__|$resolver_address|g" "${PROXY_TEMPLATE:-/etc/nginx/stock-proxy.conf.template}" > /etc/nginx/conf.d/default.conf

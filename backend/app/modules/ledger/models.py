@@ -1,0 +1,141 @@
+"""`ledger` schema. Not to be confused with public.cash_ledger (paper-trading cash)."""
+from datetime import date,datetime
+from decimal import Decimal
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import String,Text,DateTime,Date,Numeric,Integer,Boolean,ForeignKey,UniqueConstraint,Index
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped,mapped_column
+from ...db import Base,now
+from ...models import uid
+from ...core.embeddings import VECTOR_DIM
+
+SCHEMA='ledger'
+OWNER='owner'  # legacy single-user marker; claimed by the first admin (core.auth.claim_legacy)
+
+
+class LedgerAccount(Base):
+    __tablename__='accounts'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str]=mapped_column(String(36),index=True)
+    name:Mapped[str]=mapped_column(String(100))
+    kind:Mapped[str]=mapped_column(String(20))  # bank | cash | credit_card | securities
+    currency:Mapped[str]=mapped_column(String(3),default='TWD')
+    opening_balance:Mapped[Decimal]=mapped_column(Numeric(14,2),default=0)
+    opening_date:Mapped[date|None]=mapped_column(Date,nullable=True)
+    card_aliases:Mapped[list]=mapped_column(JSONB,default=list)
+    statement_day:Mapped[int|None]=mapped_column(Integer,nullable=True)
+    due_day:Mapped[int|None]=mapped_column(Integer,nullable=True)
+    archived:Mapped[bool]=mapped_column(Boolean,default=False)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class Category(Base):
+    __tablename__='categories'
+    __table_args__=(UniqueConstraint('user_id','name'),{'schema':SCHEMA})
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str]=mapped_column(String(36),index=True)
+    name:Mapped[str]=mapped_column(String(60))
+    parent_id:Mapped[str|None]=mapped_column(ForeignKey(SCHEMA+'.categories.id'),nullable=True)
+    kind:Mapped[str]=mapped_column(String(10),default='expense')  # expense | income | transfer
+    monthly_budget:Mapped[Decimal|None]=mapped_column(Numeric(14,2),nullable=True)
+    description:Mapped[str]=mapped_column(Text,default='')
+    sort:Mapped[int]=mapped_column(Integer,default=100)
+    archived:Mapped[bool]=mapped_column(Boolean,default=False)
+
+
+class LedgerTransaction(Base):
+    __tablename__='transactions'
+    __table_args__=(
+        Index('ix_ledger_tx_user_time','user_id','occurred_at'),
+        Index('ix_ledger_tx_dedupe','dedupe_hash','occurred_at'),
+        Index('ix_ledger_tx_status','status'),
+        UniqueConstraint('user_id','client_ref'),
+        {'schema':SCHEMA})
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str]=mapped_column(String(36))
+    account_id:Mapped[str|None]=mapped_column(ForeignKey(SCHEMA+'.accounts.id'),nullable=True,index=True)
+    counter_account_id:Mapped[str|None]=mapped_column(ForeignKey(SCHEMA+'.accounts.id'),nullable=True)
+    occurred_at:Mapped[datetime]=mapped_column(DateTime(timezone=True))
+    amount:Mapped[Decimal]=mapped_column(Numeric(14,2))  # always positive; direction carries the sign
+    direction:Mapped[str]=mapped_column(String(10),default='expense')  # expense | income | transfer
+    currency:Mapped[str]=mapped_column(String(3),default='TWD')
+    merchant_raw:Mapped[str]=mapped_column(Text,default='')
+    merchant_norm:Mapped[str]=mapped_column(String(200),default='',index=True)
+    card_label:Mapped[str]=mapped_column(String(100),default='')
+    note:Mapped[str]=mapped_column(Text,default='')
+    source:Mapped[str]=mapped_column(String(20),default='manual')  # applepay | import | manual
+    status:Mapped[str]=mapped_column(String(20),default='pending')  # pending | classified | needs_review
+    category_id:Mapped[str|None]=mapped_column(ForeignKey(SCHEMA+'.categories.id'),nullable=True,index=True)
+    ai_confidence:Mapped[Decimal|None]=mapped_column(Numeric(4,3),nullable=True)
+    classify_source:Mapped[str|None]=mapped_column(String(20),nullable=True)
+    classify_detail:Mapped[dict]=mapped_column(JSONB,default=dict)
+    dedupe_hash:Mapped[str]=mapped_column(String(64),default='')
+    client_ref:Mapped[str|None]=mapped_column(String(64),nullable=True)
+    is_reconciled:Mapped[bool]=mapped_column(Boolean,default=False)
+    statement_line_id:Mapped[str|None]=mapped_column(String(36),nullable=True)
+    raw_payload:Mapped[dict]=mapped_column(JSONB,default=dict)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class MerchantMemory(Base):
+    __tablename__='merchant_memory'
+    __table_args__=(
+        UniqueConstraint('user_id','merchant_norm'),
+        Index('ix_merchant_memory_embedding','embedding',postgresql_using='hnsw',postgresql_with={'m':16,'ef_construction':64},postgresql_ops={'embedding':'vector_cosine_ops'}),
+        {'schema':SCHEMA})
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str]=mapped_column(String(36))
+    merchant_norm:Mapped[str]=mapped_column(String(200))
+    sample_raw:Mapped[str]=mapped_column(Text,default='')
+    category_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.categories.id',ondelete='CASCADE'))
+    embedding=mapped_column(Vector(VECTOR_DIM),nullable=True)
+    embedding_model:Mapped[str|None]=mapped_column(String(80),nullable=True)
+    source:Mapped[str]=mapped_column(String(20),default='user')  # user | llm
+    hits:Mapped[int]=mapped_column(Integer,default=0)
+    updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class WebhookKey(Base):
+    __tablename__='webhook_keys'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str]=mapped_column(String(36))
+    name:Mapped[str]=mapped_column(String(100))
+    key_hash:Mapped[str]=mapped_column(String(64),unique=True)
+    prefix:Mapped[str]=mapped_column(String(12))
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    last_used_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+    revoked_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+
+class StatementImport(Base):
+    __tablename__='statement_imports'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str]=mapped_column(String(36))
+    account_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.accounts.id'))
+    filename:Mapped[str]=mapped_column(String(200),default='')
+    rows:Mapped[int]=mapped_column(Integer,default=0)
+    matched:Mapped[int]=mapped_column(Integer,default=0)
+    created:Mapped[int]=mapped_column(Integer,default=0)
+    skipped:Mapped[int]=mapped_column(Integer,default=0)
+    detail:Mapped[dict]=mapped_column(JSONB,default=dict)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class StatementLine(Base):
+    __tablename__='statement_lines'
+    __table_args__=(Index('ix_statement_lines_fingerprint','account_id','fingerprint'),{'schema':SCHEMA})
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    import_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.statement_imports.id',ondelete='CASCADE'),index=True)
+    account_id:Mapped[str]=mapped_column(String(36))
+    fingerprint:Mapped[str]=mapped_column(String(64))
+    occurred_on:Mapped[date]=mapped_column(Date)
+    description:Mapped[str]=mapped_column(Text,default='')
+    amount:Mapped[Decimal]=mapped_column(Numeric(14,2))
+    direction:Mapped[str]=mapped_column(String(10),default='expense')
+    status:Mapped[str]=mapped_column(String(20))  # matched | created | payment | already_imported
+    transaction_id:Mapped[str|None]=mapped_column(String(36),nullable=True)
+    match_score:Mapped[Decimal|None]=mapped_column(Numeric(4,3),nullable=True)

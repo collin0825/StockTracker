@@ -16,6 +16,7 @@ from .db import transaction,now
 from .models import Provider,Budget,Usage,Agent
 from .schemas import ResearchOutput
 from .runtime import llm_flags
+from .core.metrics import record_llm
 
 
 def validate_endpoint(kind,url):
@@ -149,6 +150,7 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
             usage.actual_cost=actual if inp or out or provider.is_free else None
             usage.duration_ms=int((time.monotonic()-started)*1000)
             vendor=data.get('usage',data.get('usageMetadata',{})) if provider.kind!='ollama' else {k:data[k] for k in ('prompt_eval_count','eval_count','done_reason','total_duration','load_duration') if k in data}
+            record_llm(agent_id,provider.model,'received',time.monotonic()-started,inp,out,actual)
             usage.detail={**usage.detail,'cost_method':'standard-rate estimate; reconcile provider billing','omitted_evidence_items':packed['omitted_items'],'vendor_usage':vendor,'finish_reason':reason,'truncated':truncated,'output_limit':provider.max_output_tokens,'thinking_enabled':bool(getattr(provider,'thinking',False)),'thinking_characters':len(data.get('message',{}).get('thinking',''))}
         if truncated:
             stage='truncated';error_message='達到輸出上限，JSON 未完整完成；已保留規則摘要'
@@ -176,6 +178,7 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
         elif stage=='evidence':status,message='invalid_evidence','模型引用未提供的證據，已拒絕使用'
         elif stage=='claims':status,message='invalid_claims','模型重述數字或排名，已拒絕；數值以程式表格為準'
         else:status,message='failed_or_unknown','模型處理未完成，請檢查服務與輸出設定'
+        if stage in ('request','http_error','response_json'):record_llm(agent_id,provider.model,status,time.monotonic()-started)
         with transaction() as db:
             usage=db.get(Usage,usage_id)
             usage.status=status

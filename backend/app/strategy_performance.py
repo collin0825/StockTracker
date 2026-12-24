@@ -2,7 +2,7 @@
 from collections import defaultdict
 from datetime import date,datetime,time
 from sqlalchemy import select,func
-from .models import StrategySignal,SignalOutcome,Backtest,Instrument,Fact
+from .models import StrategySignal,SignalOutcome,Backtest,Instrument,Fact,Strategy
 from .db import now
 from .data import latest_bars,public,json_value
 from .strategy_schema import StrategySpec,StrategyBacktestInput
@@ -39,8 +39,9 @@ def update_outcomes(db,limit=500):
     return {'evaluated':changed,'signals_checked':len(pending),'as_of':str(day)}
 
 
-def scorecard(db,sid=None):
+def scorecard(db,sid=None,user_id=None):
     q=select(StrategySignal,SignalOutcome).join(SignalOutcome,SignalOutcome.signal_id==StrategySignal.id)
+    if user_id:q=q.where(StrategySignal.strategy_id.in_(select(Strategy.id).where(Strategy.user_id==user_id)))
     if sid:q=q.where(StrategySignal.strategy_id==sid)
     groups=defaultdict(list)
     for signal,outcome in db.execute(q):groups[(signal.strategy_id,signal.version,outcome.horizon,outcome.engine_version)].append(outcome)
@@ -96,5 +97,5 @@ def strategy_backtest(db,job):
         except ValueError as exc:segments[name]={'status':'insufficient','reason':str(exc)}
     result['validation']={'split_ratio':request.split_ratio,'segments':segments,'parameters_frozen':True,'missing_fundamental_days':missing_days,'note':'固定參數時間切分，非最佳化績效。歷史財報僅用當時已入庫可知資料；無可知資料不產生相關進場。'}
     result['warnings']+=['停損／停利為收盤確認、次日開盤模型，沒有假設日內先後；分割／除權息未驗證。','產業／自選範圍為目前研究清單，未重建完整歷史上市下市股票池。']
-    row=Backtest(job_id=job.id,instrument_id=inst.id,params={**params,'strategy_id':snapshot['id'],'strategy_version':snapshot['version']},result=json_value(result),data_snapshot=json_value(data_snapshot));db.add(row);db.flush()
+    row=Backtest(user_id=job.payload.get('user_id') or snapshot.get('user_id'),job_id=job.id,instrument_id=inst.id,params={**params,'strategy_id':snapshot['id'],'strategy_version':snapshot['version']},result=json_value(result),data_snapshot=json_value(data_snapshot));db.add(row);db.flush()
     return {'backtest_id':row.id}

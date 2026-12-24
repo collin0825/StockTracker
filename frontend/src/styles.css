@@ -127,3 +127,29 @@ tbody tr:hover{background:#192332}
 .event-agent-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;padding:14px 0}.role-tags{display:flex;flex-wrap:wrap;gap:5px;max-width:240px}.source-picker{max-height:300px;overflow:auto}.route-fields h3{margin:0}@media(max-width:700px){.event-agent-picker{grid-template-columns:1fr}}
 /* Versioned strategy research workspace */
 .strategy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:22px}.strategy-rules{display:grid;gap:12px}.strategy-rule{border:1px solid var(--border,#2d3d50);background:#0b111a;border-radius:8px;padding:14px}.strategy-rule .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.strategy-grid .role-tags{min-height:52px;align-items:flex-start}.strategy-grid .toolbar{flex-wrap:wrap}.strategy-grid .panel-head{align-items:flex-start}.padded{padding:18px}.positive{color:#ff7189}.negative{color:#43e6ad}.strategy-rule label{min-width:0}.modal pre{max-height:380px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}.modal .stats-row{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}.modal .form-stack{max-width:100%}@media(max-width:800px){.strategy-grid{grid-template-columns:1fr}.strategy-rule .form-grid{grid-template-columns:1fr}}
+
+/* Wealth OS · ledger and net worth */
+.budget-list{display:flex;flex-direction:column;gap:14px}
+.budget-row{display:grid;gap:5px}
+.budget-label{display:flex;justify-content:space-between;gap:12px;font-size:12px}
+.budget-label span{color:var(--muted);font-variant-numeric:tabular-nums}
+.budget-track{position:relative;height:8px;border-radius:999px;background:var(--surface-raised);overflow:hidden}
+.budget-fill{height:100%;border-radius:999px;background:var(--fall);transition:width .3s}
+.budget-fill.warn{background:var(--gold)}
+.budget-fill.over{background:var(--rise)}
+.budget-mark{position:absolute;top:0;bottom:0;left:83.33%;width:1px;background:var(--muted);opacity:.6}
+.page-tabs{margin:-4px 0 18px}
+.answer{font-size:15px;line-height:1.85;white-space:pre-wrap}
+.evidence{border-top:1px solid var(--border);padding:10px 23px}
+.evidence summary{cursor:pointer;color:var(--muted);font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.evidence pre{font-size:11px;max-height:320px;overflow:auto;background:var(--surface-raised);border-radius:6px;padding:10px;margin-top:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+code.secret{display:inline-block;word-break:break-all;font-size:12px;background:var(--surface-raised);padding:4px 8px;border-radius:5px;user-select:all}
+.text-button{background:none;border:0;color:var(--accent);font-size:12px;padding:0}
+.inline-stats{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:12px;color:var(--muted)}
+.inline-stats b{color:var(--text)}
+/* Accounts */
+.sidebar-user{display:flex;align-items:center;gap:6px;width:100%}.sidebar-user>.text-button{flex:1;min-width:0;text-align:left;gap:9px}.sidebar-user strong{font-size:11px;color:var(--text);display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sidebar-user small{display:block;font-size:10px;color:var(--muted);margin-top:2px}
+.user-avatar{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--border);color:var(--text);font-size:12px;font-weight:600;flex-shrink:0}
+.input-row{display:flex;gap:6px;align-items:center}.input-row>input{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.login-code{font-size:11px;background:var(--surface-raised);border:1px solid var(--border);border-radius:6px;padding:10px 12px;white-space:pre-wrap;word-break:break-all}
+.login-card h1{font-size:20px}.login-card .button.ghost{margin-top:14px}

@@ -8,7 +8,8 @@ from .config import settings
 from zoneinfo import ZoneInfo
 from .data import upsert_instrument,save_bar,digest
 
-AGENTS=[('A1','台股資料收集','行情、營收、財報、法人與交易日曆'),('A2','美股與總經','美股觀測、利率、匯率與原物料'),('A3','全球事件整理','RSS／公告去重及證據整理'),('A4','資料品質','價格、缺漏、延遲與來源完整度'),('A5','量化研究與風控','選股、回測與模擬帳務'),('A6','綜合研判','結合來源證據與反向觀察'),('A7','報告與通知','盤前規則報告與 Telegram Outbox'),('A8','盤中監控','條件觸發與去重；等待行情接入')]
+AGENTS=[('A1','台股資料收集','行情、營收、財報、法人與交易日曆'),('A2','美股與總經','美股觀測、利率、匯率與原物料'),('A3','全球事件整理','RSS／公告去重及證據整理'),('A4','資料品質','價格、缺漏、延遲與來源完整度'),('A5','量化研究與風控','選股、回測與模擬帳務'),('A6','綜合研判','結合來源證據與反向觀察'),('A7','報告與通知','盤前規則報告與 Telegram Outbox'),('A8','盤中監控','條件觸發與去重；等待行情接入'),('A9','記帳分類','商家記憶、向量比對與模型分類；不確定者進待審核'),('A10','財務顧問','跨記帳與台股的唯讀查詢工具問答，附數據依據')]
+AGENT_CALLS={'A9':300,'A10':40}
 
 SOURCES=[
  ('finmind_night','FinMind・台指期夜盤','TW','https://api.finmindtrade.com/api/v4/data','api','FINMIND_TOKEN','https://finmind.github.io/tutor/TaiwanMarket/Derivative/',False),
@@ -57,7 +58,9 @@ def seed(db):
     from .strategy_service import seed_strategies
     seed_strategies(db)
     for aid,name,desc in AGENTS:
-        if not db.get(Agent,aid):db.add(Agent(id=aid,name=name,description=desc,llm_enabled=False,config={'max_calls':4,'schedule':'依系統工作流','daily_budget':0}))
+        if not db.get(Agent,aid):db.add(Agent(id=aid,name=name,description=desc,llm_enabled=False,config={'max_calls':AGENT_CALLS.get(aid,4),'schedule':'依系統工作流','daily_budget':0}))
+    from .core.auth import ensure_initial_admin
+    ensure_initial_admin(db)
     for sid,name,group,url,access,key,license_url,enabled in SOURCES:
         config={'adapter':'rss' if access=='rss' else 'html' if access=='html' else sid}
         if sid=='twse_history':config={'adapter':'twse_history','months':18,'hourly_limit':80,'codes':[]}

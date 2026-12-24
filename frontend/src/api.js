@@ -1,9 +1,15 @@
+// Sessions use an HttpOnly cookie (never readable here); X-Requested-With is the CSRF guard for writes.
+export function detailText(detail){
+  if(Array.isArray(detail))return detail.map(x=>x.msg).join('；')
+  if(detail&&typeof detail==='object')return detail.message||detail.code||'請求失敗'
+  return detail||'請求失敗'
+}
 export async function api(path, options={}) {
-  const token=sessionStorage.getItem('app_token')||''
-  const response=await fetch('/api/v1'+path,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...options.headers}})
-  if(response.status===401)window.dispatchEvent(new Event('auth-required'))
+  const response=await fetch('/api/v1'+path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json','X-Requested-With':'wos',...options.headers}})
   const data=await response.json().catch(()=>({detail:'伺服器回應無法解析'}))
-  if(!response.ok)throw new Error(Array.isArray(data.detail)?data.detail.map(x=>x.msg).join('；'):data.detail||'請求失敗')
+  if(response.status===401&&!path.startsWith('/auth/login'))window.dispatchEvent(new Event('auth-required'))
+  if(response.status===403&&data?.detail?.code==='password_change_required')window.dispatchEvent(new Event('password-change-required'))
+  if(!response.ok)throw new Error(detailText(data.detail))
   return data
 }
 export const post=(path,data={})=>api(path,{method:'POST',body:JSON.stringify(data)})
@@ -23,9 +29,10 @@ export const pct=(v)=>v==null?'—':(Number(v)*100).toFixed(2)+'%'
 export const dateTime=(v)=>v?new Date(v).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'尚未執行'
 export const safeUrl=(v)=>/^https?:\/\//i.test(v||'')?v:undefined
 
+export const del=(path)=>api(path,{method:'DELETE'})
 export async function fetchBlob(path){
- const token=sessionStorage.getItem('app_token')||''
- const r=await fetch('/api/v1'+path,{headers:token?{Authorization:'Bearer '+token}:{}})
- if(!r.ok){const data=await r.json().catch(()=>({}));throw new Error(data.detail||'圖表讀取失敗')}
+ const r=await fetch('/api/v1'+path,{credentials:'same-origin'})
+ if(r.status===401)window.dispatchEvent(new Event('auth-required'))
+ if(!r.ok){const data=await r.json().catch(()=>({}));throw new Error(detailText(data.detail)||'圖表讀取失敗')}
  return r.blob()
 }

@@ -29,7 +29,9 @@ from .storage import storage_state
 from .runtime import llm_flags
 from .model_catalog import list_models
 from .manual_refresh import start_refresh,status as refresh_status
-from .research_context import overview_context,ordered_watchlist,remember_watch
+from .research_context import overview_context,ordered_watchlist,set_watch,watch_ids,with_watch
+from .core.auth import auth,current_user,require_admin,token_principal,resolve as resolve_principal
+from .core.auth_router import router as auth_router
 from .history import plan_instrument,settings_state as history_settings
 from .credentials import save_secret
 from .telegram import configuration as telegram_configuration,public_configuration,update_configuration,check_connection,send_test,discover_chats
@@ -38,10 +40,7 @@ from .source_guide import free_key_guide
 from .sector_analysis import market_industries
 
 
-def auth(connection:HTTPConnection,authorization:str=Header(default='')):
-    if connection.scope['type']=='websocket':return
-    token=settings().app_token
-    if token and not hmac.compare_digest(authorization,'Bearer '+token):raise HTTPException(401,'請輸入應用存取密鑰')
+LLM_AGENTS=('A3','A6','A9','A10')
 
 
 @asynccontextmanager
@@ -50,10 +49,17 @@ async def lifespan(app):
     yield
 
 
-app=FastAPI(title='台股研究室 API',version='0.1.0',lifespan=lifespan,dependencies=[Depends(auth)])
+app=FastAPI(title='Personal Wealth OS API',version='0.2.0',lifespan=lifespan,dependencies=[Depends(auth)])
 from .strategy_api import router as strategy_router
+from .modules.ledger.router import router as ledger_router,webhooks as webhook_router
+from .modules.wealth.router import router as wealth_router,market_router as rag_router
+from .core.metrics import MetricsMiddleware,metrics_response,register_database_collector
+app.include_router(auth_router)
 app.include_router(strategy_router)
-app.add_middleware(CORSMiddleware,allow_origins=settings().cors_origins.split(','),allow_credentials=False,allow_methods=['GET','POST','PATCH','PUT','DELETE'],allow_headers=['Authorization','Content-Type','Idempotency-Key'])
+for module_router in (ledger_router,webhook_router,wealth_router,rag_router):app.include_router(module_router)
+register_database_collector()
+app.add_middleware(MetricsMiddleware)
+app.add_middleware(CORSMiddleware,allow_origins=settings().cors_origins.split(','),allow_credentials=False,allow_methods=['GET','POST','PATCH','PUT','DELETE'],allow_headers=['Authorization','Content-Type','Idempotency-Key','X-Requested-With'])
 
 
 @app.exception_handler(ValueError)
@@ -69,8 +75,12 @@ async def request_validation(request,exc):
     return JSONResponse(status_code=422,content={'detail':[{k:e[k] for k in ('loc','msg','type') if k in e} for e in exc.errors()]})
 
 
-@app.get('/health/live',dependencies=[])
+@app.get('/health/live')
 def live():return {'status':'ok'}
+
+
+@app.get('/metrics',include_in_schema=False)
+def metrics():return metrics_response()
 
 
 @app.get('/api/v1/system')
@@ -79,7 +89,7 @@ def system(db=Depends(get_db)):
     schedule=db.get(AppSetting,'scheduler')
     telegram=public_configuration(db)
     flags=llm_flags(db)
-    return {'name':'台股研究室','version':'0.1.0','timezone':s.timezone,'llm_enabled':flags['enabled'],'allow_paid_llm':flags['allow_paid_llm'],'telegram_enabled':telegram['enabled'],'telegram_configured':telegram['configured'],'scheduler_enabled':schedule.value.get('enabled',False) if schedule else s.scheduler_enabled,'provider_kinds':['ollama','gemini','openai','claude'],'realtime_mode':'ingestion_interface_ready','history_policy':history_settings(db),'api_docs':'/docs'}
+    return {'name':'Personal Wealth OS','version':'0.2.0','timezone':s.timezone,'llm_enabled':flags['enabled'],'allow_paid_llm':flags['allow_paid_llm'],'telegram_enabled':telegram['enabled'],'telegram_configured':telegram['configured'],'scheduler_enabled':schedule.value.get('enabled',False) if schedule else s.scheduler_enabled,'provider_kinds':['ollama','gemini','openai','claude'],'realtime_mode':'ingestion_interface_ready','history_policy':history_settings(db),'api_docs':'/docs'}
 
 
 @app.get('/api/v1/settings/telegram')
@@ -155,8 +165,11 @@ async def market_socket(socket:WebSocket):
     await socket.accept()
     try:
         request=await asyncio.wait_for(socket.receive_json(),timeout=5)
-        token=settings().app_token
-        if token and not hmac.compare_digest(str(request.get('token','')),token):await socket.close(code=1008);return
+        # Browser: the session cookie travels with the handshake. Scripts: a token in the first message.
+        principal=resolve_principal(socket)
+        if not principal and request.get('token'):
+            with Session() as db:principal=token_principal(db,str(request.get('token')))
+        if not principal or principal.must_change_password:await socket.close(code=1008);return
         iid=str(request.get('instrument_id',''))[:40]
         for _ in range(1200):
             with Session() as db:state=quote_state(db,iid)
@@ -172,8 +185,21 @@ def ready(db=Depends(get_db)):
 
 
 @app.get('/api/v1/dashboard')
-def dashboard(db=Depends(get_db)):
-    return json_value({**overview_context(db),'quality':quality(db),'instruments':db.scalar(select(func.count()).select_from(Instrument).where(Instrument.market!='DEMO')),'bars':db.scalar(select(func.count()).select_from(Bar).where(~Bar.instrument_id.like('DEMO:%'))),'jobs':[public(x) for x in db.scalars(select(Job).order_by(Job.created_at.desc()).limit(8))],'events':[public(x) for x in db.scalars(select(Event).order_by(Event.first_seen_at.desc()).limit(6))],'reports':[public(x) for x in db.scalars(select(Report).order_by(Report.created_at.desc()).limit(2))],'candidates':screener(db,watched_only=True)})
+def dashboard(user=Depends(current_user),db=Depends(get_db)):
+    return json_value({**overview_context(db,user.id),'quality':quality(db),'instruments':db.scalar(select(func.count()).select_from(Instrument).where(Instrument.market!='DEMO')),'bars':db.scalar(select(func.count()).select_from(Bar).where(~Bar.instrument_id.like('DEMO:%'))),'jobs':[public(x) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(8))],'events':[public(x) for x in db.scalars(select(Event).order_by(Event.first_seen_at.desc()).limit(6))],'reports':[public(x) for x in db.scalars(select(Report).order_by(Report.created_at.desc()).limit(2))],'candidates':screener(db,instrument_ids=watch_ids(db,user.id))})
+
+
+def visible_jobs(user):
+    """Admins see the whole queue; members only jobs they started."""
+    q=select(Job)
+    return q if user.is_admin else q.where(Job.payload['user_id'].astext==user.id)
+
+
+def own_job(db,jid,user,lock=False):
+    q=select(Job).where(Job.id==jid)
+    row=db.scalar(q.with_for_update() if lock else q)
+    if not row or not (user.is_admin or (row.payload or {}).get('user_id')==user.id):raise HTTPException(404,'找不到工作')
+    return row
 
 
 @app.post('/api/v1/research/refresh',status_code=202)
@@ -195,42 +221,42 @@ def demo(db=Depends(get_db)):
 
 
 @app.get('/api/v1/instruments')
-def instruments(q:str='',watched:bool=False,limit:int=Query(200,ge=1,le=3000),db=Depends(get_db)):
+def instruments(q:str='',watched:bool=False,limit:int=Query(200,ge=1,le=3000),user=Depends(current_user),db=Depends(get_db)):
+    mine=watch_ids(db,user.id)
     query=select(Instrument)
     if q:query=query.where((Instrument.code.ilike('%'+q+'%')) | (Instrument.name.ilike('%'+q+'%')))
-    if watched:query=query.where(Instrument.watched.is_(True))
-    return [public(x) for x in db.scalars(query.order_by(Instrument.watched.desc(),Instrument.code).limit(limit))]
+    if watched:query=query.where(Instrument.id.in_(list(mine) or ['-']))
+    rows=[with_watch(public(x),mine) for x in db.scalars(query.order_by(Instrument.code).limit(limit if watched or q else 3000))]
+    return sorted(rows,key=lambda x:(not x['watched'],x['code']))[:limit]
 
 
 class WatchPatch(BaseModel):watched:bool
 
 
 @app.patch('/api/v1/instruments/{iid}/watch')
-def watch(iid:str,data:WatchPatch,db=Depends(get_db)):
+def watch(iid:str,data:WatchPatch,user=Depends(current_user),db=Depends(get_db)):
     inst=db.get(Instrument,iid)
     if not inst:raise HTTPException(404,'找不到商品')
-    changed=inst.watched!=data.watched
-    newly_added=data.watched and not inst.watched
-    inst.watched=data.watched
-    if changed and inst.market in ('TWSE','TPEX'):remember_watch(db,iid,data.watched)
+    newly_added=set_watch(db,user.id,iid,data.watched) and data.watched
     history=plan_instrument(db,iid) if newly_added and inst.market in ('TWSE','TPEX') and inst.kind in ('stock','etf') else None
     db.commit()
-    return {**public(inst),'history':history}
+    return {**public(inst),'watched':data.watched,'history':history}
 
 
 @app.put('/api/v1/watchlist/order')
-def watch_order(data:dict,db=Depends(get_db)):
-    ids=data.get('ids',[]);expected={x.id for x in ordered_watchlist(db)}
+def watch_order(data:dict,user=Depends(current_user),db=Depends(get_db)):
+    from .models import WatchItem
+    ids=data.get('ids',[]);expected={x.id for x in ordered_watchlist(db,user.id)}
     if not isinstance(ids,list) or len(ids)!=len(set(ids)) or set(ids)!=expected:raise ValueError('排序必須包含目前全部真實自選股，且不可重複')
-    row=db.get(AppSetting,'watchlist_order')
-    if row:row.value={'ids':ids}
-    else:db.add(AppSetting(key='watchlist_order',value={'ids':ids}))
+    for n,iid in enumerate(ids):db.get(WatchItem,(user.id,iid)).position=n
     db.commit()
     return {'ids':ids}
 
 
 @app.get('/api/v1/instruments/{iid}/research')
-def instrument_research(iid:str,timeframe:Literal['day','week','month','year']='day',db=Depends(get_db)):return json_value(research(db,iid,timeframe=timeframe))
+def instrument_research(iid:str,timeframe:Literal['day','week','month','year']='day',user=Depends(current_user),db=Depends(get_db)):
+    data=research(db,iid,timeframe=timeframe)
+    return json_value({**data,'instrument':with_watch(data['instrument'],watch_ids(db,user.id))})
 
 
 @app.post('/api/v1/instruments/{iid}/history',status_code=202)
@@ -284,28 +310,29 @@ def key_guide(db=Depends(get_db)):return free_key_guide(db)
 
 
 @app.get('/api/v1/screeners')
-def screeners(watched:bool=False,matched:bool=False,db=Depends(get_db)):
+def screeners(watched:bool=False,matched:bool=False,user=Depends(current_user),db=Depends(get_db)):
     from .strategy_service import completed_session
-    rows=screener(db,watched_only=watched)
+    mine=watch_ids(db,user.id)
+    rows=[{**x,'instrument':with_watch(x['instrument'],mine)} for x in screener(db,instrument_ids=mine if watched else None)]
     day=completed_session(db)
     return json_value([x for x in rows if str(x['date'])==str(day) and (x['matched'] or not matched)])
 
 
 @app.post('/api/v1/backtests',status_code=202)
-def backtest(data:BacktestRequest,idempotency_key:str|None=Header(default=None),db=Depends(get_db)):
-    job=enqueue(db,'backtest',data.model_dump(mode='json'),dedup_key='backtest:'+idempotency_key[:100] if idempotency_key else None)
+def backtest(data:BacktestRequest,idempotency_key:str|None=Header(default=None),user=Depends(current_user),db=Depends(get_db)):
+    job=enqueue(db,'backtest',{**data.model_dump(mode='json'),'user_id':user.id},dedup_key='backtest:'+user.id+':'+idempotency_key[:100] if idempotency_key else None)
     db.commit()
     return public(job)
 
 
 @app.get('/api/v1/backtests')
-def backtests(db=Depends(get_db)):return json_value([public(x) for x in db.scalars(select(Backtest).order_by(Backtest.created_at.desc()).limit(30))])
+def backtests(user=Depends(current_user),db=Depends(get_db)):return json_value([public(x) for x in db.scalars(select(Backtest).where(Backtest.user_id==user.id).order_by(Backtest.created_at.desc()).limit(30))])
 
 
 @app.get('/api/v1/backtests/{bid}')
-def backtest_detail(bid:str,db=Depends(get_db)):
+def backtest_detail(bid:str,user=Depends(current_user),db=Depends(get_db)):
     obj=db.get(Backtest,bid)
-    if not obj:raise HTTPException(404,'找不到回測')
+    if not obj or obj.user_id!=user.id:raise HTTPException(404,'找不到回測')
     return json_value(public(obj))
 
 
@@ -319,7 +346,7 @@ def patch_agent(aid:str,data:AgentPatch,db=Depends(get_db)):
     if not agent:raise HTTPException(404,'找不到 Agent')
     updates=data.model_dump(exclude_unset=True)
     if any(v is None for k,v in updates.items() if k!='provider_id'):raise ValueError('設定值不可為 null')
-    if updates.get('llm_enabled') and aid not in ('A3','A6'):raise ValueError('此角色使用程式，不支援 LLM 綁定')
+    if updates.get('llm_enabled') and aid not in LLM_AGENTS:raise ValueError('此角色使用程式，不支援 LLM 綁定')
     if updates.get('provider_id') and not db.get(Provider,updates['provider_id']):raise ValueError('模型設定不存在')
     if 'config' in updates:
         config=updates['config']
@@ -544,20 +571,18 @@ def budget(data:BudgetInput,db=Depends(get_db)):
 
 
 @app.get('/api/v1/jobs')
-def jobs(db=Depends(get_db)):return json_value([public(x) for x in db.scalars(select(Job).order_by(Job.created_at.desc()).limit(60))])
+def jobs(user=Depends(current_user),db=Depends(get_db)):return json_value([public(x) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(60))])
 
 
 @app.get('/api/v1/jobs/{jid}')
-def job(jid:str,db=Depends(get_db)):
-    row=db.get(Job,jid)
-    if not row:raise HTTPException(404,'找不到工作')
-    return json_value(public(row))
+def job(jid:str,user=Depends(current_user),db=Depends(get_db)):
+    return json_value(public(own_job(db,jid,user)))
 
 
 @app.post('/api/v1/jobs/{jid}/retry')
-def retry(jid:str,db=Depends(get_db)):
-    row=db.scalar(select(Job).where(Job.id==jid).with_for_update())
-    if not row or row.status not in ('failed','expired'):raise ValueError('只能重跑已失敗或過期的工作')
+def retry(jid:str,user=Depends(current_user),db=Depends(get_db)):
+    row=own_job(db,jid,user,lock=True)
+    if row.status not in ('failed','expired'):raise ValueError('只能重跑已失敗或過期的工作')
     if row.kind=='send_report':raise ValueError('通知可能已交付，請先核對交付紀錄')
     row.status='pending'
     row.max_attempts=max(row.max_attempts,row.attempts+1)
@@ -568,9 +593,9 @@ def retry(jid:str,db=Depends(get_db)):
 
 
 @app.post('/api/v1/jobs/{jid}/cancel')
-def cancel(jid:str,db=Depends(get_db)):
-    row=db.scalar(select(Job).where(Job.id==jid).with_for_update())
-    if not row or row.status!='pending':raise ValueError('只能取消尚未開始的工作')
+def cancel(jid:str,user=Depends(current_user),db=Depends(get_db)):
+    row=own_job(db,jid,user,lock=True)
+    if row.status!='pending':raise ValueError('只能取消尚未開始的工作')
     row.status='cancelled'
     db.commit()
     return public(row)
@@ -605,9 +630,9 @@ def send_report(rid:str,db=Depends(get_db)):
 
 
 @app.get('/api/v1/paper/accounts')
-def accounts(db=Depends(get_db)):
+def accounts(user=Depends(current_user),db=Depends(get_db)):
     result=[]
-    for account in db.scalars(select(PaperAccount).order_by(PaperAccount.created_at)):
+    for account in db.scalars(select(PaperAccount).where(PaperAccount.user_id==user.id).order_by(PaperAccount.created_at)):
         positions=[]
         equity=account.cash
         for position in db.scalars(select(Position).where(Position.account_id==account.id,Position.quantity>0)):
@@ -620,8 +645,8 @@ def accounts(db=Depends(get_db)):
 
 
 @app.post('/api/v1/paper/accounts')
-def account_create(data:AccountInput,db=Depends(get_db)):
-    account=PaperAccount(name=data.name,initial_cash=data.initial_cash,cash=data.initial_cash)
+def account_create(data:AccountInput,user=Depends(current_user),db=Depends(get_db)):
+    account=PaperAccount(user_id=user.id,name=data.name,initial_cash=data.initial_cash,cash=data.initial_cash)
     db.add(account)
     db.flush()
     db.add(CashEntry(account_id=account.id,amount=data.initial_cash,kind='deposit'))
@@ -629,9 +654,15 @@ def account_create(data:AccountInput,db=Depends(get_db)):
     return json_value(public(account))
 
 
+def own_account(db,aid,user):
+    row=db.get(PaperAccount,aid)
+    if not row or row.user_id!=user.id:raise HTTPException(404,'找不到帳戶')
+    return row
+
+
 @app.post('/api/v1/paper/accounts/{aid}/orders')
-def order_create(aid:str,data:OrderInput,db=Depends(get_db)):
-    if not db.get(PaperAccount,aid):raise HTTPException(404,'找不到帳戶')
+def order_create(aid:str,data:OrderInput,user=Depends(current_user),db=Depends(get_db)):
+    own_account(db,aid,user)
     inst=db.get(Instrument,data.instrument_id)
     if not inst or inst.market not in ('TWSE','TPEX') or inst.kind!='stock':raise ValueError('向前模擬只接受真實普通股主檔；示範資料請在回測中使用')
     if data.quantity%1000:raise ValueError('此版模擬使用整股，每筆須為 1000 股的倍數')
@@ -642,61 +673,64 @@ def order_create(aid:str,data:OrderInput,db=Depends(get_db)):
 
 
 @app.post('/api/v1/paper/accounts/{aid}/process',status_code=202)
-def account_process(aid:str,db=Depends(get_db)):
-    job=enqueue(db,'paper_process',{'account_id':aid})
+def account_process(aid:str,user=Depends(current_user),db=Depends(get_db)):
+    own_account(db,aid,user)
+    job=enqueue(db,'paper_process',{'account_id':aid,'user_id':user.id})
     db.commit()
     return public(job)
 
 
 @app.get('/api/v1/monitor')
-def monitor(db=Depends(get_db)):return json_value({'mode':'replay_only','rules':[public(x) for x in db.scalars(select(AlertRule))],'alerts':[public(x) for x in db.scalars(select(Alert).order_by(Alert.created_at.desc()).limit(100))]})
+def monitor(user=Depends(current_user),db=Depends(get_db)):
+    rules=select(AlertRule.id).where(AlertRule.user_id==user.id)
+    return json_value({'mode':'replay_only','rules':[public(x) for x in db.scalars(select(AlertRule).where(AlertRule.user_id==user.id))],'alerts':[public(x) for x in db.scalars(select(Alert).where(Alert.rule_id.in_(rules)).order_by(Alert.created_at.desc()).limit(100))]})
 
 
 @app.post('/api/v1/alert-rules')
-def rule_create(data:RuleInput,db=Depends(get_db)):
+def rule_create(data:RuleInput,user=Depends(current_user),db=Depends(get_db)):
     if not db.get(Instrument,data.instrument_id):raise ValueError('商品不存在')
-    row=AlertRule(**data.model_dump())
+    row=AlertRule(user_id=user.id,**data.model_dump())
     db.add(row)
     db.commit()
     return json_value(public(row))
 
 
 @app.patch('/api/v1/alert-rules/{rid}')
-def rule_patch(rid:str,data:SourcePatch,db=Depends(get_db)):
+def rule_patch(rid:str,data:SourcePatch,user=Depends(current_user),db=Depends(get_db)):
     row=db.get(AlertRule,rid)
-    if not row:raise HTTPException(404,'找不到規則')
+    if not row or row.user_id!=user.id:raise HTTPException(404,'找不到規則')
     row.enabled=data.enabled
     db.commit()
     return public(row)
 
 
 @app.post('/api/v1/monitor/quotes',status_code=202)
-def quote(data:QuoteInput,db=Depends(get_db)):
+def quote(data:QuoteInput,user=Depends(current_user),db=Depends(get_db)):
     if data.mode!='replay':raise ValueError('正式即時行情尚未接入，請使用明示的重播模式')
     if data.event_time.tzinfo is None:raise ValueError('請提供帶時區的行情時間')
-    job=enqueue(db,'monitor_quote',data.model_dump(mode='json'))
+    job=enqueue(db,'monitor_quote',{**data.model_dump(mode='json'),'user_id':user.id})
     db.commit()
     return public(job)
 
 
 @app.get('/api/v1/notes')
-def notes(iid:str,db=Depends(get_db)):return [public(x) for x in db.scalars(select(Note).where(Note.instrument_id==iid).order_by(Note.created_at.desc()))]
+def notes(iid:str,user=Depends(current_user),db=Depends(get_db)):return [public(x) for x in db.scalars(select(Note).where(Note.user_id==user.id,Note.instrument_id==iid).order_by(Note.created_at.desc()))]
 
 
 @app.post('/api/v1/notes')
-def note_create(data:NoteInput,db=Depends(get_db)):
-    row=Note(**data.model_dump())
+def note_create(data:NoteInput,user=Depends(current_user),db=Depends(get_db)):
+    row=Note(user_id=user.id,**data.model_dump())
     db.add(row)
     db.commit()
     return public(row)
 
 
 @app.get('/api/v1/events')
-async def events_stream():
+async def events_stream(user=Depends(current_user)):
     async def stream():
         for _ in range(120):
             with Session() as db:
-                items=json_value([public(x) for x in db.scalars(select(Job).order_by(Job.updated_at.desc()).limit(10))])
+                items=json_value([public(x) for x in db.scalars(visible_jobs(user).order_by(Job.updated_at.desc()).limit(10))])
             yield 'data: '+json.dumps(items,ensure_ascii=False)+'\n\n'
             await asyncio.sleep(5)
     return StreamingResponse(stream(),media_type='text/event-stream',headers={'Cache-Control':'no-cache'})

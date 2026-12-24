@@ -40,6 +40,9 @@ def sessions_after(db,day,count):
 
 
 def seed_strategies(db):
+    """Fresh install only: unowned templates, claimed by the first admin (core.auth.claim_legacy)."""
+    from .core.models import User
+    if db.scalar(select(User.id).limit(1)):return
     for sid,name,description,factors in TEMPLATES:
         if db.get(Strategy,sid):continue
         data=StrategyInput(name=name,description=description,spec=StrategySpec(factors=factors))
@@ -48,15 +51,26 @@ def seed_strategies(db):
         db.add(StrategyVersion(strategy_id=sid,version=1,snapshot=json_value(public(row))))
 
 
-def save_strategy(db,data,sid=None):
+def seed_user_strategies(db,user_id):
+    """Each account gets its own editable copy of the strategy templates."""
+    if db.scalar(select(Strategy.id).where(Strategy.user_id==user_id).limit(1)):return 0
+    for _,name,description,factors in TEMPLATES:
+        data=StrategyInput(name=name,description=description,spec=StrategySpec(factors=factors))
+        row=Strategy(user_id=user_id,name=name,description=description,spec=data.spec.model_dump(mode='json'))
+        db.add(row);db.flush()
+        db.add(StrategyVersion(strategy_id=row.id,version=1,snapshot=json_value(public(row))))
+    return len(TEMPLATES)
+
+
+def save_strategy(db,data,sid=None,user_id=None):
     row=db.scalar(select(Strategy).where(Strategy.id==sid).with_for_update()) if sid else None
-    if sid and not row:raise ValueError('策略不存在')
+    if sid and (not row or row.user_id!=user_id):raise ValueError('策略不存在')
     if row and data.expected_version!=row.version:raise ValueError('策略版本已更新，請重新載入後再儲存')
     if row:
         row.version+=1;row.updated_at=now()
         row.name=data.name;row.description=data.description;row.enabled=data.enabled;row.spec=data.spec.model_dump(mode='json')
     else:
-        row=Strategy(name=data.name,description=data.description,enabled=data.enabled,spec=data.spec.model_dump(mode='json'));db.add(row)
+        row=Strategy(user_id=user_id,name=data.name,description=data.description,enabled=data.enabled,spec=data.spec.model_dump(mode='json'));db.add(row)
     db.flush();db.add(StrategyVersion(strategy_id=row.id,version=row.version,snapshot=json_value(public(row))))
     return row
 
@@ -149,7 +163,11 @@ def run_screen(db,strategy_snapshot,day=None,data_cutoff=None):
     if day>completed_session(db):raise ValueError('不可篩選尚未完成的交易日')
     cutoff=data_cutoff or now()
     q=select(Instrument).where(Instrument.market.in_(['TWSE','TPEX']),Instrument.kind=='stock')
-    if spec.universe=='watchlist':q=q.where(Instrument.watched.is_(True))
+    if spec.universe=='watchlist':
+        # A strategy's watchlist is its owner's list, never the union of everyone's.
+        from .models import WatchItem
+        owner=strategy_snapshot.get('user_id')
+        q=q.where(Instrument.id.in_(select(WatchItem.instrument_id).where(WatchItem.user_id==owner))) if owner else q.where(Instrument.watched.is_(True))
     instruments=list(db.scalars(q));mapping=industry_map(db,cutoff)
     if spec.universe=='industry':instruments=[i for i in instruments if industry(i,mapping) in spec.industries]
     ids=[i.id for i in instruments];bars_by=defaultdict(list);facts_by=defaultdict(list)

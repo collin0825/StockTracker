@@ -32,5 +32,9 @@ def analyze_routed(agent_id,evidence,route=None,provider_id=None,local_only=Fals
             result=analyze(agent_id,evidence,http=http,provider_id=pid,local_only=location=='local',**analysis_options)
             attempts.append({'location':location,'provider_id':pid,'status':'ok'})
             return result,attempts
-        except ValueError as exc:attempts.append({'location':location,'provider_id':pid,'status':'failed','reason':str(exc)})
+        except ValueError as exc:
+            attempts.append({'location':location,'provider_id':pid,'status':'failed','reason':str(exc)})
+            if len(attempts)<len(targets):
+                from .core.metrics import LLM_FALLBACK,module_for
+                LLM_FALLBACK.labels(module_for(agent_id),location).inc()
     raise RouteFailed(attempts)

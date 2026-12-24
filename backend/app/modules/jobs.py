@@ -1,0 +1,103 @@
+"""Background jobs and periodic maintenance for the ledger / wealth / RAG modules."""
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+from sqlalchemy import select
+from ..db import now
+from ..models import AppSetting,Outbox
+from ..workflows import enqueue
+
+TZ=ZoneInfo('Asia/Taipei')
+KINDS={'ledger_classify','ledger_embed_memory','rag_index','rag_ask','wealth_ask','net_worth_snapshot','budget_alert'}
+
+
+def handle(db,job):
+    """Return a result dict, or None when the kind belongs to another module."""
+    if job.kind not in KINDS:return None
+    p=job.payload
+    if job.kind=='ledger_classify':
+        from .ledger.classify import classify_transaction
+        return classify_transaction(db,p['transaction_id'],force=p.get('force',False))
+    if job.kind=='ledger_embed_memory':
+        from .ledger.classify import embed_missing_memories
+        from .market.rag import embed_missing
+        memory=embed_missing_memories(db,limit=500 if p.get('all') else 64)
+        return {'memory':memory,'chunks':embed_missing(db,limit=500) if p.get('all') else {'skipped':True}}
+    if job.kind=='rag_index':
+        from .market.rag import index_events,embed_missing
+        return {'index':index_events(db,limit=p.get('limit',200)),'embed':embed_missing(db,limit=p.get('embed_limit',96))}
+    if job.kind=='rag_ask':
+        from .market.rag import answer
+        from .ledger import settings as ledger_settings
+        route=ledger_settings.route_dict(ledger_settings.load(db).advisor_route)
+        return answer(db,p['question'],p.get('instrument_id'),route)
+    if job.kind=='wealth_ask':
+        from .wealth.advisor import ask
+        from .wealth.models import AdvisorQuestion
+        from .ledger import settings as ledger_settings
+        row=db.get(AdvisorQuestion,p['question_id'])
+        if not row:raise ValueError('問題不存在')
+        try:
+            result=ask(db,row.question,ledger_settings.route_dict(ledger_settings.load(db).advisor_route),user_id=row.user_id)
+            row.plan=result['plan'];row.results=result['results'];row.answer=result['answer'];row.status='answered'
+            return {'question_id':row.id,'status':'answered'}
+        except ValueError as exc:
+            row.status='failed';row.error=str(exc)[:500]
+            return {'question_id':row.id,'status':'failed','error':row.error}
+    if job.kind=='net_worth_snapshot':return snapshot_all(db)
+    if job.kind=='budget_alert':return budget_alert(db)
+
+
+def snapshot_all(db):
+    """Daily net-worth snapshot for every active account."""
+    from .wealth.queries import save_snapshot
+    from ..core.models import User
+    done=[]
+    for user in db.scalars(select(User).where(User.active.is_(True))):
+        value=save_snapshot(db,user_id=user.id);done.append({'user':user.username,'net_worth':value['net_worth']})
+    return {'snapshots':done}
+
+
+def budget_alert(db):
+    """Telegram alert when a category crosses a configured share of its monthly budget.
+
+    The Telegram bot/chat is shared and belongs to the system owner (earliest active admin),
+    so only that owner's budgets are announced; other users' spending never reaches it."""
+    from .ledger import settings as ledger_settings
+    from .wealth.queries import budget_status
+    from ..telegram import configuration
+    from ..core.auth import system_owner
+    config=ledger_settings.load(db)
+    if not config.budget_alerts:return {'status':'disabled'}
+    owner=system_owner(db)
+    if not owner:return {'status':'no_owner'}
+    month=now().astimezone(TZ).strftime('%Y-%m')
+    key='budget_alerts_sent:'+owner.id
+    state=db.get(AppSetting,key)
+    sent=set((state.value if state else {}).get(month,[]))
+    lines=[];keys=[]
+    for row in budget_status(db,month,user_id=owner.id):
+        if row['ratio'] is None:continue
+        level=max((x for x in config.budget_alert_levels if row['ratio']>=x),default=None)
+        if level is None:continue
+        key=f'{row["category_id"]}:{level:g}'
+        if key in sent:continue
+        keys.append(key)
+        lines.append(f'▸ {row["category"]}｜已用 {row["spent"]:,.0f} / {row["budget"]:,.0f} 元（{row["ratio"]:.0%}）'+('，已超支' if row['ratio']>=1 else ''))
+    if not lines:return {'status':'no_alert'}
+    if not configuration(db)['enabled']:return {'status':'telegram_disabled','alerts':lines}
+    # Remember each category/level per month so the same threshold never alerts twice.
+    value={month:sorted(sent|set(keys))}
+    if state:state.value=value
+    else:db.add(AppSetting(key=key,value=value))
+    box=Outbox(report_id=f'budget:{month}:{now().strftime("%d%H%M%S")}',parts=[f'【預算提醒】{month}\n'+'\n'.join(lines)]);db.add(box);db.flush()
+    return {'delivery_pending':True,'outbox_id':box.id,'alerts':lines}
+
+
+def maintenance(db,stamp):
+    """Called from the scheduler loop every 15 s; every enqueue is de-duplicated per slot."""
+    tw=stamp.astimezone(TZ);slot=tw.strftime('%Y%m%d%H')+f'{tw.minute//10}'
+    if tw.minute%10==0:
+        enqueue(db,'rag_index',{},queue='ledger',dedup_key='maintenance:rag_index:'+slot,priority=70)
+        enqueue(db,'ledger_embed_memory',{},queue='ledger',dedup_key='maintenance:embed_memory:'+slot,priority=60)
+    if tw.strftime('%H:%M')=='23:50':enqueue(db,'net_worth_snapshot',{},queue='ledger',dedup_key='maintenance:net_worth:'+tw.date().isoformat(),priority=50)
+    if tw.strftime('%H:%M')=='21:00':enqueue(db,'budget_alert',{},queue='ledger',dedup_key='maintenance:budget_alert:'+tw.date().isoformat(),priority=50)

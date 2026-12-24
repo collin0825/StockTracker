@@ -18,12 +18,24 @@ class Instrument(Base):
     name: Mapped[str] = mapped_column(String(120))
     market: Mapped[str] = mapped_column(String(20))
     kind: Mapped[str] = mapped_column(String(20), default='stock')
+    # True while at least one user has it on their watchlist; drives shared data collection.
     watched: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class WatchItem(Base):
+    """One user's watchlist entry; position is that user's display order."""
+    __tablename__ = 'watchlist_items'
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    instrument_id: Mapped[str] = mapped_column(ForeignKey('instruments.id', ondelete='CASCADE'), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class Strategy(Base):
     __tablename__ = 'strategies'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    # Owner (core.users.id). NULL only for rows created before accounts existed; claimed by the first admin.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(100))
     description: Mapped[str] = mapped_column(Text, default='')
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -82,6 +94,8 @@ class SignalOutcome(Base):
 class StrategyDraft(Base):
     __tablename__ = 'strategy_drafts'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    # Owner (core.users.id). NULL only for rows created before accounts existed; claimed by the first admin.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     prompt: Mapped[str] = mapped_column(Text)
     result: Mapped[dict] = mapped_column(JSONB)
     provider_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
@@ -233,6 +247,8 @@ class Job(Base):
 class Backtest(Base):
     __tablename__ = 'backtests'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    # Owner (core.users.id). NULL only for rows created before accounts existed; claimed by the first admin.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     job_id: Mapped[str] = mapped_column(String(36), unique=True)
     instrument_id: Mapped[str] = mapped_column(String(40))
     params: Mapped[dict] = mapped_column(JSONB)
@@ -244,6 +260,8 @@ class Backtest(Base):
 class PaperAccount(Base):
     __tablename__ = 'paper_accounts'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    # Owner (core.users.id). NULL only for rows created before accounts existed; claimed by the first admin.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(100))
     initial_cash: Mapped[Decimal] = mapped_column(Numeric(18, 4))
     cash: Mapped[Decimal] = mapped_column(Numeric(18, 4))
@@ -288,6 +306,8 @@ class CashEntry(Base):
 class AlertRule(Base):
     __tablename__ = 'alert_rules'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    # Owner (core.users.id). NULL only for rows created before accounts existed; claimed by the first admin.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     instrument_id: Mapped[str] = mapped_column(ForeignKey('instruments.id'))
     direction: Mapped[str] = mapped_column(String(10))
     price: Mapped[Decimal] = mapped_column(Numeric(18, 6))
@@ -333,6 +353,8 @@ class Outbox(Base):
 class Note(Base):
     __tablename__ = 'research_notes'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    # Owner (core.users.id). NULL only for rows created before accounts existed; claimed by the first admin.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     instrument_id: Mapped[str] = mapped_column(String(40), index=True)
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -380,3 +402,10 @@ class MarketQuote(Base):
     payload: Mapped[dict] = mapped_column(JSONB)
     event_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# Module models register on the same metadata (Alembic, tests and create_all see them).
+from .modules.ledger import models as _ledger_models  # noqa: E402,F401
+from .modules.wealth import models as _wealth_models  # noqa: E402,F401
+from .modules.market import models as _market_models  # noqa: E402,F401
+from .core import models as _core_models  # noqa: E402,F401

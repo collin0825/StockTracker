@@ -1,0 +1,73 @@
+"""Login accounts, browser sessions, personal access tokens and the login audit trail (schema core)."""
+from datetime import datetime
+from sqlalchemy import String,Boolean,DateTime,Integer,Text,ForeignKey,Index
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped,mapped_column
+from ..db import Base,now
+from ..models import uid
+
+SCHEMA='core'
+ROLES=('admin','member')
+
+
+class User(Base):
+    __tablename__='users'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    username:Mapped[str]=mapped_column(String(40),unique=True)
+    display_name:Mapped[str]=mapped_column(String(80),default='')
+    role:Mapped[str]=mapped_column(String(20),default='member')
+    password_hash:Mapped[str]=mapped_column(String(200))
+    active:Mapped[bool]=mapped_column(Boolean,default=True)
+    must_change_password:Mapped[bool]=mapped_column(Boolean,default=True)
+    failed_attempts:Mapped[int]=mapped_column(Integer,default=0)
+    locked_until:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+    password_changed_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    last_login_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class UserSession(Base):
+    __tablename__='sessions'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str]=mapped_column(ForeignKey('core.users.id',ondelete='CASCADE'),index=True)
+    token_hash:Mapped[str]=mapped_column(String(64),unique=True)
+    remember:Mapped[bool]=mapped_column(Boolean,default=False)
+    ip:Mapped[str]=mapped_column(String(64),default='')
+    user_agent:Mapped[str]=mapped_column(String(300),default='')
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    last_seen_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    expires_at:Mapped[datetime]=mapped_column(DateTime(timezone=True))
+    revoked_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+
+class ApiToken(Base):
+    """Personal access token for scripts and MCP clients; acts as its owner."""
+    __tablename__='api_tokens'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str]=mapped_column(ForeignKey('core.users.id',ondelete='CASCADE'),index=True)
+    name:Mapped[str]=mapped_column(String(100))
+    token_hash:Mapped[str]=mapped_column(String(64),unique=True)
+    prefix:Mapped[str]=mapped_column(String(16))
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    last_used_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+    expires_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+    revoked_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+
+class LoginEvent(Base):
+    __tablename__='login_events'
+    __table_args__=(Index('ix_core_login_events_ip_time','ip','created_at'),{'schema':SCHEMA})
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str|None]=mapped_column(String(36),nullable=True,index=True)
+    username:Mapped[str]=mapped_column(String(40),default='')
+    event:Mapped[str]=mapped_column(String(30))
+    success:Mapped[bool]=mapped_column(Boolean,default=False)
+    reason:Mapped[str]=mapped_column(Text,default='')
+    ip:Mapped[str]=mapped_column(String(64),default='')
+    user_agent:Mapped[str]=mapped_column(String(300),default='')
+    detail:Mapped[dict]=mapped_column(JSONB,default=dict)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,index=True)

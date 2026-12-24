@@ -16,3 +16,6 @@ runtime/
 
 # Generated personal report preview (reports remain in PostgreSQL)
 docs/screenshots/industry-report.png
+
+# Local database dumps
+backups/

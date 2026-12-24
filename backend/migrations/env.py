@@ -3,8 +3,16 @@ from alembic import context
 from app.db import engine,Base
 from app import models
 
+SCHEMAS={None,'public','core','ledger','wealth'}
+
+
+def include_name(name,type_,parent_names):
+    # Compare the module schemas too, but never touch unrelated schemas in the same database.
+    return name in SCHEMAS if type_=='schema' else True
+
+
 config=context.config
 if config.config_file_name:fileConfig(config.config_file_name)
 with engine.connect() as connection:
-    context.configure(connection=connection,target_metadata=Base.metadata,compare_type=True)
+    context.configure(connection=connection,target_metadata=Base.metadata,compare_type=True,include_schemas=True,include_name=include_name)
     with context.begin_transaction():context.run_migrations()

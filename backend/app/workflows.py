@@ -58,7 +58,10 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
     existing=db.get(Report,job_id)
     if existing:return existing
     cutoff=cutoff or now();health=quality(db,cutoff);items=[]
-    watched=ordered_watchlist(db);industries=industry_map(db,cutoff);groups={};snapshots=[];watch_series=[]
+    # The shared report goes to the system owner's Telegram, so it uses that owner's own watchlist.
+    from .core.auth import system_owner
+    owner=system_owner(db)
+    watched=ordered_watchlist(db,owner.id) if owner else [];industries=industry_map(db,cutoff);groups={};snapshots=[];watch_series=[]
     analysis=market_industries(db,cutoff)
     title=(label or '台股研究')+'・'+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%m/%d')
     lines=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源與規則摘要','','【整體市場・大盤】']
@@ -262,7 +265,10 @@ def monitor_quote(db,payload):
     stamp=datetime.fromisoformat(payload['event_time'])
     if stamp.tzinfo is None:raise ValueError('行情時間必須帶時區')
     if payload.get('mode')=='live':raise ValueError('正式行情 Connector 尚未接入；此版僅接受明示的重播輸入')
-    rules=db.scalars(select(AlertRule).where(AlertRule.instrument_id==payload['instrument_id'],AlertRule.enabled.is_(True)).with_for_update()).all()
+    rules=select(AlertRule).where(AlertRule.instrument_id==payload['instrument_id'],AlertRule.enabled.is_(True))
+    # A replayed price is someone's hypothetical input: it only fires that user's own rules.
+    if payload.get('user_id'):rules=rules.where(AlertRule.user_id==payload['user_id'])
+    rules=db.scalars(rules.with_for_update()).all()
     triggered=[]
     for rule in rules:
         condition=Decimal(str(payload['price']))>=rule.price if rule.direction=='above' else Decimal(str(payload['price']))<=rule.price
@@ -290,7 +296,7 @@ def handle_job(db,job):
     if job.kind=='strategy_draft':
         from .strategy_api import create_draft
         from .strategy_schema import DraftRequest
-        return create_draft(db,DraftRequest.model_validate(p))
+        return create_draft(db,DraftRequest.model_validate({k:v for k,v in p.items() if k!='user_id'}),p.get('user_id'))
     if job.kind=='source_sync':return sync_source(db,p['source_id'],p)
     if job.kind=='history_plan':
         from .history import plan_history
@@ -304,14 +310,14 @@ def handle_job(db,job):
     if job.kind=='backtest':
         existing=db.scalar(select(Backtest).where(Backtest.job_id==job.id))
         if existing:return {'backtest_id':existing.id}
-        request=BacktestRequest.model_validate(p)
+        request=BacktestRequest.model_validate({k:v for k,v in p.items() if k!='user_id'})
         inst=db.get(Instrument,request.instrument_id)
         if not inst or inst.kind!='stock' or inst.market not in ('TWSE','TPEX','DEMO'):raise ValueError('此版回測僅支援台股普通股及示範普通股')
         coverage=db.scalar(select(Fact).where(Fact.instrument_id==inst.id,Fact.dataset=='corporate_event_coverage').order_by(Fact.ingested_at.desc()).limit(1))
         result=run_backtest(latest_bars(db,inst.id),request.model_dump(mode='json'),event_coverage=bool(coverage and coverage.payload.get('verified')))
         snapshot=result.pop('snapshot')
         snapshot['source_configs']={sid:{'url':source.url,'config':{k:v for k,v in source.config.items() if not k.startswith('_')}} for sid in {b.get('source') for b in snapshot['bars']} if (source:=db.get(Source,sid))}
-        test=Backtest(job_id=job.id,instrument_id=inst.id,params=request.model_dump(mode='json'),result=result,data_snapshot=snapshot)
+        test=Backtest(user_id=p.get('user_id'),job_id=job.id,instrument_id=inst.id,params=request.model_dump(mode='json'),result=result,data_snapshot=snapshot)
         db.add(test)
         db.flush()
         return {'backtest_id':test.id}
@@ -370,8 +376,18 @@ def handle_job(db,job):
             runs=[persist_screen(db,SimpleNamespace(id=str(uuid5(NAMESPACE_URL,job.id+':'+s.id+':'+str(s.version))),payload={'strategy_snapshot':json_value(public(s)),'cutoff':p.get('cutoff')})) for s in db.scalars(select(Strategy).where(Strategy.enabled.is_(True)))]
             result={'strategy_runs':runs,'outcomes':update_outcomes(db),'paper_accounts':[process_paper(db,a.id) for a in db.scalars(select(PaperAccount))]}
         elif aid in ('A6','A7'):result={'report_id':build_report(db,job.id).id}
+        elif aid=='A9':
+            from .modules.ledger.models import LedgerTransaction
+            ids=list(db.scalars(select(LedgerTransaction.id).where(LedgerTransaction.status=='pending').limit(500)))
+            result={'queued':[enqueue(db,'ledger_classify',{'transaction_id':x},queue='ledger',priority=40).id for x in ids]}
+        elif aid=='A10':
+            from .modules.jobs import snapshot_all
+            result=snapshot_all(db)
         else:result={'status':'replay_ready','message':'監控引擎可重播，正式行情待接入'}
         agent.last_run_at=now()
         agent.last_status='ok'
         return result
+    from .modules.jobs import handle as module_job
+    result=module_job(db,job)
+    if result is not None:return result
     raise ValueError('未知工作類型')

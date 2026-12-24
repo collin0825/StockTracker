@@ -1,24 +1,27 @@
 name: twstock-research
 
 x-backend: &backend
-  image: localhost/twstock-backend:0.1
+  image: localhost/twstock-backend:0.2
   build:
     context: .
     dockerfile: deploy/backend.Containerfile
   env_file: .env
   environment:
     DATABASE_URL: postgresql+psycopg://twstock:${POSTGRES_PASSWORD:?Run python3 scripts/configure.py first}@postgres:5432/twstock
+    METRICS_PORT: "9100"
   restart: unless-stopped
 
 services:
   postgres:
-    image: docker.io/library/postgres:18-alpine
+    # pgvector on PostgreSQL 18 (Debian/glibc). Data was moved from the former
+    # alpine volume `database` with pg_dump/pg_restore; see docs/wealth-os-plan.md.
+    image: docker.io/pgvector/pgvector:1.0.0-pg18-trixie
     environment:
       POSTGRES_USER: twstock
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run python3 scripts/configure.py first}
       POSTGRES_DB: twstock
     ports: ["127.0.0.1:55432:5432"]
-    volumes: ["database:/var/lib/postgresql"]
+    volumes: ["database-vector:/var/lib/postgresql"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U twstock -d twstock"]
       interval: 5s
@@ -62,13 +65,26 @@ services:
     command: ["python", "-m", "app.worker", "--queue", "monitor"]
     depends_on:
       api: {condition: service_healthy}
+  worker-ledger:
+    # Ledger classification, embeddings, RAG indexing and the finance advisor.
+    <<: *backend
+    command: ["python", "-m", "app.worker", "--queue", "ledger"]
+    depends_on:
+      api: {condition: service_healthy}
   scheduler:
     <<: *backend
     command: ["python", "-m", "app.scheduler"]
     depends_on:
       api: {condition: service_healthy}
+  mcp:
+    # Read-mostly MCP endpoint for Claude Desktop / Claude Code (docs/mcp.md).
+    <<: *backend
+    command: ["python", "-m", "app.mcp_server"]
+    ports: ["127.0.0.1:8090:8090"]
+    depends_on:
+      api: {condition: service_healthy}
   web:
-    image: localhost/twstock-web:0.1
+    image: localhost/twstock-web:0.2
     build:
       context: .
       dockerfile: deploy/frontend.Containerfile
@@ -76,5 +92,48 @@ services:
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped
+  webhook-gateway:
+    # Optional: the only surface meant for Tailscale Funnel. Exposes the Apple Pay
+    # webhook paths and returns 403 for everything else. `podman compose --profile funnel up -d`
+    profiles: ["funnel"]
+    image: localhost/twstock-webhook-gateway:0.2
+    build:
+      context: .
+      dockerfile: deploy/webhook-gateway.Containerfile
+    ports: ["127.0.0.1:8089:8081"]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+  prometheus:
+    # Config is baked into the image: the project lives on an external disk that
+    # the Podman VM cannot bind-mount.
+    image: localhost/twstock-prometheus:0.2
+    build:
+      context: .
+      dockerfile: deploy/prometheus.Containerfile
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
+    volumes: ["prometheus:/prometheus"]
+    ports: ["127.0.0.1:9090:9090"]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+  grafana:
+    image: localhost/twstock-grafana:0.2
+    build:
+      context: .
+      dockerfile: deploy/grafana.Containerfile
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Run python3 scripts/configure.py first}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/wealth-os-overview.json
+    volumes: ["grafana:/var/lib/grafana"]
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus]
+    restart: unless-stopped
 volumes:
-  database:
+  database-vector:
+  prometheus:
+  grafana:

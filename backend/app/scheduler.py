@@ -89,11 +89,16 @@ def tick_scheduler(stamp=None):
 
 if __name__=='__main__':
     logging.basicConfig(level=logging.INFO)
+    from .core.metrics import start_metrics_server
+    start_metrics_server(settings().metrics_port)
     while True:
         try:
             with transaction() as db:
                 config=db.get(AppSetting,'scheduler')
                 enabled=config.value.get('enabled',False) if config else settings().scheduler_enabled
             if enabled:tick_scheduler()
+            # Ledger/RAG/net-worth upkeep is internal and runs even when research schedules are off.
+            from .modules.jobs import maintenance
+            with transaction() as db:maintenance(db,now())
         except Exception as exc:logging.warning('Scheduler: %s',type(exc).__name__)
         time.sleep(15)

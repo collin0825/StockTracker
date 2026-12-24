@@ -4,8 +4,10 @@
 
 | 工作流程 | 觸發 | 用途 |
 | --- | --- | --- |
-| `StockTracker checks` | main push、PR、手動 | PostgreSQL18遷移及獨立測試庫測試，Node24前端建置 |
+| `Wealth OS checks` | main push、`v*` tag、PR、手動 | pgvector／PostgreSQL 18 遷移、獨立測試庫測試與覆蓋率（`pytest-cov`），Node 24 前端建置；`v*` tag 另外以 buildx 建 `linux/amd64,linux/arm64` 映像推到 GHCR |
 | `Optional research batch` | 僅手動 | 透過持久化資料庫執行指定事件，預設不寄送 |
+
+映像發佈（`images` job）只在推送 `v*` tag、且 backend／frontend 都通過後執行，以 `GITHUB_TOKEN` 推到 `ghcr.io/<owner>/<repo>/{backend,web,webhook-gateway,prometheus,grafana}`，標籤為 `X.Y.Z` 與 `X.Y`。套件預設私有，需要的話到 GitHub Packages 調整可見度。本機 compose 仍然使用自己建置的 `localhost/twstock-*` 映像。
 
 標準GitHub-hosted runner可執行批次與CI，不負責常駐網站或保存正式PostgreSQL。正式網頁、API、資料庫與每日05:30／18:30交付仍由原本Podman服務及資料庫中的排程管理。
 

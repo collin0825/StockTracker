@@ -9,3 +9,4 @@ frontend/dist
 **/._*
 runtime
 .git
+backups

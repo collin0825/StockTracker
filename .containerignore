@@ -6,3 +6,7 @@ frontend/dist
 .env
 runtime
 .git
+**/._*
+backups
+.env.*
+!.env.example

@@ -1,0 +1,148 @@
+import React,{useState} from 'react'
+import {Leaf,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Lock,Unlock} from 'lucide-react'
+import {api,post,patch,del,dateTime} from './api'
+import {Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
+
+const ROLE={admin:'管理員',member:'一般使用者'}
+const EVENT={login:'登入',logout:'登出',password_change:'變更密碼',password_reset:'管理員重設密碼',user_created:'建立帳號',user_updated:'更新帳號',user_deleted:'刪除帳號',token_created:'建立存取權杖'}
+const REASON={bad_password:'密碼錯誤',bad_password_locked:'密碼錯誤，已鎖定',locked:'帳號鎖定中',unknown_user:'帳號不存在',inactive:'帳號已停用',ip_throttled:'來源 IP 嘗試過多',bad_current:'目前密碼錯誤'}
+const device=ua=>{if(!ua)return '未知裝置';const os=/iPhone|iPad/.test(ua)?'iOS':/Android/.test(ua)?'Android':/Mac OS/.test(ua)?'macOS':/Windows/.test(ua)?'Windows':/Linux/.test(ua)?'Linux':'其他';const b=/Edg\//.test(ua)?'Edge':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':/Firefox\//.test(ua)?'Firefox':/curl|python|httpx/i.test(ua)?'程式':'瀏覽器';return b+' · '+os}
+function strongEnough(p,u){return p.length>=10&&!(u&&u.length>=3&&p.toLowerCase().includes(u.toLowerCase()))&&new Set(p).size>=4}
+function randomPassword(){const a=new Uint8Array(12);crypto.getRandomValues(a);return Array.from(a,x=>'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x%55]).join('')+'-'+(10+a[0]%90)}
+
+export function LoginPage({status,onDone}){
+ const [form,setForm]=useState({username:'',password:'',remember:false}),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+ async function submit(e){e.preventDefault();setError('');setBusy(true);try{await post('/auth/login',form);onDone()}catch(x){setError(x.message)}finally{setBusy(false)}}
+ return <main className="login"><div className="login-card"><Leaf size={28}/><h1>Personal Wealth OS</h1>
+  {status?.setup_required?<><p>尚未建立任何帳號。請先執行 <code>python3 scripts/configure.py</code> 產生 <code>INITIAL_ADMIN_PASSWORD</code>，重啟 API 後以 <code>admin</code> 登入；或在容器內執行：</p><pre className="login-code">podman compose exec api python -m app.core.users create-admin 你的帳號</pre></>:
+  <><p>請登入。每位使用者的自選股、策略、記帳與淨值彼此分開。</p><form onSubmit={submit}><ErrorBox message={error}/>
+   <Field label="帳號"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} autoComplete="username" autoCapitalize="none" required autoFocus/></Field>
+   <Field label="密碼"><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete="current-password" required/></Field>
+   <Check checked={form.remember} onChange={e=>setForm({...form,remember:e.target.checked})}>在這台裝置保持登入 30 天</Check>
+   <Button type="submit" busy={busy}>登入</Button></form><p className="muted small">連續輸入錯誤 5 次會鎖定 15 分鐘；忘記密碼請聯絡管理員重設。</p></>}
+ </div></main>
+}
+
+export function PasswordForm({user,forced,onDone}){
+ const [form,setForm]=useState({current_password:'',new_password:'',confirm:''}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[done,setDone]=useState('')
+ const mismatch=form.confirm&&form.confirm!==form.new_password
+ async function submit(e){e.preventDefault();setError('');if(form.new_password!==form.confirm){setError('兩次輸入的新密碼不一致');return}setBusy(true)
+  try{const r=await post('/auth/me/password',{current_password:form.current_password,new_password:form.new_password});setForm({current_password:'',new_password:'',confirm:''});setDone(r.other_sessions_revoked?`已變更，並登出其他 ${r.other_sessions_revoked} 個裝置。`:'密碼已變更。');onDone?.()}catch(x){setError(x.message)}finally{setBusy(false)}}
+ return <form className="form-stack" onSubmit={submit}><ErrorBox message={error}/>{done&&<Notice>{done}</Notice>}
+  {forced&&<Notice>這是第一次登入或管理員剛重設密碼，請先設定只有你知道的新密碼。</Notice>}
+  <input type="text" autoComplete="username" value={user?.username||''} readOnly hidden/>
+  <Field label="目前密碼"><input type="password" value={form.current_password} onChange={e=>setForm({...form,current_password:e.target.value})} autoComplete="current-password" required/></Field>
+  <Field label="新密碼" hint="至少 10 個字元，不可包含帳號名稱；建議使用密碼管理器產生。"><input type="password" value={form.new_password} onChange={e=>setForm({...form,new_password:e.target.value})} autoComplete="new-password" required/></Field>
+  <Field label="再輸入一次新密碼" hint={mismatch?'兩次輸入不一致':''}><input type="password" value={form.confirm} onChange={e=>setForm({...form,confirm:e.target.value})} autoComplete="new-password" required/></Field>
+  <Button type="submit" busy={busy} disabled={!strongEnough(form.new_password,user?.username)||mismatch}>變更密碼</Button>
+ </form>
+}
+
+export function ForcedPassword({user,onDone,onLogout}){
+ return <main className="login"><div className="login-card"><KeyRound size={28}/><h1>設定新密碼</h1><p>{user?.display_name||user?.username}，繼續使用前請先變更密碼。變更後其他裝置會被登出。</p><PasswordForm user={user} forced onDone={onDone}/><Button ghost onClick={onLogout}><LogOut size={14}/>改用其他帳號</Button></div></main>
+}
+
+function Tabs({tab,setTab,items}){return <div className="tabs page-tabs">{items.map(([k,l])=><button key={k} className={tab===k?'active':''} onClick={()=>setTab(k)}>{l}</button>)}</div>}
+
+export function Account(props){
+ const [tab,setTab]=useState('profile'),[refresh,setRefresh]=useState(0)
+ const {data:me}=useLoad('/auth/me',props.refresh+refresh)
+ return <><div className="page-heading"><div><div className="eyebrow">ACCOUNT & SIGN-IN</div><h1>帳號與登入</h1><p>你的密碼、登入裝置、程式存取權杖與登入紀錄。資料只屬於你的帳號。</p></div></div>
+  <div className="stats-row"><Stat label="帳號" value={me?.username||'—'} detail={ROLE[me?.role]}/><Stat label="上次登入" value={me?.last_login_at?dateTime(me.last_login_at).split(' ')[0]:'—'} detail={me?.last_login_at?dateTime(me.last_login_at):''}/><Stat label="密碼更新" value={me?.password_changed_at?dateTime(me.password_changed_at).split(' ')[0]:'—'}/><Stat label="目前連線方式" value={me?.via==='session'?'瀏覽器登入':me?.via==='token'?'存取權杖':'系統權杖'}/></div>
+  <Tabs tab={tab} setTab={setTab} items={[['profile','個人資料與密碼'],['sessions','登入裝置'],['tokens','存取權杖'],['events','登入紀錄']]}/>
+  {tab==='profile'&&<div className="two-columns"><Panel title="個人資料"><Profile me={me} act={props.act} onSaved={()=>setRefresh(x=>x+1)}/></Panel><Panel title="變更密碼" description="變更後，除了這個裝置以外的登入都會被登出。"><PasswordForm user={me} onDone={()=>setRefresh(x=>x+1)}/></Panel></div>}
+  {tab==='sessions'&&<Sessions act={props.act} refresh={props.refresh}/>}
+  {tab==='tokens'&&<Tokens act={props.act} refresh={props.refresh}/>}
+  {tab==='events'&&<Events path="/auth/me/events" refresh={props.refresh}/>}
+ </>
+}
+
+function Profile({me,act,onSaved}){
+ const [name,setName]=useState('')
+ return <form className="form-stack" onSubmit={async e=>{e.preventDefault();await act(()=>patch('/auth/me',{display_name:name||me.display_name}),'顯示名稱已更新');setName('');onSaved()}}>
+  <Field label="帳號" hint="帳號名稱無法變更"><input value={me?.username||''} disabled/></Field>
+  <Field label="顯示名稱"><input value={name} placeholder={me?.display_name} onChange={e=>setName(e.target.value)} maxLength={80}/></Field>
+  <Field label="角色"><input value={ROLE[me?.role]||''} disabled/></Field>
+  <Button type="submit" secondary disabled={!name.trim()}>儲存</Button></form>
+}
+
+function Sessions({act,refresh}){
+ const [n,setN]=useState(0)
+ const {data,error}=useLoad('/auth/me/sessions',refresh+n)
+ const reload=()=>setN(x=>x+1)
+ return <Panel title="登入裝置" description="在公用電腦登入後忘了登出，可以從這裡撤銷。" action={<Button secondary onClick={()=>act(()=>post('/auth/me/sessions/revoke-others'),'已登出其他裝置').then(reload).catch(()=>{})}><LogOut size={14}/>登出其他所有裝置</Button>}>
+  <ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'裝置',render:x=><div className="source-name"><span className="source-icon"><Monitor size={16}/></span><div><strong>{device(x.user_agent)}</strong><small>{x.ip||'—'}{x.current?' · 目前裝置':''}</small></div></div>},{label:'登入時間',render:x=>dateTime(x.created_at)},{label:'最近使用',render:x=>dateTime(x.last_seen_at)},{label:'到期',render:x=><span>{dateTime(x.expires_at)}<small className="block muted">{x.remember?'保持登入':'一般登入'}</small></span>},{label:'',render:x=>x.current?<Badge status="ok">使用中</Badge>:<Button ghost onClick={()=>act(()=>del('/auth/me/sessions/'+x.id),'已撤銷').then(reload).catch(()=>{})}>撤銷</Button>}]}/></Panel>
+}
+
+function Tokens({act,refresh}){
+ const [n,setN]=useState(0),[form,setForm]=useState({name:'',expires_days:90}),[created,setCreated]=useState(null)
+ const {data,error}=useLoad('/auth/me/tokens',refresh+n)
+ async function create(e){e.preventDefault();const r=await act(()=>post('/auth/me/tokens',{name:form.name,expires_days:form.expires_days?Number(form.expires_days):null}),'已建立存取權杖');setCreated(r);setForm({name:'',expires_days:90});setN(x=>x+1)}
+ return <><Notice>存取權杖讓 MCP（Claude Code／Desktop）或腳本以<strong>你的帳號</strong>存取資料：<code>Authorization: Bearer wpat_…</code>。權杖只在建立時顯示一次，資料庫只保存雜湊；不用時請撤銷。</Notice>
+  <div className="two-columns"><Panel title="建立存取權杖"><form className="form-stack" onSubmit={create}><Field label="用途名稱"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="例如 Claude Code" required maxLength={100}/></Field><Field label="有效天數" hint="留空代表不過期（不建議）"><input type="number" min="1" max="730" value={form.expires_days} onChange={e=>setForm({...form,expires_days:e.target.value})}/></Field><Button type="submit"><KeyRound size={14}/>建立</Button></form>
+   {created&&<div className="padded"><Notice><strong>請立即複製，關閉後無法再查看：</strong><br/><code className="secret">{created.token}</code></Notice><Button secondary onClick={()=>navigator.clipboard?.writeText(created.token)}><Copy size={14}/>複製</Button></div>}</Panel>
+   <Panel title="已建立的權杖"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'名稱',render:x=><span>{x.name}<small className="block muted">{x.prefix}…</small></span>},{label:'最近使用',render:x=>x.last_used_at?dateTime(x.last_used_at):'未使用'},{label:'到期',render:x=>x.expires_at?dateTime(x.expires_at):'不過期'},{label:'',render:x=>x.revoked?<Badge>已撤銷</Badge>:<Button ghost onClick={()=>act(()=>del('/auth/me/tokens/'+x.id),'已撤銷權杖').then(()=>setN(y=>y+1)).catch(()=>{})}>撤銷</Button>}]}/></Panel></div></>
+}
+
+function Events({path,refresh,showUser}){
+ const [failed,setFailed]=useState(false)
+ const {data,error}=useLoad(path+(showUser&&failed?'?failed_only=true':''),refresh)
+ return <Panel title="登入紀錄" description="保留登入成功與失敗、密碼與帳號異動，用來發現可疑嘗試。" action={showUser&&<Check checked={failed} onChange={e=>setFailed(e.target.checked)}>只看失敗</Check>}>
+  <ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'時間',render:x=>dateTime(x.created_at)},...(showUser?[{label:'帳號',key:'username'}]:[]),{label:'事件',render:x=>EVENT[x.event]||x.event},{label:'結果',render:x=><Badge status={x.success?'ok':'failed'}>{x.success?'成功':REASON[x.reason]||x.reason||'失敗'}</Badge>},{label:'來源',render:x=><span>{x.ip||'—'}<small className="block muted">{device(x.user_agent)}</small></span>}]}/></Panel>
+}
+
+export function Users(props){
+ const [n,setN]=useState(0),[tab,setTab]=useState('users'),[create,setCreate]=useState(false),[reset,setReset]=useState(null),[remove,setRemove]=useState(null)
+ const {data,error}=useLoad('/auth/users',props.refresh+n)
+ const reload=()=>setN(x=>x+1)
+ const change=(u,body,msg)=>props.act(()=>patch('/auth/users/'+u.id,body),msg).then(reload).catch(()=>{})
+ const admins=(data||[]).filter(x=>x.role==='admin'&&x.active).length
+ return <><div className="page-heading"><div><div className="eyebrow">USERS & ACCESS</div><h1>使用者管理</h1><p>建立家人或其他使用者的帳號。每個帳號的自選股、策略、回測、模擬帳戶、記帳與淨值各自獨立；資料來源、模型、排程與報告由管理員共用管理。</p></div><div className="heading-actions"><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></div></div>
+  <div className="stats-row"><Stat label="帳號數" value={data?.length??'—'}/><Stat label="啟用中的管理員" value={admins}/><Stat label="已鎖定" value={(data||[]).filter(x=>x.locked).length}/><Stat label="待變更密碼" value={(data||[]).filter(x=>x.must_change_password).length}/></div>
+  <Tabs tab={tab} setTab={setTab} items={[['users','帳號'],['events','全部登入紀錄']]}/>
+  {tab==='users'&&<Panel title="帳號"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[
+   {label:'使用者',render:x=><div className="source-name"><span className="source-icon"><ShieldCheck size={16}/></span><div><strong>{x.display_name||x.username}</strong><small>{x.username}{x.id===props.me?.id?' · 你':''}</small></div></div>},
+   {label:'角色',render:x=><select value={x.role} disabled={x.id===props.me?.id} onChange={e=>change(x,{role:e.target.value},'角色已更新')}><option value="member">一般使用者</option><option value="admin">管理員</option></select>},
+   {label:'狀態',render:x=><span>{x.active?<Badge status="ok">啟用</Badge>:<Badge>停用</Badge>} {x.locked&&<Badge status="failed">鎖定中</Badge>} {x.must_change_password&&<Badge>待改密碼</Badge>}</span>},
+   {label:'上次登入',render:x=>x.last_login_at?dateTime(x.last_login_at):'從未登入'},{label:'登入中裝置',key:'active_sessions'},
+   {label:'操作',render:x=><div className="row-actions">{x.locked&&<Button ghost onClick={()=>change(x,{unlock:true},'已解除鎖定')}><Unlock size={14}/>解鎖</Button>}
+    {x.id!==props.me?.id&&<><Button ghost onClick={()=>setReset(x)}><KeyRound size={14}/>重設密碼</Button><Button ghost onClick={()=>change(x,{active:!x.active},x.active?'已停用並登出':'已啟用')}>{x.active?<><Lock size={14}/>停用</>:<><Unlock size={14}/>啟用</>}</Button><Button ghost onClick={()=>setRemove(x)}><Trash2 size={14}/>刪除</Button></>}</div>}]}/></Panel>}
+  {tab==='events'&&<Events path="/auth/events" refresh={props.refresh+n} showUser/>}
+  {create&&<CreateUser act={props.act} onClose={()=>{setCreate(false);reload()}}/>}
+  {reset&&<ResetPassword user={reset} act={props.act} onClose={()=>{setReset(null);reload()}}/>}
+  {remove&&<DeleteUser user={remove} act={props.act} onClose={()=>{setRemove(null);reload()}}/>}
+ </>
+}
+
+function TempPassword({value,onChange,username}){
+ return <Field label="臨時密碼" hint="對方第一次登入時必須改成自己的密碼。請用安全管道告知。"><div className="input-row"><input value={value} onChange={e=>onChange(e.target.value)} autoComplete="off" required/><Button type="button" secondary onClick={()=>onChange(randomPassword())}>產生</Button><Button type="button" ghost onClick={()=>navigator.clipboard?.writeText(value)}><Copy size={14}/></Button></div>{value&&!strongEnough(value,username)&&<small>至少 10 個字元且不可包含帳號名稱</small>}</Field>
+}
+
+function CreateUser({act,onClose}){
+ const [form,setForm]=useState({username:'',display_name:'',role:'member',password:randomPassword()}),[error,setError]=useState('')
+ return <Modal title="新增使用者" onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>post('/auth/users',form),'已建立帳號');onClose()}catch(x){setError(x.message)}}}><ErrorBox message={error}/>
+  <div className="form-grid"><Field label="帳號" hint="3–40 個英數字，可含 . _ -"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value.toLowerCase()})} autoCapitalize="none" required/></Field><Field label="顯示名稱"><input value={form.display_name} onChange={e=>setForm({...form,display_name:e.target.value})}/></Field></div>
+  <Field label="角色" hint="管理員可管理資料來源、模型、排程、Telegram 與其他帳號；看不到別人的記帳與選股。"><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}><option value="member">一般使用者</option><option value="admin">管理員</option></select></Field>
+  <TempPassword value={form.password} onChange={v=>setForm({...form,password:v})} username={form.username}/>
+  <Notice>新帳號會自動建立預設記帳分類與四套策略範本；自選股、記帳與淨值從空白開始。</Notice>
+  <div className="modal-actions"><Button type="submit" disabled={!strongEnough(form.password,form.username)}>建立</Button></div></form></Modal>
+}
+
+function ResetPassword({user,act,onClose}){
+ const [password,setPassword]=useState(randomPassword()),[error,setError]=useState('')
+ return <Modal title={'重設密碼：'+user.username} onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>post(`/auth/users/${user.id}/password`,{password}),'已重設密碼並登出該帳號所有裝置');onClose()}catch(x){setError(x.message)}}}><ErrorBox message={error}/>
+  <TempPassword value={password} onChange={setPassword} username={user.username}/><Notice>重設後該帳號所有裝置會被登出，下次登入須變更密碼。存取權杖不受影響，必要時請對方自行撤銷。</Notice>
+  <div className="modal-actions"><Button type="submit" disabled={!strongEnough(password,user.username)}>重設</Button></div></form></Modal>
+}
+
+function DeleteUser({user,act,onClose}){
+ const [confirm,setConfirm]=useState(''),[error,setError]=useState('')
+ return <Modal title={'刪除帳號：'+user.username} onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>del(`/auth/users/${user.id}?confirm=${encodeURIComponent(confirm)}`),'已刪除帳號與其資料');onClose()}catch(x){setError(x.message)}}}><ErrorBox message={error}/>
+  <Notice>這會<strong>永久刪除</strong>此帳號的自選股、策略與選股紀錄、回測、模擬帳戶、條件監控、研究筆記、記帳交易、帳戶、分類、商家記憶、Webhook 金鑰、持股與淨值快照。無法復原；只想暫停使用請改用「停用」。</Notice>
+  <Field label={`輸入帳號名稱「${user.username}」以確認`}><input value={confirm} onChange={e=>setConfirm(e.target.value)} autoComplete="off"/></Field>
+  <div className="modal-actions"><Button type="submit" disabled={confirm!==user.username}><Trash2 size={14}/>永久刪除</Button></div></form></Modal>
+}
+
+export function UserBadge({me,onLogout,go}){
+ return <div className="sidebar-user"><button className="text-button" onClick={()=>go('account')} title="帳號與登入"><span className="user-avatar">{(me?.display_name||me?.username||'?').slice(0,1).toUpperCase()}</span><div><strong>{me?.display_name||me?.username}</strong><small>{ROLE[me?.role]}</small></div></button><button className="icon-button" onClick={onLogout} aria-label="登出" title="登出"><LogOut size={16}/></button></div>
+}

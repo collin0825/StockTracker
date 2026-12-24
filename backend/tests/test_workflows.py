@@ -64,8 +64,13 @@ def test_market_bridge_requires_token_and_preserves_mode(db,monkeypatch):
         assert c.post('/api/v1/market/quotes',json=payload,headers={'x-feed-token':'fixture-feed-token'}).status_code==200
         row=c.get('/api/v1/market/quotes/TWSE:2330').json()
         assert row['quote']['mode']=='live' and row['quote']['volume_unit']=='張'
-        with c.websocket_connect('/api/v1/ws/market') as ws:
-            ws.send_json({'instrument_id':'TWSE:2330','token':''})
+        from starlette.websockets import WebSocketDisconnect
+        with pytest.raises(WebSocketDisconnect):
+            with c.websocket_connect('/api/v1/ws/market') as ws:
+                ws.send_json({'instrument_id':'TWSE:2330','token':''});ws.receive_json()
+        assert c.post('/api/v1/auth/login',json={'username':'owner','password':'owner-test-passphrase'}).status_code==200
+        with c.websocket_connect('/api/v1/ws/market') as ws:  # session cookie rides on the handshake
+            ws.send_json({'instrument_id':'TWSE:2330'})
             assert ws.receive_json()['quote']['last_price']=='100'
 
 

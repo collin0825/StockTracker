@@ -1,8 +1,25 @@
-# 台股研究室
+# Personal Wealth OS（台股研究室 × AI 記帳）
 
-個人使用的台股研究與策略驗證工作台。主專案位於外接磁碟的 `personal_training/AI/stock-research`，服務仍在本機 Podman 執行。前端使用 **Vite + React.js + Tailwind CSS**，後端使用 **FastAPI**，主資料庫為 **PostgreSQL**，以 **Podman／Compose** 自架。
+個人使用的財務作業系統：台股研究與策略驗證工作台，加上 Apple Pay 自動記帳、AI 分類、信用卡對帳、淨資產儀表板與跨模組 AI 顧問。主專案位於外接磁碟的 `personal_training/AI/stock-research`，服務仍在本機 Podman 執行。前端使用 **Vite + React.js + Tailwind CSS**，後端使用 **FastAPI**，主資料庫為 **PostgreSQL**，以 **Podman／Compose** 自架。
 
 ![研究總覽](docs/screenshots/overview.jpg)
+
+## Wealth OS（記帳 × 淨資產 × AI）
+
+模組化單體：既有台股研究視為 `market`，新增 `app/modules/ledger`（記帳，`ledger` schema）與 `app/modules/wealth`（淨資產、顧問，`wealth` schema），共用 `app/core`（指標、embedding、API key）。
+
+- **Apple Pay 自動記帳**：iOS 捷徑「交易」自動化 POST 到 webhook，3–9 ms 回 202；`client_id` 加上 ±2 分鐘滑動窗口去重；可離線累積後批次補傳。設定見 [Apple Pay 捷徑](docs/apple-pay-shortcut.md)。
+- **分類**：商家正規化 → 精確記憶 → bge-m3 向量記憶（≥0.85）→ A9 LLM → 待確認。人工修正會成為記憶，同商家下次不再問。細節見 [記帳說明](docs/ledger.md)。
+- **對帳**：信用卡 CSV 匯入（中文欄名、民國年），金額＋日期窗口＋商家相似度配對，繳款列轉成轉帳。
+- **淨資產**：現金＋持股市值－卡片負債，每日 23:50 快照；預算 80%／100% 時經 Telegram 提醒（21:00）。
+- **AI 顧問（A10）**：規劃 → 呼叫 11 個查詢工具 → 依證據回答，不用自由 SQL。另有 MOPS 重大訊息／新聞 RAG，引用必須出自檢索結果。
+- **MCP**：`127.0.0.1:8090/mcp`，15 個工具，可讓 Claude Code／Desktop 直接查帳與持股。見 [MCP](docs/mcp.md)。
+- **監控**：Prometheus（9090）＋ Grafana（3000）三張儀表板與告警。見 [監控](docs/observability.md)。
+- Embedding 使用遠端 Ollama 上的 `bge-m3`（1024 維），本機不跑模型，見 [Embedding server](docs/embedding-server.md)。規劃與取捨見 [Wealth OS 規劃](docs/wealth-os-plan.md)。
+
+**多使用者**：帳號密碼登入，**每個人的自選股、策略、回測、模擬帳戶、監控、記帳與淨值彼此分開**。資料來源、模型、排程與報告共用，由管理員管理。支援強制改密碼、登入裝置管理、錯誤鎖定、登入紀錄，以及給 MCP 與腳本用的個人存取權杖。見 [登入與多使用者](docs/auth.md)。
+
+A9／A10 初始關閉。沒有 LLM 時，分類只走記憶，其餘進待確認；到「記帳設定 → AI」選擇路由後才會呼叫模型。
 
 ## 三階段策略研究升級
 
@@ -19,7 +36,7 @@
 - 黑色高對比研究介面、研究總覽、日／週／月／年 K、成交量與 MA20／60／120／240 均線、個股研究筆記、自選清單與條件選股。
 - 普通股的均線交叉／區間突破回測：下一交易時點撮合、費用、滑價、成交量限制、資金曲線、逐筆交易與資料快照。
 - 向前模擬帳戶、待成交委託、持倉與現金帳務。
-- 八個 Agent 的啟停、執行、模型綁定、角色呼叫配額及每日付費上限。
+- 十個 Agent（含 A9 記帳分類、A10 財務顧問）的啟停、執行、模型綁定、角色呼叫配額及每日付費上限。
 - **資料來源／網站後台**：新增、編輯、複製、停用、替換 API URL、RSS、網站、JSON 欄位對應與 CSS 選擇器。
 - **排程後台**：時間、IANA 時區、星期、台股交易日、來源清單、資料截止及交付截止時間；全域啟停與手動執行。
 - 背景工作、資料品質、來源摘要報告、Telegram Outbox 與交付狀態；Telegram Token／Chat ID 設定、最近對話選擇、連線檢查與手動測試。
@@ -39,11 +56,14 @@ python3 scripts/configure.py
 podman compose up -d --build
 ```
 
-- 應用：[http://127.0.0.1:8088](http://127.0.0.1:8088)
+- 應用：[http://127.0.0.1:8088](http://127.0.0.1:8088)。第一次登入的帳號是 `admin`，密碼是 `.env` 的 `INITIAL_ADMIN_PASSWORD`，登入後會要求變更（見 [登入與多使用者](docs/auth.md)）。
 - API 文件：[http://127.0.0.1:8008/docs](http://127.0.0.1:8008/docs)
-- PostgreSQL：`127.0.0.1:55432`，資料庫及使用者 `twstock`，密碼於本機 `.env`。
+- PostgreSQL（pgvector）：`127.0.0.1:55432`，資料庫及使用者 `twstock`，密碼於本機 `.env`。
+- Grafana：[http://127.0.0.1:3000](http://127.0.0.1:3000)（`admin`／`.env` 的 `GRAFANA_ADMIN_PASSWORD`）；Prometheus：[http://127.0.0.1:9090](http://127.0.0.1:9090)
+- MCP：`http://127.0.0.1:8090/mcp`（Bearer 個人存取權杖 `wpat_…`，或 `MCP_TOKEN`）
+- Apple Pay webhook 閘道（選用）：`podman compose --profile funnel up -d webhook-gateway` → `127.0.0.1:8089`
 
-`configure.py` 只在 `.env` 不存在時產生隨機資料庫密碼，不會覆蓋已有設定。所有服務預設僅對本機公開埠；遠端使用前設定 `APP_TOKEN`、登入通道及 TLS。
+`configure.py` 在 `.env` 不存在時建立它並產生隨機資料庫密碼；已存在時只補上空白的 `CREDENTIAL_ENCRYPTION_KEY`、`GRAFANA_ADMIN_PASSWORD`、`MCP_TOKEN`、`INITIAL_ADMIN_PASSWORD`，不覆蓋已有值。所有服務預設僅對本機公開埠；遠端使用前設定 `APP_TOKEN`、登入通道及 TLS。
 
 Docker 使用相同映像定義與 Compose：
 
@@ -61,7 +81,7 @@ podman compose logs --tail=80 api worker-data worker-research
 podman compose stop
 ```
 
-PostgreSQL 使用 named volume，停止服務會保留資料。共有八個長駐服務，另有一次性的 `migrate` 服務。
+PostgreSQL 使用 named volume `database-vector`，停止服務會保留資料。共有十二個長駐服務（postgres、api、5 個 worker、scheduler、web、mcp、prometheus、grafana），一次性的 `migrate` 服務，以及 `funnel` profile 的 `webhook-gateway`。
 
 ## 第一次使用
 
@@ -234,7 +254,7 @@ git log -1 --oneline
 podman compose exec -T api python -m app.testing
 ```
 
-本機開發亦可在 `backend` 的虛擬環境執行 `python -m app.testing`。前端執行 `npm run build`。
+本機開發亦可在 `backend` 的虛擬環境執行 `python -m app.testing`，可加 `--cov=app` 看覆蓋率。前端執行 `npm run build`。測試不連 embedding server，用假向量取代。
 
 ## 本機開發
 
@@ -260,7 +280,7 @@ npm ci
 npm run dev
 ```
 
-背景工作分別執行 `python -m app.worker --queue data`、`research`、`backtest`、`monitor`；排程程序為 `python -m app.scheduler`。本機開發和容器服務不要同時占用相同 API 埠。
+背景工作分別執行 `python -m app.worker --queue data`、`research`、`backtest`、`monitor`、`ledger`；MCP 為 `python -m app.mcp_server`；排程程序為 `python -m app.scheduler`。本機開發和容器服務不要同時占用相同 API 埠。
 
 ## 備份
 
@@ -268,7 +288,7 @@ npm run dev
 podman compose exec -T postgres pg_dump -U twstock -d twstock > twstock-backup.sql
 ```
 
-密鑰另外保管，尤其 `.env` 中的 `CREDENTIAL_ENCRYPTION_KEY`；遺失主金鑰將無法解密已保存的來源及 Telegram 憑證。來源與模型設定隨 PostgreSQL 備份保存；來源資料、回測、工作與成本紀錄也都在 PostgreSQL。
+記帳、淨資產與向量也都在同一個資料庫（`ledger`、`wealth` schema），一併備份。密鑰另外保管，尤其 `.env` 中的 `CREDENTIAL_ENCRYPTION_KEY`；遺失主金鑰將無法解密已保存的來源及 Telegram 憑證。來源與模型設定隨 PostgreSQL 備份保存；來源資料、回測、工作與成本紀錄也都在 PostgreSQL。
 
 ## 授權資訊
 
