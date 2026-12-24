@@ -1,39 +1,87 @@
-"""Telegram configuration and native Bot API calls; no secrets in responses or logs."""
+"""One Telegram bot per person, plus native Bot API calls; no secrets in responses or logs.
+
+Each account keeps its own bot token, chat and choice of messages in app_settings['telegram:<user id>'].
+Nobody, administrators included, can read or use another person's bot. TELEGRAM_* in .env is only a
+starting value for the system owner (the earliest active admin).
+"""
 import logging
 import re
 import httpx
+from sqlalchemy import select
 from .config import settings
 from .credentials import seal,unseal
 from .models import AppSetting
 from .db import now
 
+LEGACY_KEY='telegram'
+TOPICS=('reports','budget_alerts','system_alerts')
 
-def configuration(db):
-    row=db.get(AppSetting,'telegram')
+
+def key_for(user_id):return 'telegram:'+user_id
+
+
+def _env(db,user_id):
+    """(token, chat id, enabled) from .env, for the system owner only."""
+    s=settings()
+    if not (s.telegram_bot_token or s.telegram_chat_id):return '','',False
+    from .core.auth import system_owner
+    owner=system_owner(db)
+    return (s.telegram_bot_token,s.telegram_chat_id,s.telegram_enabled) if owner and owner.id==user_id else ('','',False)
+
+
+def _token(value,env_token):
+    if value.get('encrypted_token'):return unseal(value['encrypted_token'])
+    return '' if value.get('ignore_env_token') else env_token
+
+
+def configuration(db,user_id):
+    row=db.get(AppSetting,key_for(user_id)) if user_id else None
     value=row.value if row else {}
-    token=unseal(value['encrypted_token']) if value.get('encrypted_token') else '' if value.get('ignore_env_token') else settings().telegram_bot_token
-    return {'enabled':value.get('enabled',settings().telegram_enabled),'include_charts':value.get('include_charts',True),'token':token,'chat_id':value.get('chat_id',settings().telegram_chat_id),'last_check':value.get('last_check')}
+    env_token,env_chat,env_enabled=_env(db,user_id) if user_id else ('','',False)
+    return {'enabled':value.get('enabled',env_enabled),'include_charts':value.get('include_charts',True),'token':_token(value,env_token),'chat_id':value.get('chat_id',env_chat),
+            'last_check':value.get('last_check'),'system_alert_level':value.get('system_alert_level','warning'),**{t:value.get(t,True) for t in TOPICS}}
 
 
-def public_configuration(db):
-    config=configuration(db)
+def public_configuration(db,user_id):
+    config=configuration(db,user_id)
     return {k:v for k,v in config.items() if k!='token'} | {'token_configured':bool(config['token']),'configured':bool(config['token'] and config['chat_id']),'encryption_ready':bool(settings().credential_encryption_key)}
 
 
-def update_configuration(db,data):
-    row=db.get(AppSetting,'telegram')
+def ready(config,topic=None):
+    return bool(config['enabled'] and config['token'] and config['chat_id'] and (topic is None or config[topic]))
+
+
+def recipients(db,topic):
+    """[(user id, configuration)] of active people whose own bot is on and who want this kind of message."""
+    from .core.models import User
+    q=select(User).where(User.active.is_(True)).order_by(User.created_at,User.id)
+    if topic=='system_alerts':q=q.where(User.role=='admin')
+    found=[]
+    for user in db.scalars(q):
+        try:config=configuration(db,user.id)
+        except ValueError:continue  # one unreadable token must not silence everyone else
+        if ready(config,topic):found.append((user.id,config))
+    return found
+
+
+def update_configuration(db,user_id,data):
+    row=db.get(AppSetting,key_for(user_id))
     value=dict(row.value) if row else {}
-    changed=(data.chat_id!=value.get('chat_id',settings().telegram_chat_id)) or bool(data.bot_token) or data.clear_token
-    value.update(enabled=data.enabled,chat_id=data.chat_id,include_charts=data.include_charts)
+    env_token,env_chat,_=_env(db,user_id)
+    changed=(data.chat_id!=value.get('chat_id',env_chat)) or bool(data.bot_token) or data.clear_token
+    value.update(enabled=data.enabled,chat_id=data.chat_id,include_charts=data.include_charts,system_alert_level=data.system_alert_level,**{t:getattr(data,t) for t in TOPICS})
     if data.clear_token:value.pop('encrypted_token',None);value['ignore_env_token']=True
     if data.bot_token:
         if not re.fullmatch(r'\d{5,16}:[A-Za-z0-9_-]{20,150}',data.bot_token):raise ValueError('Bot Token 格式不正確，請使用 BotFather 提供的 Token')
         value['encrypted_token']=seal(data.bot_token);value['ignore_env_token']=False
     if changed:value.pop('last_check',None)
-    token=unseal(value['encrypted_token']) if value.get('encrypted_token') else '' if value.get('ignore_env_token') else settings().telegram_bot_token
-    if data.enabled and not (token and data.chat_id):raise ValueError('請先設定 Bot Token 與 Chat ID 再啟用發送')
+    if data.enabled and not (_token(value,env_token) and data.chat_id):raise ValueError('請先設定 Bot Token 與 Chat ID 再啟用發送')
     if row:row.value=value
-    else:db.add(AppSetting(key='telegram',value=value))
+    else:db.add(AppSetting(key=key_for(user_id),value=value))
+    # The pre-upgrade shared row still holds the owner's old token; it goes once they manage their own.
+    from .core.auth import system_owner
+    owner=system_owner(db);legacy=db.get(AppSetting,LEGACY_KEY)
+    if legacy and owner and owner.id==user_id:db.delete(legacy)
 
 
 def call(token,method,payload=None,photo=None):
@@ -61,27 +109,31 @@ def call(token,method,payload=None,photo=None):
         raise ValueError('Telegram 連線未確認，請稍後檢查；錯誤內容已隱藏憑證') from None
 
 
-def check_connection(db):
-    config=configuration(db)
+def send_text(config,text):
+    return call(config['token'],'sendMessage',{'chat_id':config['chat_id'],'text':text,'link_preview_options':{'is_disabled':True}})
+
+
+def check_connection(db,user_id):
+    config=configuration(db,user_id)
     bot=call(config['token'],'getMe')
     if not config['chat_id']:return {'status':'token_ok','bot_username':bot.get('username',''),'chat_id':'','chat_type':'','checked_at':now().isoformat(),'message':'Bot Token 正確，接著載入最近對話並選擇 Chat ID'}
     chat=call(config['token'],'getChat',{'chat_id':config['chat_id']})
     result={'checked_at':now().isoformat(),'bot_username':bot.get('username',''),'chat_id':str(chat['id']),'chat_type':chat.get('type',''),'status':'ok'}
-    row=db.get(AppSetting,'telegram')
+    row=db.get(AppSetting,key_for(user_id))
     if row:row.value={**row.value,'last_check':result}
-    else:db.add(AppSetting(key='telegram',value={'last_check':result}))
+    else:db.add(AppSetting(key=key_for(user_id),value={'last_check':result}))
     return result
 
 
-def send_test(db):
-    config=configuration(db)
+def send_test(db,user_id):
+    config=configuration(db,user_id)
     if not config['enabled']:raise ValueError('Telegram 發送已關閉，請先啟用並儲存')
-    message=call(config['token'],'sendMessage',{'chat_id':config['chat_id'],'text':'台股研究室｜Telegram 連線測試成功。此為你手動發送的測試訊息。','link_preview_options':{'is_disabled':True}})
+    message=send_text(config,'Wealth OS｜Telegram 連線測試成功。這是你手動發送的測試訊息。')
     return {'status':'sent','message_id':message['message_id']}
 
 
-def discover_chats(db):
-    config=configuration(db)
+def discover_chats(db,user_id):
+    config=configuration(db,user_id)
     updates=call(config['token'],'getUpdates',{'limit':100,'timeout':0,'allowed_updates':['message','channel_post','my_chat_member']})
     chats={}
     for update in updates:

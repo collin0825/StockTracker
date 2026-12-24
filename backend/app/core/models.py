@@ -76,3 +76,39 @@ class LoginEvent(Base):
     user_agent:Mapped[str]=mapped_column(String(300),default='')
     detail:Mapped[dict]=mapped_column(JSONB,default=dict)
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,index=True)
+
+
+class McpServer(Base):
+    """An external MCP server this app connects to as a client. Only admins manage these (docs/mcp.md)."""
+    __tablename__='mcp_servers'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    slug:Mapped[str]=mapped_column(String(24),unique=True)
+    name:Mapped[str]=mapped_column(String(80))
+    url:Mapped[str]=mapped_column(Text)
+    auth_header:Mapped[str]=mapped_column(String(60),default='')
+    encrypted_secret:Mapped[str]=mapped_column(Text,default='')
+    enabled:Mapped[bool]=mapped_column(Boolean,default=False)
+    members_allowed:Mapped[bool]=mapped_column(Boolean,default=False)
+    daily_calls:Mapped[int]=mapped_column(Integer,default=100)
+    # [{name,title,description,schema,read_only,hash,enabled,changed}]; nothing is callable until an admin enables it.
+    tools:Mapped[list]=mapped_column(JSONB,default=list)
+    server_info:Mapped[dict]=mapped_column(JSONB,default=dict)
+    last_check_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+    last_error:Mapped[str]=mapped_column(Text,default='')
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class McpCall(Base):
+    """Who called which external tool and whether it worked. Arguments are deliberately not kept here."""
+    __tablename__='mcp_calls'
+    __table_args__=(Index('ix_core_mcp_calls_server_time','server_id','created_at'),{'schema':SCHEMA})
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    server_id:Mapped[str]=mapped_column(ForeignKey('core.mcp_servers.id',ondelete='CASCADE'))
+    user_id:Mapped[str|None]=mapped_column(String(36),nullable=True)
+    tool:Mapped[str]=mapped_column(String(128))
+    ok:Mapped[bool]=mapped_column(Boolean,default=False)
+    error:Mapped[str]=mapped_column(String(300),default='')
+    duration_ms:Mapped[int]=mapped_column(Integer,default=0)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)

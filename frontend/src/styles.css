@@ -157,3 +157,7 @@ code.secret{display:inline-block;word-break:break-all;font-size:12px;background:
 .scope-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:9px}
 .nowrap{white-space:nowrap}
 td .role-select{min-width:112px;padding-left:9px;padding-right:4px}
+
+.alert-row{display:flex;gap:10px;align-items:baseline;padding:9px 22px;border-top:1px solid var(--border);font-size:13px}.alert-row small{margin-left:auto;white-space:nowrap}
+.tool-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+.setup-steps{list-style:decimal}.setup-steps li::marker{color:var(--muted)}

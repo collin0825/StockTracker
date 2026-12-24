@@ -86,7 +86,7 @@ class AskInput(Strict):question:str=Field(min_length=2,max_length=500)
 
 @router.post('/ask',status_code=202)
 def ask(data:AskInput,user=Depends(current_user),db=Depends(get_db)):
-    if not ledger_settings.route_dict(ledger_settings.load(db).advisor_route):raise HTTPException(409,'尚未設定 AI 財務顧問的模型路由；可先用 MCP 讓 Claude 呼叫同一組查詢工具')
+    if not ledger_settings.route_dict(ledger_settings.load(db).advisor_route):raise HTTPException(409,'系統管理員尚未設定 AI 財務顧問的模型')
     quota.ensure(db,user.id)
     row=AdvisorQuestion(user_id=user.id,question=data.question);db.add(row);db.flush()
     job=enqueue(db,'wealth_ask',{'question_id':row.id,'user_id':user.id},queue='ledger',priority=30)

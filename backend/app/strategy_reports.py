@@ -6,12 +6,10 @@ from .strategy_service import completed_session,market_context
 from .data import json_value
 
 
-def report_section(db,cutoff):
+def report_section(db,cutoff,user_id):
     session=completed_session(db,cutoff);groups=[];lines=['','【策略候選與變動】'];chart=[]
-    # Shared Telegram report: only the system owner's strategies (other users' picks stay private).
-    from .core.auth import system_owner
-    owner=system_owner(db)
-    for strategy in db.scalars(select(Strategy).where(Strategy.enabled.is_(True),Strategy.user_id==(owner.id if owner else None)).order_by(Strategy.name)):
+    # Only the report owner's strategies; other people's picks stay private.
+    for strategy in db.scalars(select(Strategy).where(Strategy.enabled.is_(True),Strategy.user_id==user_id).order_by(Strategy.name)):
         runs=db.scalars(select(ScreeningRun).where(ScreeningRun.strategy_id==strategy.id,ScreeningRun.version==strategy.version,ScreeningRun.as_of==session).order_by(ScreeningRun.created_at.desc()).limit(10))
         run=next((r for r in runs if datetime.fromisoformat(r.snapshot.get('data_cutoff',r.created_at.isoformat()))<=cutoff),None)
         if not run:

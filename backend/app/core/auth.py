@@ -118,7 +118,7 @@ def principal_for(user,via,session_id=None,scopes=None):
 
 
 def system_owner(db):
-    """The earliest active admin: owns APP_TOKEN calls, the shared Telegram report and budget alerts."""
+    """The earliest active admin: owns APP_TOKEN calls and the scheduled AI report."""
     return db.scalar(select(User).where(User.role=='admin',User.active.is_(True)).order_by(User.created_at,User.id).limit(1))
 
 
@@ -356,6 +356,10 @@ def delete_user(db,user):
         'DELETE FROM ledger.webhook_keys WHERE user_id=:u',
         'DELETE FROM ledger.categories WHERE user_id=:u',
         'DELETE FROM ledger.accounts WHERE user_id=:u',
+        'DELETE FROM notification_outbox WHERE user_id=:u',
+        'DELETE FROM reports WHERE user_id=:u',
+        "DELETE FROM jobs WHERE payload->>'user_id'=:u",
+        "DELETE FROM app_settings WHERE key IN ('telegram:'||:u,'budget_alerts_sent:'||:u)",
     ]
     removed={}
     for sql in statements:removed[sql.split()[2]]=removed.get(sql.split()[2],0)+db.execute(text(sql),p).rowcount
@@ -363,6 +367,7 @@ def delete_user(db,user):
     db.execute(update(Instrument).where(Instrument.watched.is_(True),~exists().where(WatchItem.instrument_id==Instrument.id)).values(watched=False))
     # Cost records stay for the site budget, without saying whose they were.
     db.execute(text('UPDATE llm_usage SET user_id=NULL WHERE user_id=:u'),p)
+    db.execute(text('UPDATE core.mcp_calls SET user_id=NULL WHERE user_id=:u'),p)
     db.execute(delete(UserSession).where(UserSession.user_id==uid));db.execute(delete(ApiToken).where(ApiToken.user_id==uid))
     db.delete(user);db.flush()
     return removed

@@ -5,7 +5,8 @@ from sqlalchemy import select
 from .models import Agent,Source,WorkflowEvent
 from .workflows import enqueue
 from .connectors import config_adapter,api_key
-from .telegram import configuration
+from .telegram import recipients
+from .core.auth import system_owner
 
 HISTORY={'twse_history','tpex_history','twse_bulk_history','tpex_bulk_history'}
 
@@ -40,7 +41,7 @@ def dispatch_agents(db,schedule,stamp,manual=False):
     if schedule.source_ids or config.get('_sources_explicit'):sources=[s for s in sources if s.id in schedule.source_ids]
     def add(kind,payload,aid,when=None):
         payload={'cutoff':None if manual else cutoff.isoformat(),'scheduled_agent':aid,'schedule_id':schedule.id,'event_id':config.get('event_id'),'allow_partial_after':cutoff.isoformat(),**payload}
-        key=occurrence+':'+aid+':'+kind+':'+str(payload.get('source_id','')) if occurrence else None
+        key=occurrence+':'+aid+':'+kind+':'+str(payload.get('source_id') or payload.get('user_id','')) if occurrence else None
         job=enqueue(db,kind,payload,queue='monitor' if kind=='send_report' else None,dedup_key=key,priority=10,deadline=deadline if aid not in ('A1','A2') else None)
         if when and job.status=='pending':job.scheduled_at=when
         created.append(job.id);return job
@@ -64,7 +65,12 @@ def dispatch_agents(db,schedule,stamp,manual=False):
             report_job=add('report',{'dependencies':previous,'cutoff':None if manual else cutoff.isoformat(),'route':config.get('agent_routes',{}).get('A6'),'report_label':config.get('report_label',schedule.name)},aid,stamp if manual else cutoff)
             previous=previous+[report_job.id]
         elif aid=='A7':
-            if not configuration(db)['enabled']:continue
+            owner=system_owner(db);wanted=[uid for uid,_ in recipients(db,'reports')];built=[report_job.id] if report_job else previous
+            # Everyone else with their own bot gets a rules-only report about their own watchlist.
+            if not manual:
+                for uid in wanted:
+                    if not owner or uid!=owner.id:add('report',{'user_id':uid,'dependencies':built,'force_rules':True,'send_after':True,'report_label':config.get('report_label',schedule.name),'allow_partial_after':send_time.isoformat()},aid,send_time)
+            if not owner or owner.id not in wanted:continue
             job=add('send_report',{'dependencies':[report_job.id] if report_job else previous,'from_job':report_job.id if report_job else None,'latest_report_date':local.date().isoformat(),'allow_partial_after':(deadline-timedelta(seconds=30)).isoformat() if manual else send_time.isoformat()},aid,send_time)
             previous=previous+[job.id]
         else:

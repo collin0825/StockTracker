@@ -48,22 +48,21 @@ def api_key(ref):
 ADAPTERS=['finmind_night','twse_bulk_history','tpex_bulk_history','twse_latest','tpex_latest','twse_institutional','twse_institutional_summary','tpex_institutional_summary','tpex_history','taiex','taiex_latest','taiex_stats','twse_profile','tpex_profile','twse','tpex','twse_history','twse_calendar','twse_revenue','tpex_revenue','twse_announcements','tpex_announcements','finmind','alpha_vantage','fred','sec','gdelt','rss','html','json_bars','json_events','json_facts']
 
 
-def validate_source_url(url,resolve=False):
-    p=urlparse(url)
+def validate_source_url(url,resolve=False,extra=None,setting='DATA_EXTRA_HOSTS',what='資料來源'):
+    """Public HTTP(S) hosts only; private ones must be named in `setting`. Also used for MCP servers."""
+    p=urlparse(url);private=f'內網主機需先設定 {setting}'
     if p.scheme not in ('https','http') or not p.hostname or p.username or p.password or p.fragment:
-        raise ValueError('資料來源需使用沒有嵌入帳密的 HTTP(S) URL')
-    extra={x.strip() for x in settings().data_extra_hosts.split(',') if x.strip()}
+        raise ValueError(what+'需使用沒有嵌入帳密的 HTTP(S) URL')
+    if extra is None:extra={x.strip() for x in settings().data_extra_hosts.split(',') if x.strip()}
     if p.hostname in extra:return url
-    if p.hostname in ('localhost','host.containers.internal','host.docker.internal'):raise ValueError('內網來源需先設定 DATA_EXTRA_HOSTS')
-    try:
-        address=ipaddress.ip_address(p.hostname)
-        if not address.is_global:raise ValueError('內網來源需先設定 DATA_EXTRA_HOSTS')
-    except ValueError as exc:
-        if 'DATA_EXTRA_HOSTS' in str(exc):raise
+    if p.hostname in ('localhost','host.containers.internal','host.docker.internal'):raise ValueError(private)
+    try:address=ipaddress.ip_address(p.hostname)
+    except ValueError:address=None
+    if address is not None and not address.is_global:raise ValueError(private)
     if resolve:
         try:addresses={x[4][0] for x in socket.getaddrinfo(p.hostname,p.port or (443 if p.scheme=='https' else 80))}
-        except OSError:raise ValueError('資料來源 DNS 解析失敗') from None
-        if any(not ipaddress.ip_address(x).is_global for x in addresses):raise ValueError('此主機解析到內網，需先設定 DATA_EXTRA_HOSTS')
+        except OSError:raise ValueError(what+' DNS 解析失敗') from None
+        if any(not ipaddress.ip_address(x).is_global for x in addresses):raise ValueError(private)
     return url
 
 

@@ -14,7 +14,8 @@ from .engine import run_backtest,execution_price,commission
 from .llm import analyze
 from .llm_routing import analyze_routed,RouteFailed
 from .runtime import llm_flags
-from .telegram import configuration as telegram_configuration
+from .telegram import configuration as telegram_configuration,ready as telegram_ready
+from .core.auth import system_owner
 
 
 def enqueue(db,kind,payload=None,queue=None,dedup_key=None,priority=50,deadline=None):
@@ -52,16 +53,29 @@ def quality(db,cutoff=None):
     return {'as_of':cutoff.isoformat(),'expected_tw_session':expected.isoformat(),'sources':sources,'issues':issues,'status':'partial' if issues else 'ok'}
 
 
-def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_only=False,label=None,route=None):
+def report_owner(db,row):
+    """Whose report or delivery this is; rows from before ownership existed belong to the system owner."""
+    if row.user_id:return row.user_id
+    owner=system_owner(db)
+    return owner.id if owner else None
+
+
+def owned_by(db,model,user_id):
+    """SQL condition: rows of this person, plus unowned rows for the system owner."""
+    owner=system_owner(db)
+    return model.user_id==user_id if not owner or owner.id!=user_id else (model.user_id==user_id)|model.user_id.is_(None)
+
+
+def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_only=False,label=None,route=None,user_id=None):
     from .research_context import ordered_watchlist,industry_map,industry
     from .sector_analysis import market_industries
     existing=db.get(Report,job_id)
     if existing:return existing
     cutoff=cutoff or now();health=quality(db,cutoff);items=[]
-    # The shared report goes to the system owner's Telegram, so it uses that owner's own watchlist.
-    from .core.auth import system_owner
-    owner=system_owner(db)
-    watched=ordered_watchlist(db,owner.id) if owner else [];industries=industry_map(db,cutoff);groups={};snapshots=[];watch_series=[]
+    # A report contains one person's watchlist and strategies. Scheduled AI reports are the system owner's.
+    if not user_id:
+        owner=system_owner(db);user_id=owner.id if owner else None
+    watched=ordered_watchlist(db,user_id) if user_id else [];industries=industry_map(db,cutoff);groups={};snapshots=[];watch_series=[]
     analysis=market_industries(db,cutoff)
     title=(label or '台股研究')+'・'+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%m/%d')
     lines=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源與規則摘要','','【整體市場・大盤】']
@@ -136,7 +150,7 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
     lines+=['• '+x for x in analysis['methodology']]
     lines.append('• 原始價格未還原權息；股價為已入庫收盤／歷史資料，非即時盤勢。')
     from .strategy_reports import report_section
-    strategy_lines,strategy_analysis,strategy_chart=report_section(db,cutoff)
+    strategy_lines,strategy_analysis,strategy_chart=report_section(db,cutoff,user_id)
     lines+=strategy_lines
     for group in strategy_analysis['strategies']:
         for candidate in group['rows']:
@@ -157,7 +171,7 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
     market_snapshot={k:v for k,v in analysis.items() if k!='stocks'}
     chart_sectors=[{k:v for k,v in row.items() if k!='news'} for row in sectors]
     source_snapshot=[{'id':s.id,'name':s.name,'url':s.url,'status':s.status,'last_success_at':s.last_success_at,'key_required':bool(s.key_ref)} for s in sources]
-    report=Report(id=job_id,title=title,cutoff=cutoff,status='ai_reviewed' if llm_result else 'rules_only',content='\n'.join(lines),
+    report=Report(id=job_id,user_id=user_id,title=title,cutoff=cutoff,status='ai_reviewed' if llm_result else 'rules_only',content='\n'.join(lines),
         evidence=json_value({'quality':health,'items':items,'watchlist_snapshot':snapshots,'industries':groups,'market_analysis':market_snapshot,
         'strategy_analysis':strategy_analysis,'charts':{'strategy_candidates':strategy_chart,'index':index[-60:],'sectors':chart_sectors,'watchlist':watch_series},'source_snapshot':source_snapshot,'route':route,'route_attempts':route_attempts,'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
     db.add(report);db.flush();return report
@@ -166,6 +180,7 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
 def create_outbox(db,report):
     existing=db.scalar(select(Outbox).where(Outbox.report_id==report.id))
     if existing:return existing
+    owner_id=report_owner(db,report)
     parts=[]
     text=report.content
     while text:
@@ -174,9 +189,9 @@ def create_outbox(db,report):
         if pos<100:pos=3500
         parts.append(text[:pos])
         text=text[pos:].lstrip('\n')
-    if telegram_configuration(db).get('include_charts',True) and report.evidence.get('charts'):
+    if telegram_configuration(db,owner_id).get('include_charts',True) and report.evidence.get('charts'):
         parts.insert(0,{'type':'photo','report_id':report.id,'caption':report.title+'｜大盤、產業強弱、交易熱度及法人方向；方法與資料日期見報告。'})
-    box=Outbox(report_id=report.id,parts=parts)
+    box=Outbox(report_id=report.id,user_id=owner_id,parts=parts)
     db.add(box)
     db.flush()
     return box
@@ -185,10 +200,10 @@ def create_outbox(db,report):
 def send_outbox(box_id):
     from .telegram import configuration,call
     with transaction() as db:
-        config=configuration(db)
+        box=db.scalar(select(Outbox).where(Outbox.id==box_id).with_for_update())
+        config=configuration(db,report_owner(db,box))  # always the owner's own bot
         if not config['enabled']:raise ValueError('Telegram 發送已關閉，尚未發送訊息')
         if not config['token'] or not config['chat_id']:raise ValueError('尚未設定 Telegram 金鑰或 chat ID')
-        box=db.scalar(select(Outbox).where(Outbox.id==box_id).with_for_update())
         if box.status=='sent':return {'status':'sent','duplicate_skipped':True}
         if box.status=='sending':raise ValueError('先前交付狀態未知，需人工核對，避免重複通知')
         if now()-box.created_at>timedelta(minutes=30):raise ValueError('報告已過期，不再自動重送')
@@ -322,8 +337,8 @@ def handle_job(db,job):
         db.flush()
         return {'backtest_id':test.id}
     if job.kind=='report':
-        report=build_report(db,job.id,datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else None,p.get('force_rules',False),p.get('provider_id'),p.get('local_only',False),label=p.get('report_label'),route=p.get('route'))
-        if p.get('send_after') and telegram_configuration(db)['enabled']:enqueue(db,'send_report',{'report_id':report.id},priority=0,deadline=job.deadline_at)
+        report=build_report(db,job.id,datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else None,p.get('force_rules',False),p.get('provider_id'),p.get('local_only',False),label=p.get('report_label'),route=p.get('route'),user_id=p.get('user_id'))
+        if p.get('send_after') and telegram_ready(telegram_configuration(db,report_owner(db,report))):enqueue(db,'send_report',{'report_id':report.id,**({'user_id':p['user_id']} if p.get('user_id') else {})},queue='monitor',priority=0,deadline=job.deadline_at)
         return {'report_id':report.id,'status':report.status}
     if job.kind=='send_report':
         rid=p.get('report_id')
@@ -333,7 +348,8 @@ def handle_job(db,job):
         if not report and p.get('from_job'):report=build_report(db,job.id,force_rules=True,label='盤前／盤後備援研究')
         if not report and p.get('latest_report_date'):
             start=datetime.fromisoformat(p['latest_report_date']).replace(tzinfo=ZoneInfo('Asia/Taipei'))
-            report=db.scalar(select(Report).where(Report.cutoff>=start,Report.cutoff<start+timedelta(days=1)).order_by(Report.created_at.desc()).limit(1))
+            owner=system_owner(db)
+            report=owner and db.scalar(select(Report).where(owned_by(db,Report,owner.id),Report.cutoff>=start,Report.cutoff<start+timedelta(days=1)).order_by(Report.created_at.desc()).limit(1))
         if not report:raise ValueError('找不到報告')
         box=create_outbox(db,report)
         return {'outbox_id':box.id,'delivery_pending':True}

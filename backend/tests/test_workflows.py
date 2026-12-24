@@ -41,7 +41,7 @@ def test_paper_orders_do_not_fill_into_past_and_ledger_balances(db):
     iid=upsert_instrument(db,'2330','台積電','TWSE')
     account=PaperAccount(name='test',initial_cash=200000,cash=200000);db.add(account);db.flush()
     db.add(CashEntry(account_id=account.id,kind='deposit',amount=200000))
-    submitted=now()-timedelta(days=3)
+    submitted=(now()-timedelta(days=3)).astimezone(ZoneInfo('Asia/Taipei'))  # the exchange's calendar day, not UTC's
     order=PaperOrder(account_id=account.id,instrument_id=iid,side='buy',quantity=1000,submitted_at=submitted)
     db.add(order)
     save_bar(db,iid,(submitted-timedelta(days=1)).date(),100,103,99,102,1_000_000,'fixture')

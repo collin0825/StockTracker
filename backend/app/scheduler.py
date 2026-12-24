@@ -5,11 +5,12 @@ from datetime import datetime,timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from .config import settings
-from .telegram import configuration as telegram_configuration
+from .telegram import recipients
+from .core.auth import system_owner
 from .connectors import api_key,config_adapter
 from .db import transaction,now
 from .models import Source,Report,Agent,Schedule,PaperAccount,AppSetting
-from .workflows import enqueue,is_trading_day
+from .workflows import enqueue,is_trading_day,owned_by
 from .llm_routing import schedule_route
 from .market_clock import post_us_close_time
 
@@ -30,7 +31,7 @@ def dispatch(db,schedule,stamp,manual=False):
         schedule.last_run_at=stamp
         return jobs
     def add(kind,payload,priority=10,deadline=None):
-        key=occurrence+':'+kind+':'+str(payload.get('source_id',payload.get('account_id',''))) if occurrence else None
+        key=occurrence+':'+kind+':'+str(payload.get('source_id') or payload.get('account_id') or payload.get('user_id','')) if occurrence else None
         jobs.append(enqueue(db,kind,payload,dedup_key=key,priority=priority,deadline=deadline).id)
     if schedule.action=='sync':
         for sid in schedule.source_ids:
@@ -51,9 +52,12 @@ def dispatch(db,schedule,stamp,manual=False):
         if manual:cutoff,deadline=stamp,stamp+timedelta(minutes=10)
         if schedule.action=='report':add('report',{'cutoff':cutoff.isoformat(),'force_rules':schedule.config.get('force_rules',False),'provider_id':schedule.config.get('provider_id'),'local_only':schedule.config.get('local_only',False),'route':schedule_route(schedule.config),'report_label':schedule.config.get('report_label')},0,deadline)
         else:
-            report=db.scalar(select(Report).where(Report.cutoff>=cutoff,Report.cutoff<=stamp).order_by(Report.created_at.desc()).limit(1))
-            if report and telegram_configuration(db)['enabled']:add('send_report',{'report_id':report.id},0,deadline)
-            elif not report:add('report',{'cutoff':cutoff.isoformat(),'force_rules':True,'send_after':telegram_configuration(db)['enabled'],'report_label':schedule.config.get('report_label')},0,deadline)
+            owner=system_owner(db);wanted=[uid for uid,_ in recipients(db,'reports')];send=bool(owner and owner.id in wanted)
+            report=owner and db.scalar(select(Report).where(owned_by(db,Report,owner.id),Report.cutoff>=cutoff,Report.cutoff<=stamp).order_by(Report.created_at.desc()).limit(1))
+            if report and send:add('send_report',{'report_id':report.id},0,deadline)
+            elif not report:add('report',{'cutoff':cutoff.isoformat(),'force_rules':True,'send_after':send,'report_label':schedule.config.get('report_label')},0,deadline)
+            for uid in wanted:
+                if not manual and uid!=(owner.id if owner else None):add('report',{'user_id':uid,'cutoff':cutoff.isoformat(),'force_rules':True,'send_after':True,'report_label':schedule.config.get('report_label')},5,deadline)
     elif schedule.action=='history_plan':add('history_plan',{},30)
     elif schedule.action=='retention_cleanup':add('retention_cleanup',{},35)
     elif schedule.action=='quality':add('agent_run',{'agent_id':'A4'})
@@ -91,6 +95,8 @@ if __name__=='__main__':
     logging.basicConfig(level=logging.INFO)
     from .core.metrics import start_metrics_server
     start_metrics_server(settings().metrics_port)
+    from .core.alerts import start as start_system_alerts
+    start_system_alerts()
     while True:
         try:
             with transaction() as db:

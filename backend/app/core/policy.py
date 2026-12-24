@@ -19,7 +19,7 @@ SCOPES={
     'wealth:read':'讀取淨值、持股與預算',
     'wealth:write':'修改持股、保存淨值快照',
     'ai:use':'使用會消耗 AI 額度的功能（顧問、RAG 問答、策略草稿）',
-    'admin':'變更共用系統設定、讀取全站設定與報告',
+    'admin':'系統管理：模型、Agent、排程、資料來源與全站設定',
 }
 ROLE_SCOPES={'admin':frozenset(SCOPES),'member':frozenset(SCOPES)-{'admin'}}
 READ_ONLY=frozenset(s for s in SCOPES if s.endswith(':read'))
@@ -33,6 +33,8 @@ _RULES=[
     (R,r'auth/me/(sessions|tokens|tokens/scopes|events)',(SESSION,)),
     (W,r'auth/(logout|me)(/.*)?',(SESSION,)),
     (R+' '+W,r'auth/(users|events)(/.*)?',('admin',SESSION)),
+    # ---- everyone's own Telegram bot; a token must not be able to redirect someone's messages
+    (R+' '+W,r'me/telegram(/.*)?',(SESSION,)),
     # ---- shell; job rows are filtered by kind in the handlers
     (R,r'system|health/ready|history/policy|jobs(/[^/]+)?|events|ai/quota|wealth/tools',()),
     (W,r'jobs/[^/]+/(retry|cancel)',()),
@@ -50,9 +52,10 @@ _RULES=[
     # ---- research
     (W,r'market/rag/ask',('ai:use','research:read')),
     (R,r'market/(rag/(search|stats)|quotes/[^/]+|industries)',('research:read',)),
-    (R,r'dashboard|instruments(/[^/]+/research)?|screeners|preopen-context|llm/providers|monitor|notes',('research:read',)),
+    (R,r'dashboard|instruments(/[^/]+/research)?|screeners|preopen-context|monitor|notes|reports(/[^/]+/chart\.png)?',('research:read',)),
     (R,r'(strategies|strategy-drafts|strategy-scorecard|strategy-signals|screening-runs|backtests|paper/accounts)(/.*)?',('research:read',)),
     (W,r'strategy-drafts',('ai:use','research:write')),
+    (W,r'reports/[^/]+/send',('research:write',)),
     (W,r'instruments/[^/]+/(watch|history)|watchlist/order|strategies(/.*)?|backtests|paper/.+|alert-rules(/[^/]+)?|monitor/quotes|notes',('research:write',)),
 ]
 RULES=[(frozenset(methods.split()),re.compile('^/api/v1/(?:'+pattern+')$'),needs) for methods,pattern,needs in _RULES]

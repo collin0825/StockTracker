@@ -69,8 +69,8 @@ def test_telegram_paste_whitespace_is_trimmed_and_token_can_check_without_chat(d
     monkeypatch.setattr(settings(),'credential_encryption_key',Fernet.generate_key().decode())
     token='123456789:'+('x'*30)
     with TestClient(app) as c:
-        r=c.put('/api/v1/settings/telegram',json={'bot_token':'  '+token+'\n','chat_id':'  ','enabled':False})
+        r=c.put('/api/v1/me/telegram',json={'bot_token':'  '+token+'\n','chat_id':'  ','enabled':False})
         assert r.status_code==200 and r.json()['token_configured']
         monkeypatch.setattr('app.telegram.call',lambda *a,**kw:{'id':1,'username':'fixture_bot'})
-        r=c.post('/api/v1/settings/telegram/check')
+        r=c.post('/api/v1/me/telegram/check')
         assert r.json()['status']=='token_ok'

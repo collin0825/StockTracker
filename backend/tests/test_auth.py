@@ -91,7 +91,7 @@ def test_member_cannot_change_shared_settings(db):
     c=signed_in('dave')
     assert c.put('/api/v1/settings/scheduler',json={'enabled':True},headers=H).status_code==403
     assert c.put('/api/v1/ledger/settings',json={},headers=H).status_code==403
-    assert c.get('/api/v1/settings/telegram').status_code==403
+    assert c.get('/api/v1/agents').status_code==403
     assert c.get('/api/v1/auth/users').status_code==403
     assert c.get('/api/v1/sources').status_code==403 and c.get('/api/v1/market/industries').status_code==200  # settings closed, market data shared
     assert c.post('/api/v1/ledger/accounts',json={'name':'錢包','kind':'cash'},headers=H).status_code==201

@@ -24,6 +24,8 @@ EMBED_ERRORS=Counter('embedding_errors_total','Embedding failures',['reason'])
 EMBED_TEXTS=Counter('embedding_texts_total','Texts embedded',['purpose'])
 WEBHOOK=Counter('ledger_webhook_total','Apple Pay webhook results',['status'])
 LOGIN=Counter('auth_login_total','Login attempts by result',['result'])
+SYSTEM_ALERTS=Counter('system_alert_messages_total','System alert messages to Telegram',['result'])
+MCP_CALLS=Counter('external_mcp_calls_total','Calls to external MCP servers',['server','status'])
 CLASSIFY=Counter('ledger_classification_source_total','How each transaction was classified',['source'])
 OVERRIDE=Counter('ledger_classification_override_total','User changed an automatic category',['previous_source'])
 RECONCILE=Counter('ledger_reconcile_lines_total','Statement lines by outcome',['status'])
@@ -50,6 +52,7 @@ class DatabaseCollector:
         depth=GaugeMetricFamily('jobs_queue_depth','Jobs waiting or running',labels=['queue','status'])
         oldest=GaugeMetricFamily('jobs_oldest_pending_seconds','Age of the oldest runnable pending job',labels=['queue'])
         failed=GaugeMetricFamily('jobs_failed_24h','Jobs failed in the last 24 hours',labels=['queue'])
+        recent=GaugeMetricFamily('jobs_failed_recent','Jobs failed in the last 30 minutes',labels=['kind'])
         source=GaugeMetricFamily('market_source_sync_status','1 ok, 0 error, -1 never/changed',labels=['source_id','group'])
         success=GaugeMetricFamily('market_source_last_success_timestamp_seconds','Last successful sync',labels=['source_id'])
         review=GaugeMetricFamily('ledger_transactions','Ledger transactions by status',labels=['status'])
@@ -62,6 +65,7 @@ class DatabaseCollector:
                 for q,s,n in db.execute(text("select queue,status,count(*) from jobs where status in ('pending','running') group by 1,2")):depth.add_metric([q,s],n)
                 for q,age in db.execute(text("select queue,extract(epoch from now()-min(scheduled_at)) from jobs where status='pending' and scheduled_at<=now() group by 1")):oldest.add_metric([q],float(age or 0))
                 for q,n in db.execute(text("select queue,count(*) from jobs where status='failed' and updated_at>now()-interval '24 hours' group by 1")):failed.add_metric([q],n)
+                for kind,n in db.execute(text("select kind,count(*) from jobs where status='failed' and updated_at>now()-interval '30 minutes' group by 1")):recent.add_metric([kind],n)
                 for sid,group,status,last,enabled in db.execute(text('select id,"group",status,last_success_at,enabled from data_sources')):
                     if not enabled:continue
                     source.add_metric([sid,group],1 if status=='ok' else 0 if status=='error' else -1)
@@ -74,7 +78,7 @@ class DatabaseCollector:
         except Exception as exc:
             log.warning('metrics collector: %s',type(exc).__name__)
             up.add_metric([],0)
-        yield from (depth,oldest,failed,source,success,review,memory,chunks,usage,up)
+        yield from (depth,oldest,failed,recent,source,success,review,memory,chunks,usage,up)
 
 
 _collector_registered=False

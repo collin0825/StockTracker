@@ -331,6 +331,8 @@ class Alert(Base):
 class Report(Base):
     __tablename__ = 'reports'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    # Whose watchlist and strategies the report contains; only that person may read it. NULL = the system owner.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(30), default='rules_only')
     cutoff: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -344,6 +346,8 @@ class Outbox(Base):
     __tablename__ = 'notification_outbox'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     report_id: Mapped[str] = mapped_column(String(100), unique=True)
+    # Whose Telegram bot delivers it. NULL = the system owner.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(30), default='pending')
     parts: Mapped[list] = mapped_column(JSONB)
     message_ids: Mapped[list] = mapped_column(JSONB, default=list)

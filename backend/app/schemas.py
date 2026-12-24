@@ -23,6 +23,11 @@ class TelegramInput(Strict):
     chat_id: str = Field('',max_length=100,pattern=r'^$|^-?[0-9]{1,30}$|^@[A-Za-z0-9_]{5,64}$')
     bot_token: str = Field('',max_length=200)
     clear_token: bool = False
+    # What this person's own bot sends. System alerts only ever go to administrators.
+    reports: bool = True
+    budget_alerts: bool = True
+    system_alerts: bool = True
+    system_alert_level: Literal['warning','info'] = 'warning'
 
     @field_validator('bot_token','chat_id',mode='before')
     @classmethod

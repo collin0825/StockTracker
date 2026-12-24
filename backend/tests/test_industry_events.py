@@ -153,9 +153,13 @@ def test_model_narrative_cannot_replace_program_numeric_tables(db,monkeypatch):
  assert db.scalar(select(Usage.status))=='invalid_claims'
 
 
-def test_delivery_requires_explicit_manual_flag(db):
+def test_delivery_requires_explicit_manual_flag(db,monkeypatch):
+ from cryptography.fernet import Fernet
+ from app.config import settings
+ from app.credentials import seal
  event=WorkflowEvent(name='delivery',agent_ids=['A6','A7'],source_ids=[],config={});db.add(event);db.flush()
- db.add(AppSetting(key='telegram',value={'enabled':True,'chat_id':'123'}));db.flush()
+ monkeypatch.setattr(settings(),'credential_encryption_key',Fernet.generate_key().decode())
+ db.add(AppSetting(key='telegram:owner',value={'enabled':True,'chat_id':'123','encrypted_token':seal('123456789:'+'a'*30)}));db.flush()
  schedule=Schedule(name='delivery time',event_id=event.id,time='08:00',action='event',source_ids=[],config={});db.add(schedule);db.flush()
  quiet=dispatch_event(db,schedule,now(),manual=True)
  assert not any(db.get(Job,x).kind=='send_report' for x in quiet)

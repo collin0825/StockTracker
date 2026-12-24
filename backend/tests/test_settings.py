@@ -14,11 +14,11 @@ def test_telegram_write_only_encryption_check_and_send_gate(db,monkeypatch):
     monkeypatch.setattr(settings(),'credential_encryption_key',Fernet.generate_key().decode())
     token='123456789:'+('a'*30)
     with TestClient(app) as c:
-        assert not c.get('/api/v1/settings/telegram').json()['enabled']
-        assert c.post('/api/v1/settings/telegram/test').status_code==422
-        saved=c.put('/api/v1/settings/telegram',json={'enabled':False,'bot_token':token,'chat_id':'123456'}).json()
+        assert not c.get('/api/v1/me/telegram').json()['enabled']
+        assert c.post('/api/v1/me/telegram/test').status_code==422
+        saved=c.put('/api/v1/me/telegram',json={'enabled':False,'bot_token':token,'chat_id':'123456'}).json()
         assert saved['token_configured'] and token not in str(saved)
-        row=db.get(AppSetting,'telegram')
+        row=db.get(AppSetting,'telegram:owner')
         assert token not in str(row.value) and 'encrypted_token' in row.value
         calls=[]
         def fake_call(t,method,payload=None):
@@ -26,14 +26,14 @@ def test_telegram_write_only_encryption_check_and_send_gate(db,monkeypatch):
             calls.append(method)
             return {'id':987,'username':'fixture_bot','type':'private','message_id':7}
         monkeypatch.setattr('app.telegram.call',fake_call)
-        assert c.post('/api/v1/settings/telegram/check').json()['bot_username']=='fixture_bot'
+        assert c.post('/api/v1/me/telegram/check').json()['bot_username']=='fixture_bot'
         assert calls==['getMe','getChat']
-        assert c.post('/api/v1/settings/telegram/test').status_code==422
+        assert c.post('/api/v1/me/telegram/test').status_code==422
         assert calls==['getMe','getChat']
-        assert c.put('/api/v1/settings/telegram',json={'enabled':True,'chat_id':'123456'}).json()['enabled']
-        assert c.post('/api/v1/settings/telegram/test').json()['message_id']==7
+        assert c.put('/api/v1/me/telegram',json={'enabled':True,'chat_id':'123456'}).json()['enabled']
+        assert c.post('/api/v1/me/telegram/test').json()['message_id']==7
         assert calls[-1]=='sendMessage'
-        assert c.put('/api/v1/settings/telegram',json={'enabled':False,'clear_token':True,'chat_id':'123456'}).json()['token_configured'] is False
+        assert c.put('/api/v1/me/telegram',json={'enabled':False,'clear_token':True,'chat_id':'123456'}).json()['token_configured'] is False
 
 
 def test_source_secret_is_encrypted_and_validation_never_echoes_it(db,monkeypatch):
@@ -46,7 +46,7 @@ def test_source_secret_is_encrypted_and_validation_never_echoes_it(db,monkeypatc
         assert value not in str(db.get(AppSetting,'credential:FRED_API_KEY').value)
         assert c.put('/api/v1/credentials/APP_TOKEN',json={'value':value}).status_code==422
         long_secret='sensitive-test-'*200
-        response=c.put('/api/v1/settings/telegram',json={'bot_token':long_secret})
+        response=c.put('/api/v1/me/telegram',json={'bot_token':long_secret})
         assert response.status_code==422 and long_secret not in response.text
 
 

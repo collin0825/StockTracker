@@ -17,9 +17,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from .config import settings
 from .db import get_db,Session,now
 from .models import Instrument,Bar,Source,Agent,Provider,Budget,Usage,Job,Backtest,PaperAccount,PaperOrder,Position,CashEntry,AlertRule,Alert,Report,Outbox,Note,Event,TradingDay,Schedule,AppSetting,WorkflowEvent
-from .schemas import BacktestRequest,ProviderInput,AgentPatch,AccountInput,OrderInput,RuleInput,QuoteInput,NoteInput,SourceInput,ScheduleInput,MarketQuoteInput,SecretInput,TelegramInput,HistoryRequest,ModelListInput,LLMFlagsInput,RetentionInput,WorkflowEventInput
+from .schemas import BacktestRequest,ProviderInput,AgentPatch,AccountInput,OrderInput,RuleInput,QuoteInput,NoteInput,SourceInput,ScheduleInput,MarketQuoteInput,SecretInput,HistoryRequest,ModelListInput,LLMFlagsInput,RetentionInput,WorkflowEventInput
 from .data import public,json_value,research,screener,latest_bars
-from .workflows import enqueue,quality,process_paper,create_outbox
+from .workflows import enqueue,quality,process_paper,create_outbox,owned_by,report_owner
 from .seed import seed,seed_demo
 from .llm import validate_endpoint,build_request,effective_endpoint
 from .connectors import validate_source_url,ADAPTERS,config_adapter,api_key,save_fact
@@ -35,7 +35,7 @@ from .core.auth_router import router as auth_router
 from .core import policy,quota
 from .history import plan_instrument,settings_state as history_settings
 from .credentials import save_secret
-from .telegram import configuration as telegram_configuration,public_configuration,update_configuration,check_connection,send_test,discover_chats
+from .telegram import configuration as telegram_configuration,public_configuration
 from .retention import state as retention_state
 from .source_guide import free_key_guide
 from .sector_analysis import market_industries
@@ -52,11 +52,15 @@ async def lifespan(app):
 
 app=FastAPI(title='Personal Wealth OS API',version='0.2.0',lifespan=lifespan,dependencies=[Depends(auth)])
 from .strategy_api import router as strategy_router
+from .telegram_api import router as telegram_router
+from .modules.external_mcp.router import router as external_mcp_router
 from .modules.ledger.router import router as ledger_router,webhooks as webhook_router
 from .modules.wealth.router import router as wealth_router,market_router as rag_router
 from .core.metrics import MetricsMiddleware,metrics_response,register_database_collector
 app.include_router(auth_router)
 app.include_router(strategy_router)
+app.include_router(telegram_router)
+app.include_router(external_mcp_router)
 for module_router in (ledger_router,webhook_router,wealth_router,rag_router):app.include_router(module_router)
 register_database_collector()
 app.add_middleware(MetricsMiddleware)
@@ -85,38 +89,12 @@ def metrics():return metrics_response()
 
 
 @app.get('/api/v1/system')
-def system(db=Depends(get_db)):
+def system(user=Depends(auth),db=Depends(get_db)):
     s=settings()
     schedule=db.get(AppSetting,'scheduler')
-    telegram=public_configuration(db)
+    telegram=public_configuration(db,user.id)  # the caller's own bot
     flags=llm_flags(db)
     return {'name':'Personal Wealth OS','version':'0.2.0','timezone':s.timezone,'llm_enabled':flags['enabled'],'allow_paid_llm':flags['allow_paid_llm'],'telegram_enabled':telegram['enabled'],'telegram_configured':telegram['configured'],'scheduler_enabled':schedule.value.get('enabled',False) if schedule else s.scheduler_enabled,'provider_kinds':['ollama','gemini','openai','claude'],'realtime_mode':'ingestion_interface_ready','history_policy':history_settings(db),'api_docs':'/docs'}
-
-
-@app.get('/api/v1/settings/telegram')
-def telegram_get(db=Depends(get_db)):return public_configuration(db)
-
-
-@app.put('/api/v1/settings/telegram')
-def telegram_put(data:TelegramInput,db=Depends(get_db)):
-    update_configuration(db,data)
-    db.commit()
-    return public_configuration(db)
-
-
-@app.post('/api/v1/settings/telegram/check')
-def telegram_check(db=Depends(get_db)):
-    result=check_connection(db)
-    db.commit()
-    return result
-
-
-@app.post('/api/v1/settings/telegram/test')
-def telegram_test(db=Depends(get_db)):return send_test(db)
-
-
-@app.post('/api/v1/settings/telegram/chats')
-def telegram_chats(db=Depends(get_db)):return discover_chats(db)
 
 
 @app.put('/api/v1/credentials/{reference}')
@@ -187,12 +165,13 @@ def ready(db=Depends(get_db)):
 
 @app.get('/api/v1/dashboard')
 def dashboard(user=Depends(current_user),db=Depends(get_db)):
-    return json_value({**overview_context(db,user.id),'quality':quality(db),'instruments':db.scalar(select(func.count()).select_from(Instrument).where(Instrument.market!='DEMO')),'bars':db.scalar(select(func.count()).select_from(Bar).where(~Bar.instrument_id.like('DEMO:%'))),'jobs':[public(x) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(8))],'events':[public(x) for x in db.scalars(select(Event).order_by(Event.first_seen_at.desc()).limit(6))],# The shared report embeds the system owner's watchlist, so only admins receive it.
-        'reports':[public(x) for x in db.scalars(select(Report).order_by(Report.created_at.desc()).limit(2))] if user.is_admin else [],'candidates':screener(db,instrument_ids=watch_ids(db,user.id))})
+    return json_value({**overview_context(db,user.id),'quality':quality(db),'instruments':db.scalar(select(func.count()).select_from(Instrument).where(Instrument.market!='DEMO')),'bars':db.scalar(select(func.count()).select_from(Bar).where(~Bar.instrument_id.like('DEMO:%'))),'jobs':[job_view(x,user) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(8))],'events':[public(x) for x in db.scalars(select(Event).order_by(Event.first_seen_at.desc()).limit(6))],# A report embeds one person's watchlist, so everyone sees only their own.
+        'reports':[public(x) for x in db.scalars(select(Report).where(owned_by(db,Report,user.id)).order_by(Report.created_at.desc()).limit(2))],'candidates':screener(db,instrument_ids=watch_ids(db,user.id))})
 
 
 def visible_jobs(user):
-    """Admins see the whole queue; members only jobs they started; tokens only modules they may read."""
+    """Admins see the whole queue (other people's content removed by job_view); members only jobs they
+    started; tokens only modules they may read."""
     q=select(Job);hidden=policy.hidden_job_kinds(user)
     if hidden:q=q.where(Job.kind.not_in(hidden))
     return q if user.is_admin else q.where(Job.payload['user_id'].astext==user.id)
@@ -209,8 +188,13 @@ def own_job(db,jid,user,change=False):
 
 
 def job_view(row,user):
-    data=public(row)
-    if not user.is_admin and (row.payload or {}).get('user_id')!=user.id:data['payload']={k:v for k,v in row.payload.items() if k!='user_id'}
+    """What a caller may see of a job. Someone else's question, prompt, picks or answer is nobody's
+    business but theirs, administrators included: they keep kind, status, times and error."""
+    data=public(row);owner=(row.payload or {}).get('user_id')
+    if owner and owner!=user.id:
+        shared=row.kind=='history_complete'  # market data, not personal
+        data['payload']={k:v for k,v in row.payload.items() if k!='user_id'} if shared else {}
+        if not shared:data['result']={};data['redacted']=True
     return data
 
 
@@ -529,10 +513,8 @@ def source_sync(sid:str,db=Depends(get_db)):
 
 
 @app.get('/api/v1/llm/providers')
-def providers(user=Depends(current_user),db=Depends(get_db)):
+def providers(db=Depends(get_db)):
     rows=db.scalars(select(Provider).order_by(Provider.kind,Provider.name))
-    # Members only pick a model for a strategy draft; endpoints, key references and prices stay with admins.
-    if not user.is_admin:return [{k:getattr(x,k) for k in ('id','name','kind','model','enabled','is_free')} for x in rows if x.enabled]
     return json_value([{**public(x),'base_url':effective_endpoint(x.kind,x.base_url),'endpoint_from_env':x.kind=='ollama' and bool(settings().ollama_base_url.strip()),'key_configured':not x.key_ref or bool(api_key(x.key_ref))} for x in rows])
 
 
@@ -590,7 +572,9 @@ def budget(data:BudgetInput,db=Depends(get_db)):
 @app.get('/api/v1/ai/quota')
 def ai_quota(user=Depends(current_user),db=Depends(get_db)):
     from .core.models import User
-    return json_value(quota.status(db,db.get(User,user.id)))
+    from .modules.ledger import settings as ledger_settings
+    # Members never see which model runs, only whether the administrator has set one up.
+    return json_value({**quota.status(db,db.get(User,user.id)),'model_ready':bool(ledger_settings.route_dict(ledger_settings.load(db).advisor_route))})
 
 
 @app.get('/api/v1/settings/ai-quota')
@@ -603,7 +587,7 @@ def ai_quota_update(data:quota.QuotaSettings,db=Depends(get_db)):
 
 
 @app.get('/api/v1/jobs')
-def jobs(user=Depends(current_user),db=Depends(get_db)):return json_value([public(x) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(60))])
+def jobs(user=Depends(current_user),db=Depends(get_db)):return json_value([job_view(x,user) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(60))])
 
 
 @app.get('/api/v1/jobs/{jid}')
@@ -621,7 +605,7 @@ def retry(jid:str,user=Depends(current_user),db=Depends(get_db)):
     row.deadline_at=None
     row.error=''
     db.commit()
-    return public(row)
+    return json_value(job_view(row,user))
 
 
 @app.post('/api/v1/jobs/{jid}/cancel')
@@ -630,33 +614,40 @@ def cancel(jid:str,user=Depends(current_user),db=Depends(get_db)):
     if row.status!='pending':raise ValueError('只能取消尚未開始的工作')
     row.status='cancelled'
     db.commit()
-    return public(row)
+    return json_value(job_view(row,user))
 
 
 @app.get('/api/v1/reports')
-def reports(db=Depends(get_db)):return json_value({'reports':[public(x) for x in db.scalars(select(Report).order_by(Report.created_at.desc()).limit(30))],'deliveries':[public(x) for x in db.scalars(select(Outbox).order_by(Outbox.created_at.desc()).limit(30))]})
+def reports(user=Depends(current_user),db=Depends(get_db)):
+    """The caller's own reports and deliveries, for administrators too."""
+    newest=lambda model:db.scalars(select(model).where(owned_by(db,model,user.id)).order_by(model.created_at.desc()).limit(30))
+    return json_value({'reports':[public(x) for x in newest(Report)],'deliveries':[public(x) for x in newest(Outbox)]})
+
+
+def own_report(db,rid,user):
+    row=db.get(Report,rid)
+    if not row or report_owner(db,row)!=user.id:raise HTTPException(404,'報告不存在或已依保存期限清理')
+    return row
 
 
 @app.post('/api/v1/reports',status_code=202)
-def create_report(db=Depends(get_db)):
-    job=enqueue(db,'report',{'cutoff':now().isoformat(),'force_rules':True})
+def create_report(user=Depends(current_user),db=Depends(get_db)):
+    job=enqueue(db,'report',{'cutoff':now().isoformat(),'force_rules':True,'user_id':user.id})
     db.commit()
     return public(job)
 
 
 @app.get('/api/v1/reports/{rid}/chart.png')
-def report_chart(rid:str,db=Depends(get_db)):
+def report_chart(rid:str,user=Depends(current_user),db=Depends(get_db)):
     from .report_charts import render_chart
-    report=db.get(Report,rid)
-    if not report:raise HTTPException(404,'報告不存在或已依保存期限清理')
-    return Response(render_chart(report),media_type='image/png',headers={'Cache-Control':'private, max-age=300'})
+    return Response(render_chart(own_report(db,rid,user)),media_type='image/png',headers={'Cache-Control':'private, max-age=300'})
 
 
 @app.post('/api/v1/reports/{rid}/send',status_code=202)
-def send_report(rid:str,db=Depends(get_db)):
-    if not telegram_configuration(db)['enabled']:raise HTTPException(409,'尚未啟用 Telegram，沒有送出訊息')
-    if not db.get(Report,rid):raise HTTPException(404,'找不到報告')
-    job=enqueue(db,'send_report',{'report_id':rid},dedup_key='send:'+rid)
+def send_report(rid:str,user=Depends(current_user),db=Depends(get_db)):
+    own_report(db,rid,user)
+    if not telegram_configuration(db,user.id)['enabled']:raise HTTPException(409,'尚未啟用你的 Telegram，沒有送出訊息')
+    job=enqueue(db,'send_report',{'report_id':rid,'user_id':user.id},dedup_key='send:'+rid)
     db.commit()
     return public(job)
 
@@ -762,7 +753,7 @@ async def events_stream(user=Depends(current_user)):
     async def stream():
         for _ in range(120):
             with Session() as db:
-                items=json_value([public(x) for x in db.scalars(visible_jobs(user).order_by(Job.updated_at.desc()).limit(10))])
+                items=json_value([job_view(x,user) for x in db.scalars(visible_jobs(user).order_by(Job.updated_at.desc()).limit(10))])
             yield 'data: '+json.dumps(items,ensure_ascii=False)+'\n\n'
             await asyncio.sleep(5)
     return StreamingResponse(stream(),media_type='text/event-stream',headers={'Cache-Control':'no-cache'})

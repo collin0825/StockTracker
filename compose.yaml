@@ -11,6 +11,8 @@ x-backend: &backend
   environment:
     DATABASE_URL: postgresql+psycopg://twstock:${POSTGRES_PASSWORD:?Run python3 scripts/configure.py first}@postgres:5432/twstock
     METRICS_PORT: "9100"
+    # The scheduler forwards firing rules to the administrators' Telegram (docs/observability.md).
+    PROMETHEUS_URL: http://prometheus:9090
   restart: unless-stopped
 
 services:
@@ -79,8 +81,10 @@ services:
     depends_on:
       api: {condition: service_healthy}
   mcp:
-    # Read-mostly MCP endpoint for Claude Desktop / Claude Code (docs/mcp.md).
+    # Optional: lets Claude Desktop / Claude Code read this system. Not needed to use external MCP
+    # servers from here (docs/mcp.md). `podman compose --profile mcp-server up -d mcp`
     <<: *backend
+    profiles: ["mcp-server"]
     command: ["python", "-m", "app.mcp_server"]
     ports: ["127.0.0.1:8090:8090"]
     depends_on:

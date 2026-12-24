@@ -36,14 +36,15 @@ def api_routes():
 ADMIN_ONLY={
     ('GET','/api/v1/agents'),('PATCH','/api/v1/agents/{aid}'),('POST','/api/v1/agents/{aid}/runs'),
     ('PUT','/api/v1/budgets'),('PUT','/api/v1/credentials/{reference}'),('POST','/api/v1/demo'),('POST','/api/v1/history/plan'),
-    ('POST','/api/v1/llm/models'),('POST','/api/v1/llm/providers'),('PUT','/api/v1/llm/providers/{pid}'),('GET','/api/v1/usage'),
+    ('POST','/api/v1/llm/models'),('GET','/api/v1/llm/providers'),('POST','/api/v1/llm/providers'),('PUT','/api/v1/llm/providers/{pid}'),('GET','/api/v1/usage'),
     ('POST','/api/v1/market/quotes'),('POST','/api/v1/market/rag/index'),
-    ('GET','/api/v1/reports'),('POST','/api/v1/reports'),('GET','/api/v1/reports/{rid}/chart.png'),('POST','/api/v1/reports/{rid}/send'),
+    ('POST','/api/v1/reports'),('GET','/api/v1/system/alerts'),('POST','/api/v1/system/alerts/test'),
+    ('GET','/api/v1/mcp-servers'),('POST','/api/v1/mcp-servers'),('PUT','/api/v1/mcp-servers/{sid}'),('DELETE','/api/v1/mcp-servers/{sid}'),('POST','/api/v1/mcp-servers/{sid}/discover'),
+    ('PUT','/api/v1/mcp-servers/{sid}/tools'),('POST','/api/v1/mcp-servers/{sid}/call'),('GET','/api/v1/mcp-servers/{sid}/calls'),
     ('POST','/api/v1/research/refresh'),('GET','/api/v1/research/refresh/latest'),('POST','/api/v1/retention/cleanup'),
     ('GET','/api/v1/schedules'),('POST','/api/v1/schedules'),('PUT','/api/v1/schedules/{sid}'),('POST','/api/v1/schedules/{sid}/run'),
     ('GET','/api/v1/settings/ai-quota'),('PUT','/api/v1/settings/ai-quota'),('PUT','/api/v1/settings/llm'),('PUT','/api/v1/settings/scheduler'),
     ('GET','/api/v1/settings/retention'),('PUT','/api/v1/settings/retention'),
-    ('GET','/api/v1/settings/telegram'),('PUT','/api/v1/settings/telegram'),('POST','/api/v1/settings/telegram/check'),('POST','/api/v1/settings/telegram/test'),('POST','/api/v1/settings/telegram/chats'),
     ('GET','/api/v1/source-adapters'),('GET','/api/v1/sources'),('POST','/api/v1/sources'),('GET','/api/v1/sources/key-guide'),('POST','/api/v1/sources/sync-free'),
     ('PUT','/api/v1/sources/{sid}'),('PATCH','/api/v1/sources/{sid}'),('POST','/api/v1/sources/{sid}/sync'),
     ('GET','/api/v1/storage'),('POST','/api/v1/strategy-scorecard/refresh'),
@@ -63,16 +64,19 @@ def test_every_route_is_classified():
 
 
 @real
-def test_member_cannot_read_shared_report_or_system_settings(db):
+def test_member_cannot_read_others_report_or_system_settings(db):
     db.add(Report(title='R',content='owner watchlist',evidence={'watchlist_snapshot':[{'code':'2330'}]}))
     db.add(Provider(name='gemma',kind='ollama',model='gemma4',base_url='http://10.9.8.7:11434',enabled=True,is_free=True));db.commit()
     make_user(db,'nina');m=login('nina');admin=login(*OWNER_LOGIN)
+    rid=db.scalar(select(Report.id))
+    assert m.get('/api/v1/reports').json()=={'reports':[],'deliveries':[]} and len(admin.get('/api/v1/reports').json()['reports'])==1
+    assert m.get(f'/api/v1/reports/{rid}/chart.png').status_code==404 and m.post(f'/api/v1/reports/{rid}/send',headers=H).status_code==404
     for method,path in sorted(ADMIN_ONLY):
         if method=='GET':assert m.get(path.replace('{rid}','x')).status_code==403,path
     for path in ('/ledger/settings','/ledger/embedding/status','/auth/users','/auth/events'):assert m.get('/api/v1'+path).status_code==403,path
     assert m.get('/api/v1/dashboard').json()['reports']==[] and len(admin.get('/api/v1/dashboard').json()['reports'])==1
-    shown=m.get('/api/v1/llm/providers')
-    assert set(shown.json()[0])=={'id','name','kind','model','enabled','is_free'} and '10.9.8.7' not in shown.text
+    # The model, its address and even its name are the administrators' business.
+    assert m.get('/api/v1/llm/providers').status_code==403 and m.get('/api/v1/ai/quota').json()['model_ready'] is False
     assert '10.9.8.7' in admin.get('/api/v1/llm/providers').text
     # Everything a member's own pages load still works.
     for path in ('system','instruments','monitor','jobs','strategies','strategy-scorecard','strategy-signals','preopen-context','backtests','paper/accounts','market/rag/stats',
@@ -92,7 +96,7 @@ def test_token_scopes_limit_what_a_token_can_do(db):
     # Default: read-only, and not an admin even though its owner is.
     created,api=bearer(admin)
     assert created['scopes']==['research:read','ledger:read','wealth:read']
-    assert api.get('/api/v1/ledger/accounts').status_code==200 and api.get('/api/v1/reports').status_code==403
+    assert api.get('/api/v1/ledger/accounts').status_code==200 and api.get('/api/v1/sources').status_code==403
     r=api.post('/api/v1/ledger/accounts',json={'name':'x','kind':'cash'})
     assert r.status_code==403 and 'ledger:write' in r.json()['detail']
     assert api.get('/api/v1/auth/me').json()['scopes']==created['scopes']
@@ -104,8 +108,8 @@ def test_token_scopes_limit_what_a_token_can_do(db):
     assert api.post('/api/v1/wealth/ask',json={'question':'本月花多少'}).status_code==403
     # Never account, user or key management, even with the admin scope.
     _,api=bearer(admin,scopes=['admin','ledger:write'])
-    assert api.get('/api/v1/settings/telegram').status_code==200
-    for method,path,body in (('get','/auth/users',None),('get','/auth/me/sessions',None),('post','/auth/me/tokens',{'name':'y'}),('post','/ledger/webhook-keys',{'name':'y'}),
+    assert api.get('/api/v1/sources').status_code==200
+    for method,path,body in (('get','/me/telegram',None),('put','/me/telegram',{'chat_id':'1'}),('get','/auth/users',None),('get','/auth/me/sessions',None),('post','/auth/me/tokens',{'name':'y'}),('post','/ledger/webhook-keys',{'name':'y'}),
                              ('post','/auth/users',{'username':'evil','password':'Correct-horse-9'}),('patch','/auth/me',{'display_name':'z'})):
         r=api.request(method,'/api/v1'+path,json=body);assert r.status_code==403 and '瀏覽器' in r.json()['detail'],path
     assert admin.post('/api/v1/auth/me/tokens',json={'name':'t','scopes':['root']},headers=H).status_code==422

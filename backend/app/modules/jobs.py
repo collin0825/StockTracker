@@ -47,38 +47,35 @@ def handle(db,job):
         from .wealth.fx import sync
         return sync(db)
     if job.kind=='net_worth_snapshot':return snapshot_all(db)
-    if job.kind=='budget_alert':return budget_alert(db)
+    if job.kind=='budget_alert':return budget_alert(db,p.get('user_id'))
 
 
 def snapshot_all(db):
     """Daily net-worth snapshot for every active account."""
     from .wealth.queries import save_snapshot
     from ..core.models import User
-    done=[]
-    for user in db.scalars(select(User).where(User.active.is_(True))):
-        value=save_snapshot(db,user_id=user.id);done.append({'user':user.username,'net_worth':value['net_worth']})
-    return {'snapshots':done}
+    done=0
+    for uid in list(db.scalars(select(User.id).where(User.active.is_(True)))):save_snapshot(db,user_id=uid);done+=1
+    return {'snapshots':done}  # a count only: job results are visible to administrators
 
 
-def budget_alert(db):
+def budget_alert(db,user_id):
     """Telegram alert when a category crosses a configured share of its monthly budget.
 
-    The Telegram bot/chat is shared and belongs to the system owner (earliest active admin),
-    so only that owner's budgets are announced; other users' spending never reaches it."""
+    One job per person: their own budgets, sent by their own bot. Everyone can turn it off for
+    themselves; administrators set the levels and can turn it off for the whole site."""
     from .ledger import settings as ledger_settings
     from .wealth.queries import budget_status
-    from ..telegram import configuration
-    from ..core.auth import system_owner
+    from ..telegram import configuration,ready
     config=ledger_settings.load(db)
     if not config.budget_alerts:return {'status':'disabled'}
-    owner=system_owner(db)
-    if not owner:return {'status':'no_owner'}
+    if not user_id:return {'status':'no_user'}
     month=now().astimezone(TZ).strftime('%Y-%m')
-    key='budget_alerts_sent:'+owner.id
-    state=db.get(AppSetting,key)
+    state_key='budget_alerts_sent:'+user_id
+    state=db.get(AppSetting,state_key)
     sent=set((state.value if state else {}).get(month,[]))
     lines=[];keys=[]
-    for row in budget_status(db,month,user_id=owner.id):
+    for row in budget_status(db,month,user_id=user_id):
         if row['ratio'] is None:continue
         level=max((x for x in config.budget_alert_levels if row['ratio']>=x),default=None)
         if level is None:continue
@@ -87,12 +84,12 @@ def budget_alert(db):
         keys.append(key)
         lines.append(f'▸ {row["category"]}｜已用 {row["spent"]:,.0f} / {row["budget"]:,.0f} 元（{row["ratio"]:.0%}）'+('，已超支' if row['ratio']>=1 else ''))
     if not lines:return {'status':'no_alert'}
-    if not configuration(db)['enabled']:return {'status':'telegram_disabled','alerts':lines}
+    if not ready(configuration(db,user_id),'budget_alerts'):return {'status':'telegram_disabled','alerts':lines}
     # Remember each category/level per month so the same threshold never alerts twice.
     value={month:sorted(sent|set(keys))}
     if state:state.value=value
-    else:db.add(AppSetting(key=key,value=value))
-    box=Outbox(report_id=f'budget:{month}:{now().strftime("%d%H%M%S")}',parts=[f'【預算提醒】{month}\n'+'\n'.join(lines)]);db.add(box);db.flush()
+    else:db.add(AppSetting(key=state_key,value=value))
+    box=Outbox(report_id=f'budget:{month}:{now().strftime("%d%H%M%S")}:{user_id}',user_id=user_id,parts=[f'【預算提醒】{month}\n'+'\n'.join(lines)]);db.add(box);db.flush()
     return {'delivery_pending':True,'outbox_id':box.id,'alerts':lines}
 
 
@@ -108,4 +105,6 @@ def maintenance(db,stamp):
     if tw.strftime('%H:%M')=='17:30' and fx.needed(db):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+tw.date().isoformat(),priority=40)
     elif tw.minute in (0,30) and fx.pending(db):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+slot,priority=40)
     if tw.strftime('%H:%M')=='23:50':enqueue(db,'net_worth_snapshot',{},queue='ledger',dedup_key='maintenance:net_worth:'+tw.date().isoformat(),priority=50)
-    if tw.strftime('%H:%M')=='21:00':enqueue(db,'budget_alert',{},queue='ledger',dedup_key='maintenance:budget_alert:'+tw.date().isoformat(),priority=50)
+    if tw.strftime('%H:%M')=='21:00':
+        from ..telegram import recipients
+        for uid,_ in recipients(db,'budget_alerts'):enqueue(db,'budget_alert',{'user_id':uid},queue='ledger',dedup_key=f'maintenance:budget_alert:{tw.date().isoformat()}:{uid}',priority=50)

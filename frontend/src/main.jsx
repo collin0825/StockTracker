@@ -1,11 +1,13 @@
 import React,{useEffect,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {LayoutDashboard,ChartCandlestick,Filter,FlaskConical,Wallet,Bot,Database,CalendarClock,FileText,Radio,Settings,Leaf,Menu,X,ArrowUpRight,RefreshCw,ShieldCheck,Send,PiggyBank,Receipt,ListChecks,FileSpreadsheet,Sparkles,SlidersHorizontal,UserCog,Users as UsersIcon} from 'lucide-react'
+import {LayoutDashboard,ChartCandlestick,Filter,FlaskConical,Wallet,Bot,Database,CalendarClock,FileText,Radio,Settings,Leaf,Menu,X,ArrowUpRight,RefreshCw,ShieldCheck,Send,PiggyBank,Receipt,ListChecks,FileSpreadsheet,Sparkles,SlidersHorizontal,UserCog,Users as UsersIcon,Plug} from 'lucide-react'
 import {api,post,dateTime} from './api'
 import {Button,Field,ErrorBox,useLoad} from './components'
 import {Overview,Research,Backtests,Paper,Monitor} from './research-pages'
 import {Strategies,StrategyScreener,StrategyScorecard} from './strategy-pages'
-import {Sources,Models,Telegram} from './settings-pages'
+import {Sources,Models} from './settings-pages'
+import {Telegram} from './telegram-page'
+import {ExternalMcp} from './mcp-page'
 import {Storage} from './storage-page'
 import {Reports} from './reports-page'
 import {AgentEvents} from './workflow-events'
@@ -14,10 +16,10 @@ import {WealthOverview,Ledger,Review,Imports,Advisor,LedgerSettings} from './wea
 import {LoginPage,ForcedPassword,Account,Users,UserBadge} from './account-pages'
 import './styles.css'
 
-const pages=[['wealth','總資產總覽',PiggyBank],['ledger','記帳總覽',Receipt],['review','待審核',ListChecks],['imports','帳單對帳',FileSpreadsheet],['advisor','AI 財務顧問',Sparkles],['overview','研究總覽',LayoutDashboard],['research','個股研究',ChartCandlestick],['strategies','策略管理',FlaskConical],['screener','條件選股',Filter],['scorecard','策略成績單',ChartCandlestick],['backtests','策略回測',FlaskConical],['paper','模擬帳戶',Wallet],['monitor','條件監控',Radio],['reports','研究報告',FileText],['agents','Agent 與事件',Bot],['sources','資料來源與網站',Database],['schedules','排程管理',CalendarClock],['models','模型與成本',Settings],['telegram','Telegram 通知',Send],['storage','資料庫與保存',Database],['ledger-settings','記帳設定',SlidersHorizontal],['account','帳號與登入',UserCog],['users','使用者管理',UsersIcon]]
-const sections={wealth:'財務總覽',overview:'研究工作台',agents:'管理與設定',account:'帳號'}
+const pages=[['wealth','總資產總覽',PiggyBank],['ledger','記帳總覽',Receipt],['review','待審核',ListChecks],['imports','帳單對帳',FileSpreadsheet],['advisor','AI 財務顧問',Sparkles],['ledger-settings','記帳設定',SlidersHorizontal],['overview','研究總覽',LayoutDashboard],['research','個股研究',ChartCandlestick],['strategies','策略管理',FlaskConical],['screener','條件選股',Filter],['scorecard','策略成績單',ChartCandlestick],['backtests','策略回測',FlaskConical],['paper','模擬帳戶',Wallet],['monitor','條件監控',Radio],['reports','研究報告',FileText],['agents','Agent 與事件',Bot],['sources','資料來源與網站',Database],['schedules','排程管理',CalendarClock],['models','模型與成本',Settings],['mcp','外部 MCP',Plug],['storage','資料庫與保存',Database],['users','使用者管理',UsersIcon],['account','帳號與登入',UserCog],['telegram','我的 Telegram',Send]]
+const sections={wealth:'財務總覽',overview:'研究工作台',agents:'系統管理',account:'我的帳號'}
 // Shared system pages. The API refuses members on these (backend app/core/policy.py); hiding them is only tidiness.
-const ADMIN_PAGES=new Set(['reports','agents','sources','schedules','models','telegram','storage','users'])
+const ADMIN_PAGES=new Set(['agents','sources','schedules','models','mcp','storage','users'])
 
 function App(){
  const [status,setStatus]=useState(null)
@@ -43,7 +45,7 @@ function Workspace({me,onLogout,reloadMe}){
  const props={refresh,act,busy,instruments:instruments||[],selected,setSelected,system,go,me}
  const visible=pages.filter(([id])=>me.role==='admin'||!ADMIN_PAGES.has(id))
  const current=visible.some(x=>x[0]===page)?page:'wealth'
- const Page={wealth:WealthOverview,ledger:Ledger,review:Review,imports:Imports,advisor:Advisor,'ledger-settings':LedgerSettings,overview:Overview,research:Research,strategies:Strategies,screener:StrategyScreener,scorecard:StrategyScorecard,backtests:Backtests,paper:Paper,monitor:Monitor,reports:Reports,agents:AgentEvents,sources:Sources,schedules:EventSchedules,models:Models,telegram:Telegram,storage:Storage,account:Account,users:Users}[current]||WealthOverview
+ const Page={wealth:WealthOverview,ledger:Ledger,review:Review,imports:Imports,advisor:Advisor,'ledger-settings':LedgerSettings,overview:Overview,research:Research,strategies:Strategies,screener:StrategyScreener,scorecard:StrategyScorecard,backtests:Backtests,paper:Paper,monitor:Monitor,reports:Reports,agents:AgentEvents,sources:Sources,schedules:EventSchedules,models:Models,mcp:ExternalMcp,telegram:Telegram,storage:Storage,account:Account,users:Users}[current]||WealthOverview
  return <div className="app-shell"><aside className={'sidebar '+(mobile?'is-open':'')}><a className="brand" href="#wealth"><span className="brand-icon"><PiggyBank size={23}/></span><div><strong>Wealth OS</strong><small>台股研究 × AI 記帳</small></div></a><nav>{visible.map(([id,label,Icon],i)=><React.Fragment key={id}>{sections[id]&&<div className={'nav-label'+(i?' separated':'')}>{sections[id]}</div>}<button title={label} aria-label={label} className={current===id?'nav-item active':'nav-item'} onClick={()=>go(id)}><Icon size={18}/><span>{label}</span>{id==='agents'&&<small>10</small>}</button></React.Fragment>)}</nav><div className="sidebar-bottom"><UserBadge me={me} onLogout={onLogout} go={go}/></div></aside><div className="main-shell"><header className="topbar"><button className="icon-button mobile-toggle" onClick={()=>setMobile(x=>!x)} aria-label="開關導覽"><Menu size={21}/></button><span className="breadcrumb">工作台 <span>/</span> {visible.find(x=>x[0]===current)?.[1]}</span><div className="top-status"><span className="tiny-dot"/>{system?.llm_enabled?'LLM 已開啟':'全域推論關閉'}<span className="top-divider"/><span>台北時間</span><button className="icon-button" onClick={()=>setRefresh(x=>x+1)} aria-label="更新資料"><RefreshCw size={16}/></button></div></header><main className="content"><Page {...props}/></main><footer className="app-footer"><span>個人研究與模擬工具 · 資料日期以各來源為準</span><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ © 2025 TradingView, Inc. <ArrowUpRight size={12}/></a></footer></div>{toast&&<div className="toast" role="status">{toast}<button onClick={()=>setToast('')} aria-label="關閉提示"><X size={15}/></button></div>}</div>
 }
 createRoot(document.getElementById('root')).render(<App/> )

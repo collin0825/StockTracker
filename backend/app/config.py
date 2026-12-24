@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     embedding_api_key: str = ''
     embedding_timeout_seconds: float = 10
     metrics_port: int = 0
+    # Set for the scheduler, which forwards firing rules to the administrators' Telegram (core/alerts.py).
+    prometheus_url: str = ''
+    # External MCP servers on a private network, by host name (comma separated); public hosts need nothing.
+    mcp_extra_hosts: str = ''
     mcp_token: str = ''
     mcp_port: int = 8090
     # Drop every write tool whatever the token allows; extra Host headers to accept (comma separated,

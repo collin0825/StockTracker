@@ -3,7 +3,7 @@ import {Leaf,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Unlock} fr
 import {api,post,patch,del,dateTime} from './api'
 import {Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
 
-const ROLE={admin:'管理員',member:'一般使用者'}
+const ROLE={admin:'系統管理員',member:'一般使用者'}
 const EVENT={login:'登入',logout:'登出',password_change:'變更密碼',password_reset:'管理員重設密碼',user_created:'建立帳號',user_updated:'更新帳號',user_deleted:'刪除帳號',token_created:'建立存取權杖'}
 const SCOPE={'research:read':'台股研究：讀取','research:write':'台股研究：修改','ledger:read':'記帳：讀取','ledger:write':'記帳：新增與修改','wealth:read':'淨值與持股：讀取','wealth:write':'淨值與持股：修改','ai:use':'使用 AI（消耗額度）',admin:'管理共用系統設定'}
 // Short form for the token list: one line per area.
@@ -22,7 +22,7 @@ export function LoginPage({status,onDone}){
    <Field label="帳號"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} autoComplete="username" autoCapitalize="none" required autoFocus/></Field>
    <Field label="密碼"><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete="current-password" required/></Field>
    <Check checked={form.remember} onChange={e=>setForm({...form,remember:e.target.checked})}>在這台裝置保持登入 30 天</Check>
-   <Button type="submit" busy={busy}>登入</Button></form><p className="muted small">連續輸入錯誤 5 次會鎖定 15 分鐘；忘記密碼請聯絡管理員重設。</p></>}
+   <Button type="submit" busy={busy}>登入</Button></form><p className="muted small">連續輸入錯誤 5 次會鎖定 15 分鐘；忘記密碼請聯絡系統管理員重設。</p></>}
  </div></main>
 }
 
@@ -32,7 +32,7 @@ export function PasswordForm({user,forced,onDone}){
  async function submit(e){e.preventDefault();setError('');if(form.new_password!==form.confirm){setError('兩次輸入的新密碼不一致');return}setBusy(true)
   try{const r=await post('/auth/me/password',{current_password:form.current_password,new_password:form.new_password});setForm({current_password:'',new_password:'',confirm:''});setDone(r.other_sessions_revoked?`已變更，並登出其他 ${r.other_sessions_revoked} 個裝置。`:'密碼已變更。');onDone?.()}catch(x){setError(x.message)}finally{setBusy(false)}}
  return <form className="form-stack" onSubmit={submit}><ErrorBox message={error}/>{done&&<Notice>{done}</Notice>}
-  {forced&&<Notice>這是第一次登入或管理員剛重設密碼，請先設定只有你知道的新密碼。</Notice>}
+  {forced&&<Notice>這是第一次登入或系統管理員剛重設密碼，請先設定只有你知道的新密碼。</Notice>}
   <input type="text" autoComplete="username" value={user?.username||''} readOnly hidden/>
   <Field label="目前密碼"><input type="password" value={form.current_password} onChange={e=>setForm({...form,current_password:e.target.value})} autoComplete="current-password" required/></Field>
   <Field label="新密碼" hint="至少 10 個字元，不可包含帳號名稱；建議使用密碼管理器產生。"><input type="password" value={form.new_password} onChange={e=>setForm({...form,new_password:e.target.value})} autoComplete="new-password" required/></Field>
@@ -85,8 +85,8 @@ function Tokens({act,refresh}){
  const toggle=(id,on)=>setForm({...form,scopes:on?[...chosen,id]:chosen.filter(x=>x!==id)})
  const {data,error}=useLoad('/auth/me/tokens',refresh+n)
  async function create(e){e.preventDefault();const r=await act(()=>post('/auth/me/tokens',{name:form.name,scopes:chosen,expires_days:form.expires_days?Number(form.expires_days):null}),'已建立存取權杖');setCreated(r);setForm({name:'',expires_days:90,scopes:null});setN(x=>x+1)}
- return <><Notice>存取權杖讓 MCP（Claude Code／Desktop）或腳本以<strong>你的帳號</strong>存取資料，但只能做勾選的事：<code>Authorization: Bearer wpat_…</code>。權杖不能用來管理帳號、金鑰或其他權杖，而且只在建立時顯示一次；不用時請撤銷。</Notice>
-  <div className="two-columns"><Panel title="建立存取權杖"><form className="form-stack" onSubmit={create}><Field label="用途名稱"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="例如 Claude Code" required maxLength={100}/></Field><Field label="有效天數" hint="留空代表不過期（不建議）"><input type="number" min="1" max="730" value={form.expires_days} onChange={e=>setForm({...form,expires_days:e.target.value})}/></Field><Field label="權限" hint="預設唯讀。勾選「修改」會自動包含同一項的讀取。"/><div className="scope-list">{(available||[]).map(x=><Check key={x.id} checked={chosen.includes(x.id)} onChange={e=>toggle(x.id,e.target.checked)}><span title={x.description}>{SCOPE[x.id]||x.id}</span></Check>)}</div>{chosen.includes('admin')&&<Notice>這個權杖可以變更全站設定。除非腳本真的需要，否則不要勾選。</Notice>}<Button type="submit" disabled={!chosen.length}><KeyRound size={14}/>建立</Button></form>
+ return <><Notice>存取權杖讓你自己的腳本或工具以<strong>你的帳號</strong>存取資料，但只能做勾選的事：<code>Authorization: Bearer wpat_…</code>。權杖不能用來管理帳號、金鑰或其他權杖，而且只在建立時顯示一次；不用時請撤銷。</Notice>
+  <div className="two-columns"><Panel title="建立存取權杖"><form className="form-stack" onSubmit={create}><Field label="用途名稱"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="例如 每日備份腳本" required maxLength={100}/></Field><Field label="有效天數" hint="留空代表不過期（不建議）"><input type="number" min="1" max="730" value={form.expires_days} onChange={e=>setForm({...form,expires_days:e.target.value})}/></Field><Field label="權限" hint="預設唯讀。勾選「修改」會自動包含同一項的讀取。"/><div className="scope-list">{(available||[]).map(x=><Check key={x.id} checked={chosen.includes(x.id)} onChange={e=>toggle(x.id,e.target.checked)}><span title={x.description}>{SCOPE[x.id]||x.id}</span></Check>)}</div>{chosen.includes('admin')&&<Notice>這個權杖可以變更全站設定。除非腳本真的需要，否則不要勾選。</Notice>}<Button type="submit" disabled={!chosen.length}><KeyRound size={14}/>建立</Button></form>
    {created&&<div className="padded"><Notice><strong>請立即複製，關閉後無法再查看：</strong><br/><code className="secret">{created.token}</code></Notice><Button secondary onClick={()=>navigator.clipboard?.writeText(created.token)}><Copy size={14}/>複製</Button></div>}</Panel>
    <Panel title="已建立的權杖"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'名稱',render:x=><span>{x.name}<small className="block muted">{x.prefix}…</small>{scopeSummary(x.scopes||[]).map(s=><small key={s} className="block nowrap">{s}</small>)}</span>},{label:'最近使用',render:x=>x.last_used_at?dateTime(x.last_used_at):'未使用'},{label:'到期',render:x=>x.expires_at?dateTime(x.expires_at):'不過期'},{label:'',render:x=>x.revoked?<Badge>已撤銷</Badge>:<Button ghost onClick={()=>act(()=>del('/auth/me/tokens/'+x.id),'已撤銷權杖').then(()=>setN(y=>y+1)).catch(()=>{})}>撤銷</Button>}]}/></Panel></div></>
 }
@@ -104,12 +104,12 @@ export function Users(props){
  const reload=()=>setN(x=>x+1)
  const change=(u,body,msg)=>props.act(()=>patch('/auth/users/'+u.id,body),msg).then(reload).catch(()=>{})
  const admins=(data||[]).filter(x=>x.role==='admin'&&x.active).length
- return <><div className="page-heading"><div><div className="eyebrow">USERS & ACCESS</div><h1>使用者管理</h1><p>建立家人或其他使用者的帳號。每個帳號的自選股、策略、回測、模擬帳戶、記帳與淨值各自獨立；資料來源、模型、排程與報告只有管理員看得到。</p></div><div className="heading-actions"><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></div></div>
-  <div className="stats-row"><Stat label="帳號數" value={data?.length??'—'}/><Stat label="啟用中的管理員" value={admins}/><Stat label="已鎖定" value={(data||[]).filter(x=>x.locked).length}/><Stat label="待變更密碼" value={(data||[]).filter(x=>x.must_change_password).length}/></div>
+ return <><div className="page-heading"><div><div className="eyebrow">USERS & ACCESS</div><h1>使用者管理</h1><p>建立家人或其他使用者的帳號。每個帳號的自選股、策略、記帳、淨值、報告與 Telegram bot 各自獨立；模型、Agent、排程與資料來源只有系統管理員能操作。</p></div><div className="heading-actions"><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></div></div>
+  <div className="stats-row"><Stat label="帳號數" value={data?.length??'—'}/><Stat label="啟用中的系統管理員" value={admins}/><Stat label="已鎖定" value={(data||[]).filter(x=>x.locked).length}/><Stat label="待變更密碼" value={(data||[]).filter(x=>x.must_change_password).length}/></div>
   <Tabs tab={tab} setTab={setTab} items={[['users','帳號'],['quota','AI 額度預設值'],['events','全部登入紀錄']]}/>
   {tab==='users'&&<Panel title="帳號"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[
    {label:'使用者',render:x=><div className="source-name"><span className="source-icon"><ShieldCheck size={16}/></span><div><strong>{x.display_name||x.username}</strong><small>{x.username}{x.id===props.me?.id?' · 你':''}</small></div></div>},
-   {label:'角色',render:x=><select className="role-select" value={x.role} disabled={x.id===props.me?.id} onChange={e=>change(x,{role:e.target.value},'角色已更新')}><option value="member">一般使用者</option><option value="admin">管理員</option></select>},
+   {label:'角色',render:x=><select className="role-select" value={x.role} disabled={x.id===props.me?.id} onChange={e=>change(x,{role:e.target.value},'角色已更新')}><option value="member">一般使用者</option><option value="admin">系統管理員</option></select>},
    {label:'狀態',render:x=><span>{x.active?<Badge status="ok">啟用</Badge>:<Badge>停用</Badge>} {x.locked&&<Badge status="failed">鎖定中</Badge>} {x.must_change_password&&<Badge>待改密碼</Badge>}</span>},
    {label:'上次登入',render:x=>x.last_login_at?dateTime(x.last_login_at):'從未登入'},{label:'裝置',key:'active_sessions'},
    {label:'AI 用量',render:x=><button className="text-button" title="過去 24 小時的互動呼叫／本月付費金額，點一下調整上限" onClick={()=>setLimit(x)}><span className="nowrap">{x.ai_quota.daily_calls.used}／{x.ai_quota.daily_calls.limit??'不限'} 次<small className="block">US${Number(x.ai_quota.monthly_usd.used).toFixed(2)}／{x.ai_quota.monthly_usd.limit==null?'不限':Number(x.ai_quota.monthly_usd.limit).toFixed(2)}</small></span></button>},
@@ -149,7 +149,7 @@ function CreateUser({act,onClose}){
  const [form,setForm]=useState({username:'',display_name:'',role:'member',password:randomPassword()}),[error,setError]=useState('')
  return <Modal title="新增使用者" onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>post('/auth/users',form),'已建立帳號');onClose()}catch(x){setError(x.message)}}}><ErrorBox message={error}/>
   <div className="form-grid"><Field label="帳號" hint="3–40 個英數字，可含 . _ -"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value.toLowerCase()})} autoCapitalize="none" required/></Field><Field label="顯示名稱"><input value={form.display_name} onChange={e=>setForm({...form,display_name:e.target.value})}/></Field></div>
-  <Field label="角色" hint="管理員可管理資料來源、模型、排程、Telegram 與其他帳號；看不到別人的記帳與選股。"><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}><option value="member">一般使用者</option><option value="admin">管理員</option></select></Field>
+  <Field label="角色" hint="只有系統管理員能操作模型、Agent、排程、資料來源、外部 MCP 與帳號；看不到別人的記帳、選股、報告與提問。每個人都可以設定自己的 Telegram bot。"><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}><option value="member">一般使用者</option><option value="admin">系統管理員</option></select></Field>
   <TempPassword value={form.password} onChange={v=>setForm({...form,password:v})} username={form.username}/>
   <Notice>新帳號會自動建立預設記帳分類與四套策略範本；自選股、記帳與淨值從空白開始。</Notice>
   <div className="modal-actions"><Button type="submit" disabled={!strongEnough(form.password,form.username)}>建立</Button></div></form></Modal>
