@@ -13,6 +13,11 @@ from .credentials import seal,unseal
 from .models import AppSetting
 from .db import now
 
+class TelegramError(ValueError):
+    """Telegram refused, or could not be reached (code 0). The text is safe to show."""
+    def __init__(self,message,code=0):super().__init__(message);self.code=code
+
+
 LEGACY_KEY='telegram'
 TOPICS=('reports','budget_alerts','system_alerts')
 
@@ -39,7 +44,7 @@ def configuration(db,user_id):
     value=row.value if row else {}
     env_token,env_chat,env_enabled=_env(db,user_id) if user_id else ('','',False)
     return {'enabled':value.get('enabled',env_enabled),'include_charts':value.get('include_charts',True),'token':_token(value,env_token),'chat_id':value.get('chat_id',env_chat),
-            'last_check':value.get('last_check'),'system_alert_level':value.get('system_alert_level','warning'),**{t:value.get(t,True) for t in TOPICS}}
+            'last_check':value.get('last_check'),'bot_username':value.get('username',''),'chat_name':value.get('chat_name',''),'managed':bool(value.get('managed')),'system_alert_level':value.get('system_alert_level','warning'),**{t:value.get(t,True) for t in TOPICS}}
 
 
 def public_configuration(db,user_id):
@@ -70,43 +75,51 @@ def update_configuration(db,user_id,data):
     env_token,env_chat,_=_env(db,user_id)
     changed=(data.chat_id!=value.get('chat_id',env_chat)) or bool(data.bot_token) or data.clear_token
     value.update(enabled=data.enabled,chat_id=data.chat_id,include_charts=data.include_charts,system_alert_level=data.system_alert_level,**{t:getattr(data,t) for t in TOPICS})
+    if changed:
+        for k in ('chat_name',)+(('username','bot_id','managed') if data.bot_token or data.clear_token else ()):value.pop(k,None)
     if data.clear_token:value.pop('encrypted_token',None);value['ignore_env_token']=True
-    if data.bot_token:
-        if not re.fullmatch(r'\d{5,16}:[A-Za-z0-9_-]{20,150}',data.bot_token):raise ValueError('Bot Token 格式不正確，請使用 BotFather 提供的 Token')
-        value['encrypted_token']=seal(data.bot_token);value['ignore_env_token']=False
+    if data.bot_token:check_token(data.bot_token);value['encrypted_token']=seal(data.bot_token);value['ignore_env_token']=False
     if changed:value.pop('last_check',None)
     if data.enabled and not (_token(value,env_token) and data.chat_id):raise ValueError('請先設定 Bot Token 與 Chat ID 再啟用發送')
     if row:row.value=value
     else:db.add(AppSetting(key=key_for(user_id),value=value))
-    # The pre-upgrade shared row still holds the owner's old token; it goes once they manage their own.
+    drop_legacy(db,user_id)
+
+
+def drop_legacy(db,user_id):
+    """The pre-upgrade shared row still holds the owner's old token; it goes once they manage their own."""
     from .core.auth import system_owner
     owner=system_owner(db);legacy=db.get(AppSetting,LEGACY_KEY)
     if legacy and owner and owner.id==user_id:db.delete(legacy)
 
 
-def call(token,method,payload=None,photo=None):
-    if method not in {'getMe','getChat','getUpdates','sendMessage','sendPhoto'}:raise ValueError('不支援的 Telegram 操作')
+def check_token(token):
+    if not re.fullmatch(r'\d{5,16}:[A-Za-z0-9_-]{20,150}',token):raise ValueError('Bot Token 格式不正確，請使用 BotFather 提供的 Token')
+
+
+def call(token,method,payload=None,photo=None,timeout=None):
+    if method not in {'getMe','getChat','getUpdates','sendMessage','sendPhoto','setMySettings','getManagedBotToken','setManagedBotAccessSettings'}:raise ValueError('不支援的 Telegram 操作')
     if not token:raise ValueError('尚未設定 Telegram Bot Token')
     from .connectors import client
     logging.getLogger('httpx').setLevel(logging.WARNING)
     logging.getLogger('httpcore').setLevel(logging.WARNING)
     try:
         with client() as http:
-            url=f'https://api.telegram.org/bot{token}/{method}'
+            url=f"{settings().telegram_api_url.rstrip('/')}/bot{token}/{method}"
             if method=='sendPhoto':
                 if not photo or len(photo)>10_000_000:raise ValueError('圖表檔案缺少或超過 Telegram 圖片上限')
                 response=http.post(url,data=payload or {},files={'photo':('report.png',photo,'image/png')},follow_redirects=False)
-            else:response=http.post(url,json=payload or {},follow_redirects=False)
+            else:response=http.post(url,json=payload or {},follow_redirects=False,**({'timeout':timeout} if timeout else {}))
             data=response.json()
             if not data.get('ok'):
                 code=data.get('error_code',response.status_code)
                 messages={401:'Bot Token 無效或已撤銷，請重新從 BotFather 取得 Token',403:'Bot 無法存取這個對話，請確認沒有封鎖 Bot 並檢查群組權限',409:'這個 Bot 已有 Webhook 或其他程式正在讀取對話，請手動填入 Chat ID',429:'Telegram 暫時限制請求次數，請稍後再試'}
                 message=messages.get(code,'Chat ID 無法查詢，請先對 Bot 傳送 /start，並確認填入的是對話 ID')
-                raise ValueError('Telegram：'+message)
+                raise TelegramError('Telegram：'+message,code)
             return data['result']
     except (httpx.RequestError,ValueError) as exc:
-        if isinstance(exc,ValueError) and str(exc).startswith('Telegram：'):raise
-        raise ValueError('Telegram 連線未確認，請稍後檢查；錯誤內容已隱藏憑證') from None
+        if isinstance(exc,TelegramError):raise
+        raise TelegramError('Telegram 連線未確認，請稍後檢查；錯誤內容已隱藏憑證') from None
 
 
 def send_text(config,text):

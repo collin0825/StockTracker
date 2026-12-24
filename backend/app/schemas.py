@@ -17,6 +17,22 @@ class HistoryRequest(Strict):
     months: int | None = Field(None,ge=1,le=36)
 
 
+class BotTokenInput(Strict):
+    bot_token: str = Field(min_length=20,max_length=200)
+
+    @field_validator('bot_token',mode='before')
+    @classmethod
+    def trim_token(cls,value):return str(value or '').strip()
+
+
+class AlertConnectInput(Strict):
+    purpose: Literal['alerts','join']
+
+
+class AlertLevelInput(Strict):
+    level: Literal['warning','info']
+
+
 class TelegramInput(Strict):
     enabled: bool = False
     include_charts: bool = True

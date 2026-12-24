@@ -17,7 +17,7 @@ export function LoginPage({status,onDone}){
  const [form,setForm]=useState({username:'',password:'',remember:false}),[error,setError]=useState(''),[busy,setBusy]=useState(false)
  async function submit(e){e.preventDefault();setError('');setBusy(true);try{await post('/auth/login',form);onDone()}catch(x){setError(x.message)}finally{setBusy(false)}}
  return <main className="login"><div className="login-card"><Leaf size={28}/><h1>Personal Wealth OS</h1>
-  {status?.setup_required?<><p>尚未建立任何帳號。請先執行 <code>python3 scripts/configure.py</code> 產生 <code>INITIAL_ADMIN_PASSWORD</code>，重啟 API 後以 <code>admin</code> 登入；或在容器內執行：</p><pre className="login-code">podman compose exec api python -m app.core.users create-admin 你的帳號</pre></>:
+  {status?.setup_required?<><p>尚未建立任何帳號。請先執行 <code>sh scripts/configure.sh</code> 產生 <code>INITIAL_ADMIN_PASSWORD</code>，重啟 API 後以 <code>admin</code> 登入；或在容器內執行：</p><pre className="login-code">podman compose exec api python -m app.core.users create-admin 你的帳號</pre></>:
   <><p>請登入。每位使用者的自選股、策略、記帳與淨值彼此分開。</p><form onSubmit={submit}><ErrorBox message={error}/>
    <Field label="帳號"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} autoComplete="username" autoCapitalize="none" required autoFocus/></Field>
    <Field label="密碼"><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete="current-password" required/></Field>

@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     telegram_enabled: bool = False
     telegram_bot_token: str = ''
     telegram_chat_id: str = ''
+    # Another address only for a self-hosted Bot API server or tests.
+    telegram_api_url: str = 'https://api.telegram.org'
     finmind_token: str = ''
     alpha_vantage_api_key: str = ''
     fred_api_key: str = ''

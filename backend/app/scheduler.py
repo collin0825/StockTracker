@@ -97,6 +97,8 @@ if __name__=='__main__':
     start_metrics_server(settings().metrics_port)
     from .core.alerts import start as start_system_alerts
     start_system_alerts()
+    from .telegram_listener import start as start_telegram_listener
+    start_telegram_listener()
     while True:
         try:
             with transaction() as db:

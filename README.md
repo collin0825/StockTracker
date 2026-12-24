@@ -14,7 +14,7 @@
 - **淨資產**：現金＋持股市值－卡片負債，每日 23:50 快照；預算 80%／100% 時由你自己的 Telegram bot 提醒（21:00）。
 - **AI 顧問（A10）**：規劃 → 呼叫 11 個查詢工具 → 依證據回答，不用自由 SQL。另有 MOPS 重大訊息／新聞 RAG，引用必須出自檢索結果。
 - **外部 MCP**：系統管理員可接入其他服務的 MCP 工具，讓 AI 財務顧問查詢內建來源沒有的資料。見 [MCP](docs/mcp.md)。
-- **Telegram**：每個人設定自己的 bot，收自己的報告與預算提醒；系統管理員另外收系統告警。見 [我的 Telegram](docs/telegram.md)。
+- **Telegram**：每個人按一個按鈕就有自己的 bot，收自己的報告與預算提醒；系統告警由另一個專用 bot 送給系統管理員。見 [Telegram](docs/telegram.md)。
 - **監控**：Prometheus（9090）＋ Grafana（3000）三張儀表板，異常會送到系統管理員的手機。見 [監控](docs/observability.md)。
 - Embedding 使用遠端 Ollama 上的 `bge-m3`（1024 維），本機不跑模型，見 [Embedding server](docs/embedding-server.md)。規劃與取捨見 [Wealth OS 規劃](docs/wealth-os-plan.md)。
 
@@ -96,7 +96,7 @@ PostgreSQL 使用 named volume `database-vector`，停止服務會保留資料�
 3. 到「個股研究」選擇真實股票／ETF 並加入自選清單；首頁呈現加權指數及前四檔自選股，可在自選頁調整順序。
 4. 到「資料來源與網站」設定需要的來源與後端 key reference，再同步 FinMind 歷史資料、財報、新聞或總經。
 5. 編輯「排程管理」，確認整理時間、來源與盤前截止時間，再開啟自動排程。
-6. 每個人到「我的 Telegram」保存自己的 Bot Token、選擇 Chat ID、啟用發送後測試。操作步驟見 [我的 Telegram](docs/telegram.md)。
+6. 系統管理員到「Telegram 機器人」設定開通用 bot 並建立告警 bot；之後每個人到「我的 Telegram」按「連接 Telegram」。操作步驟見 [Telegram](docs/telegram.md)。
 
 ## 已串接的資訊來源
 

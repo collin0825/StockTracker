@@ -1,4 +1,5 @@
-"""System alerts → the Telegram bot of every system administrator who wants them.
+"""System alerts → the Telegram of every system administrator who wants them: through the shared alert
+bot once they are connected to it, until then through their own bot (telegram_setup.alert_recipients).
 
 Prometheus decides *what* is wrong (deploy/prometheus/rules.yml); this module only delivers it.
 It runs as a thread inside the scheduler and sends directly instead of through the job queue, and it
@@ -69,14 +70,14 @@ class Notifier:
         self.active={};self.people=[];self.misses=0;self.loaded=False;self.paused={};self.last_sent_at=None;self.last_error=''
 
     def refresh_people(self):
-        from ..telegram import recipients
+        from ..telegram_setup import alert_recipients
         try:
             with transaction() as db:
                 if not self.loaded:
                     row=db.get(AppSetting,STATE_KEY)
                     if row:self.active=dict(row.value.get('active',{}));self.last_sent_at=row.value.get('last_sent_at')
                     self.loaded=True
-                self.people=recipients(db,'system_alerts')
+                self.people=alert_recipients(db)
         except Exception as exc:log.warning('system alerts: recipients unchanged (%s)',type(exc).__name__)
 
     def firing(self,stamp):
@@ -149,18 +150,19 @@ def status(db):
 
 
 def send_test(db,user_id):
-    """A sample in the real format, to the caller's own bot only."""
-    from ..telegram import configuration,ready,send_text
-    config=configuration(db,user_id)
-    if not ready(config,'system_alerts'):raise ValueError('請先啟用自己的 Telegram 並勾選系統告警')
+    """A sample in the real format, the way this administrator receives alerts, to nobody else."""
+    from ..telegram import send_text
+    from ..telegram_setup import alert_route
+    config=alert_route(db,user_id)
+    if not config:raise ValueError('你目前收不到系統告警，請先連接告警 bot')
     text=compose([{'severity':'warning','summary':'這是測試告警，系統目前沒有因此異常','since':now().isoformat()}],[])
     return {'status':'sent','message_id':send_text(config,text)['message_id']}
 
 
 def host_recipients():
     """For the host watchdog, which must be able to reach the phone while no container runs."""
-    from ..telegram import recipients
-    with transaction() as db:return [{'token':c['token'],'chat_id':c['chat_id']} for _,c in recipients(db,'system_alerts')]
+    from ..telegram_setup import alert_recipients
+    with transaction() as db:return [{'token':c['token'],'chat_id':c['chat_id']} for _,c in alert_recipients(db)]
 
 
 if __name__=='__main__':

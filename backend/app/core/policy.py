@@ -35,6 +35,7 @@ _RULES=[
     (R+' '+W,r'auth/(users|events)(/.*)?',('admin',SESSION)),
     # ---- everyone's own Telegram bot; a token must not be able to redirect someone's messages
     (R+' '+W,r'me/telegram(/.*)?',(SESSION,)),
+    (R+' '+W,r'system/telegram(/.*)?',('admin',SESSION)),
     # ---- shell; job rows are filtered by kind in the handlers
     (R,r'system|health/ready|history/policy|jobs(/[^/]+)?|events|ai/quota|wealth/tools',()),
     (W,r'jobs/[^/]+/(retry|cancel)',()),

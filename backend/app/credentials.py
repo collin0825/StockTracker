@@ -15,7 +15,7 @@ def validate_reference(ref):
 
 def cipher():
     key=settings().credential_encryption_key
-    if not key:raise ValueError('請先執行 scripts/configure.py 並重新啟動後端，以設定憑證加密金鑰')
+    if not key:raise ValueError('請先執行 scripts/configure.sh 並重新啟動後端，以設定憑證加密金鑰')
     try:return Fernet(key.encode())
     except (ValueError,TypeError):raise ValueError('憑證加密金鑰格式不正確') from None
 

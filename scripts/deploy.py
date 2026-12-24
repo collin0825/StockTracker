@@ -265,7 +265,7 @@ def watch(host):
         if seen.get('told') and tell(f"【告警解除】\n▸ 系統已恢復運作（中斷自 {seen['since']}）"):seen.pop('told')
         if not seen.get('told'):seen={k:v for k,v in seen.items() if k=='muted_until'}
         cache=HOME/'alerts.json'
-        if not cache.exists() or time.time()-cache.stat().st_mtime>3600:
+        if not cache.exists() or time.time()-cache.stat().st_mtime>900:
             people=host.recipients()
             if people is not None:write_private(cache,json.dumps({'recipients':people}))
     if seen!=before:write_private(path,json.dumps(seen,ensure_ascii=False))

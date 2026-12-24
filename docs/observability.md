@@ -37,19 +37,19 @@ podman compose up -d --build prometheus grafana
 
 ## 送到手機的系統告警
 
-到「我的 Telegram」勾選「系統告警」即可，只有系統管理員有這個選項。每個告警在發生與解除時各送一則；送不出去會每 2 分鐘重試。
+告警由專用的告警 bot 送出，和個人的報告、記帳分開。到「系統管理 → Telegram 機器人」建立並連接，步驟見 [Telegram](telegram.md)；還沒連接的管理員，仍由個人 bot 收到。每個告警在發生與解除時各送一則；送不出去會每 2 分鐘重試。
 
 ```
-Prometheus 規則 ──► scheduler 裡的告警執行緒 ──► 你的 bot
-Podman／網站停止 ──► 這台主機的 launchd 監看程式 ──► 你的 bot
+Prometheus 規則 ──► scheduler 裡的告警執行緒 ──► 告警 bot
+Podman／網站停止 ──► 這台主機的 launchd 監看程式 ──► 告警 bot
 ```
 
 - **容器內**（`backend/app/core/alerts.py`）：每 30 秒讀一次 Prometheus 的告警，**直接**送出，不經過工作佇列，並把收件人記在記憶體，所以資料庫、API 或 worker 壞掉時照樣送得出去。Prometheus 自己沒有回應也會通知。
-- **主機上**（`scripts/deploy.py`）：同一個 5 分鐘計時器檢查 Podman、主要容器與網頁，連續兩次失敗才通知，恢復時再通知一次；部署成功、失敗也會通知。它需要先執行過 `python3 scripts/deploy.py install`，並在系統正常時把收件人存到 `~/.wealth-os/alerts.json`（權限 0600，內含 bot token，和同目錄的 `.env` 一樣要保護）。
+- **主機上**（`scripts/deploy.py`）：同一個 5 分鐘計時器檢查 Podman、主要容器與網頁，連續兩次失敗才通知，恢復時再通知一次；部署成功、失敗也會通知。它需要先執行過 `python3 scripts/deploy.py install`，並在系統正常時每 15 分鐘把收件人存到 `~/.wealth-os/alerts.json`（權限 0600，內含 bot token，和同目錄的 `.env` 一樣要保護）。
 - 計劃性停機前可以先靜音：`python3 ~/.wealth-os/deploy.py mute 8`（小時），`mute 0` 立刻恢復。
 - **這台 Mac 關機、睡眠或斷網時，兩者都送不出來。** 要涵蓋這種情況，需要外部服務定期確認這台機器還活著。
 
-「我的 Telegram」頁下方會顯示目前的告警、上次檢查與上次發送時間，也能發送測試告警。訊息只含服務、佇列與資料來源名稱，不含個人或財務資料。
+「Telegram 機器人」頁下方會顯示目前的告警、上次檢查與上次發送時間，也能發送測試告警。訊息只含服務、佇列與資料來源名稱，不含個人或財務資料。
 
 ### 規則（`deploy/prometheus/rules.yml`）
 
