@@ -6,8 +6,12 @@ at and, when that changed, backs up the database, starts the release by its immu
 sha-tag, checks it, and goes back to the previous images if the check fails. Nothing on the
 internet can reach the host, and GitHub holds no credentials for it.
 
+The same timer is the outermost watchdog: when Podman or the site itself is down, nothing inside
+the containers can say so, and this script sends the Telegram message instead.
+
   deploy.py install [--channel latest|dev] [--interval 300]   set up the state directory and timer
   deploy.py run | status | rollback | sync-env | uninstall
+  deploy.py mute HOURS                                          no messages for a while (0 = on again)
 """
 import argparse
 import contextlib
@@ -133,13 +137,29 @@ class Host:
 
     def compose(self,release,*args,**kw):
         """`release` = {'prefix','tag','compose'}; compose files live next to the private .env."""
-        profile=['--profile','funnel'] if self.running('webhook-gateway') else []
+        profile=[x for service,name in (('webhook-gateway','funnel'),('mcp','mcp-server')) if self.running(service) for x in ('--profile',name)]
         return self.run(self.engine,'compose','-p',self.config['project'],'--project-directory',str(HOME),'-f',str(HOME/release['compose']),'--env-file',str(HOME/'.env'),*profile,*args,
                         env={'IMAGE_PREFIX':release['prefix'],'IMAGE_TAG':release['tag']},**kw)
 
     def running(self,service):
         out=self.run(self.engine,'inspect','--format','{{.State.Running}}',f"{self.config['project']}-{service}-1",check=False)
         return out.returncode==0 and out.stdout.strip()==b'true'
+
+    def answers(self):
+        """'' when the web page reaches the API, else what is wrong."""
+        try:
+            with urllib.request.urlopen(self.config['web_url']+'/api/v1/auth/status',timeout=5) as r:return '' if 'setup_required' in json.load(r) else 'API 回應格式不符'
+        except (OSError,ValueError) as exc:return '網頁或 API 無回應：'+type(exc).__name__
+
+    def problem(self):
+        """For the watchdog: only what the containers cannot report themselves."""
+        if not self.ready():return '容器引擎 Podman 沒有在執行，整個系統停止中'
+        down=[n for n in ('postgres','api','web','scheduler') if not self.running(n)]
+        return '服務沒有在執行：'+'、'.join(down) if down else self.answers()
+
+    def recipients(self):
+        out=self.run(self.engine,'exec',f"{self.config['project']}-api-1",'python','-m','app.core.alerts','recipients',check=False,timeout=60)
+        return json.loads(out.stdout) if out.returncode==0 else None  # None: a release without this command
 
     def current_image(self):
         """What runs now, so the very first deployment can also be undone."""
@@ -187,15 +207,48 @@ class Host:
             if not reason:
                 current=self.current_image() or {}
                 if f"{current.get('prefix')}backend:{current.get('tag')}"!=want:reason='API 仍是舊映像'
-            if not reason:
-                try:
-                    with urllib.request.urlopen(self.config['web_url']+'/api/v1/auth/status',timeout=5) as r:
-                        if 'setup_required' not in json.load(r):reason='API 回應格式不符'
-                except (OSError,ValueError) as exc:reason='網頁或 API 無回應：'+type(exc).__name__
+            reason=reason or self.answers()
             good=0 if reason else good+1
             if good>=2:return
             time.sleep(3)
         raise DeployError('健康檢查未通過：'+reason)
+
+
+# ---------- watchdog ----------
+
+def telegram(person,text):
+    """One message with the administrator's own bot. The URL holds the token, so errors stay unnamed."""
+    request=urllib.request.Request(f"https://api.telegram.org/bot{person['token']}/sendMessage",data=json.dumps({'chat_id':person['chat_id'],'text':text}).encode(),headers={'Content-Type':'application/json'})
+    try:
+        with urllib.request.urlopen(request,timeout=20,context=trust()) as r:return bool(json.load(r).get('ok'))
+    except (OSError,ValueError):return False
+
+
+def tell(text):
+    """True when at least one administrator got it. Recipients are cached because the database may be down."""
+    watch=read_json(HOME/'watch.json',{})
+    if watch.get('muted_until',0)>time.time():return True
+    people=read_json(HOME/'alerts.json',{}).get('recipients',[])
+    delivered=[telegram(p,text) for p in people]
+    if people and not any(delivered):log('Telegram 訊息沒有送出，下次再試')
+    return any(delivered)
+
+
+def watch(host):
+    """Two failed checks in a row (one timer interval apart) → one message; one more when it is back."""
+    path=HOME/'watch.json';seen=read_json(path,{});before=dict(seen);problem=host.problem()
+    if problem:
+        seen['misses']=seen.get('misses',0)+1;seen.setdefault('since',datetime.now().strftime('%m/%d %H:%M'))
+        if seen['misses']>=2 and not seen.get('told') and tell(f"【系統告警】\n▸ 嚴重｜{problem}（自 {seen['since']}）\n由這台主機的監看程式送出"):seen['told']=True;log('已通知：'+problem)
+    else:
+        if seen.get('told') and tell(f"【告警解除】\n▸ 系統已恢復運作（中斷自 {seen['since']}）"):seen.pop('told')
+        if not seen.get('told'):seen={k:v for k,v in seen.items() if k=='muted_until'}
+        cache=HOME/'alerts.json'
+        if not cache.exists() or time.time()-cache.stat().st_mtime>3600:
+            people=host.recipients()
+            if people is not None:write_private(cache,json.dumps({'recipients':people}))
+    if seen!=before:write_private(path,json.dumps(seen,ensure_ascii=False))
+    return problem
 
 
 # ---------- commands ----------
@@ -252,6 +305,8 @@ def note(state,message):
 def cmd_run(args):
     with locked():
         config,state=load();host=Host(config);registry=Registry(config['prefix'])
+        try:watch(host)
+        except Exception as exc:log(f'監看檢查未完成：{type(exc).__name__}')  # must never block a deployment
         if not host.ready():note(state,'容器引擎沒有在執行，等它啟動');return
         current=(state.get('current') or {}).get('revision')
         revision,why=wanted(registry,config['channel'],current)
@@ -260,7 +315,10 @@ def cmd_run(args):
         if not args.force:
             if revision==(state.get('failed') or {}).get('revision'):return
             if revision==state.get('held'):return
-        state.pop('held',None);state.pop('note',None);deploy(config,state,host,registry,revision)
+        state.pop('held',None);state.pop('note',None)
+        try:deploy(config,state,host,registry,revision)
+        except DeployError:tell(f'【部署失敗】\n▸ {tag_of(revision)} 沒有上線；原因在主機的 {HOME}/deploy.log');raise
+        tell(f'【已更新】\n▸ 新版本 {tag_of(revision)} 已上線')
 
 
 def cmd_rollback(args):
@@ -276,6 +334,12 @@ def cmd_rollback(args):
 def cmd_status(args):
     config,state=load()
     print(json.dumps({'home':str(HOME),'channel':config['channel'],**{k:state.get(k) for k in ('current','previous','failed','held')}},indent=1,ensure_ascii=False))
+
+
+def cmd_mute(args):
+    HOME.mkdir(mode=0o700,parents=True,exist_ok=True)
+    seen=read_json(HOME/'watch.json',{});seen['muted_until']=time.time()+args.hours*3600;write_private(HOME/'watch.json',json.dumps(seen))
+    log(f'{args.hours:g} 小時內不送出主機監看訊息' if args.hours else '主機監看訊息已恢復')
 
 
 def cmd_sync_env(args):
@@ -330,6 +394,7 @@ def main():
     install=sub.add_parser('install');install.add_argument('--channel',default='latest',choices=['latest','dev']);install.add_argument('--interval',type=int,default=300);install.add_argument('--env-file',default=default_env);install.set_defaults(fn=cmd_install)
     run=sub.add_parser('run');run.add_argument('--force',action='store_true',help='also retry a version that failed or was rolled back');run.set_defaults(fn=cmd_run)
     env=sub.add_parser('sync-env');env.add_argument('--env-file',help='default: the file used at install');env.set_defaults(fn=cmd_sync_env)
+    mute=sub.add_parser('mute');mute.add_argument('hours',type=float);mute.set_defaults(fn=cmd_mute)
     for name,fn in (('status',cmd_status),('rollback',cmd_rollback),('uninstall',cmd_uninstall)):sub.add_parser(name).set_defaults(fn=fn)
     args=parser.parse_args()
     try:args.fn(args)

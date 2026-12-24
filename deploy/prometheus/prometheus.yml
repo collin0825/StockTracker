@@ -15,4 +15,4 @@ scrape_configs:
       - {targets: ['worker-ledger:9100'], labels: {service: worker-ledger, queue: ledger}}
       - {targets: ['scheduler:9100'], labels: {service: scheduler}}
   - job_name: prometheus
-    static_configs: [{targets: ['localhost:9090']}]
+    static_configs: [{targets: ['localhost:9090'], labels: {service: prometheus}}]

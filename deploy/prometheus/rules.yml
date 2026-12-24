@@ -9,23 +9,53 @@ groups:
         expr: sum(increase(ledger_classification_source_total{source=~"memory_.*"}[1d])) / clamp_min(sum(increase(ledger_classification_source_total[1d])), 1)
       - record: ledger:ai_accuracy:7d
         expr: 1 - sum(increase(ledger_classification_override_total[7d])) / clamp_min(sum(increase(ledger_classification_source_total{source!~"needs_review|rule"}[7d])), 1)
+  # Firing rules are forwarded to the administrators' own Telegram bots by the scheduler
+  # (backend/app/core/alerts.py). critical and warning are sent by default; info only to people who
+  # chose "all". Summaries must not contain personal or financial data.
   - name: wealth-os-alerts
     rules:
-      - alert: ApplePayWebhookSlow
-        expr: route:http_request_duration_seconds:p95_5m{route="/api/v1/webhooks/apple-pay"} > 0.15
-        for: 10m
-        labels: {severity: warning}
-        annotations: {summary: "Apple Pay webhook P95 超過 150ms"}
+      - alert: DatabaseDown
+        expr: wealth_os_database_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "資料庫無法連線，所有功能都會受影響"}
       - alert: TargetDown
         expr: up == 0
-        for: 5m
+        for: 3m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.service }} 服務沒有回應"}
+      - alert: ApiErrors
+        expr: sum(increase(http_requests_total{status=~"5.."}[10m])) > 5
         labels: {severity: warning}
-        annotations: {summary: "{{ $labels.service }} 無法擷取指標"}
+        annotations: {summary: "10 分鐘內網站出現 {{ $value | printf \"%.0f\" }} 次內部錯誤"}
+      - alert: ReportOrNoticeFailed
+        # A gauge read from the database: increase() on the worker counter misses the first failure.
+        expr: jobs_failed_recent{kind=~"report|send_report|budget_alert"} > 0
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.kind }} 工作失敗，報告或通知可能沒有送出"}
+      - alert: JobsFailing
+        expr: jobs_failed_recent{kind!~"report|send_report|budget_alert|source_sync"} > 5
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.kind }} 工作 30 分鐘內失敗 {{ $value }} 次"}
       - alert: QueueBacklog
         expr: jobs_oldest_pending_seconds > 900
         for: 10m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.queue }} 佇列有工作等待超過 15 分鐘"}
+      - alert: ManySourcesFailing
+        expr: count(market_source_sync_status == 0) >= 3
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} 個資料來源同步失敗，報告內容可能不完整"}
+      - alert: LoginFailuresHigh
+        expr: sum(increase(auth_login_total{result!="success"}[15m])) > 20
+        labels: {severity: warning}
+        annotations: {summary: "15 分鐘內登入失敗超過 20 次，可能有人嘗試猜密碼"}
+      - alert: ApplePayWebhookSlow
+        expr: route:http_request_duration_seconds:p95_5m{route="/api/v1/webhooks/apple-pay"} > 0.15
+        for: 10m
+        labels: {severity: info}
+        annotations: {summary: "Apple Pay webhook P95 超過 150ms"}
       - alert: EmbeddingServerFailing
         expr: sum(increase(embedding_errors_total{reason!="not_configured"}[15m])) > 5
         labels: {severity: info}
@@ -34,13 +64,9 @@ groups:
         expr: ledger_transactions{status="needs_review"} > 30
         for: 1h
         labels: {severity: info}
-        annotations: {summary: "待審核交易超過 30 筆"}
+        annotations: {summary: "待審核交易累積過多"}
       - alert: SourceSyncFailing
         expr: market_source_sync_status == 0
         for: 6h
         labels: {severity: info}
         annotations: {summary: "資料來源 {{ $labels.source_id }} 同步失敗"}
-      - alert: LoginFailuresHigh
-        expr: sum(increase(auth_login_total{result!="success"}[15m])) > 20
-        labels: {severity: warning}
-        annotations: {summary: "15 分鐘內登入失敗超過 20 次，可能有人嘗試猜密碼"}

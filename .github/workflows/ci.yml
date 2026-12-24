@@ -72,6 +72,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s scripts/tests
+      - name: Alert rules parse and fire when they should
+        run: |
+          image=$(awk '/^FROM/ {print $2}' deploy/prometheus.Containerfile)
+          docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" -w /rules --entrypoint sh "$image" \
+            -c 'promtool check rules rules.yml && promtool test rules rules.test.yml'
       - run: python3 scripts/configure.py
       - run: docker compose --profile funnel config -q
       - run: docker compose build api web

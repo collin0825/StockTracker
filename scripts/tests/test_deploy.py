@@ -27,6 +27,8 @@ class Registry:
 class Host:
     def __init__(self,broken=(),image=None,up=True):self.calls=[];self.broken=set(broken);self.image=image;self.up=up
     def ready(self):return self.up
+    def problem(self):return ''
+    def recipients(self):return None
     def pull(self,prefix,tag):self.calls.append(('pull',tag))
     def release_compose(self,prefix,tag):return 'image: ${IMAGE_TAG}'
     def compose(self,release,*args):self.calls.append((args[0],release['tag'],*[a for a in args[1:] if a in ('--no-deps',)]))
@@ -136,6 +138,40 @@ class DeployTest(unittest.TestCase):
     def test_timer_never_contains_secrets(self):
         text=json.dumps({str(k):v for k,v in deploy.timer_files({**deploy.DEFAULTS}).items()})
         self.assertIn('deploy.py',text);self.assertNotIn('PASSWORD',text)
+
+
+class WatchTest(unittest.TestCase):
+    """The host sends what no container can: "everything is down"."""
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup)
+        saved=(deploy.HOME,deploy.telegram);self.addCleanup(lambda:(setattr(deploy,'HOME',saved[0]),setattr(deploy,'telegram',saved[1])))
+        deploy.HOME=Path(folder.name);self.sent=[];self.up=True
+        deploy.telegram=lambda person,text:(self.sent.append((person['chat_id'],text)),self.up)[1]
+        self.host=SimpleNamespace(problem=lambda:self.state,recipients=lambda:[{'token':'secret-token','chat_id':'1'}]);self.state=''
+
+    def check(self,problem=''):
+        self.state=problem;out=io.StringIO()
+        with contextlib.redirect_stdout(out):deploy.watch(self.host)
+        self.assertNotIn('secret-token',out.getvalue());return len(self.sent)
+
+    def test_one_message_per_outage_and_one_when_it_is_back(self):
+        self.check();self.assertEqual(stat.S_IMODE((deploy.HOME/'alerts.json').stat().st_mode),0o600)
+        self.assertEqual([self.check('掛了') for _ in range(4)],[0,1,1,1])
+        self.assertIn('掛了',self.sent[0][1]);self.assertEqual([self.check(),self.check()],[2,2]);self.assertIn('已恢復',self.sent[1][1])
+        self.assertEqual([self.check('又掛了') for _ in range(2)],[2,3])
+
+    def test_a_single_blip_is_silent(self):
+        self.check();self.assertEqual([self.check('慢'),self.check(),self.check('慢'),self.check()],[0,0,0,0])
+
+    def test_unsent_message_is_retried(self):
+        self.check();self.up=False;self.check('掛了');self.check('掛了');self.up=True;before=len(self.sent)
+        self.assertEqual(self.check('掛了'),before+1);self.assertEqual(self.check('掛了'),before+1)
+
+    def test_nobody_is_told_before_anyone_set_up_a_bot_or_while_muted(self):
+        self.host.recipients=lambda:None;self.check();self.assertFalse((deploy.HOME/'alerts.json').exists());self.assertEqual([self.check('掛了') for _ in range(3)],[0,0,0])
+        self.host.recipients=lambda:[{'token':'t','chat_id':'1'}];self.check()
+        with contextlib.redirect_stdout(io.StringIO()):deploy.cmd_mute(SimpleNamespace(hours=1.0))
+        self.assertEqual([self.check('掛了') for _ in range(3)],[0,0,0])
 
 
 if __name__=='__main__':unittest.main()
