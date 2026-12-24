@@ -2,12 +2,13 @@
 
 * Browser: `wos_session` cookie (HttpOnly, SameSite=Strict). Only its SHA-256 is stored.
   Unsafe methods must also send `X-Requested-With: wos` (CSRF guard for cookie auth).
-* Scripts / MCP: `Authorization: Bearer wpat_...` personal access token, acting as its owner.
+* Scripts / MCP: `Authorization: Bearer wpat_...` personal access token, acting as its owner
+  but limited to the scopes chosen when it was created.
 * APP_TOKEN (legacy machine token) acts as the system owner, the earliest active admin.
 
-Every user's watchlist, strategies, notes, backtests, paper accounts, alerts, ledger and
-net worth are scoped by `user_id`. Market data, sources, models, schedules and reports are
-shared and only admins may change them (see `POLICY`).
+Two checks protect every request: `core/policy.py` decides which kind of action the caller
+may take, and each handler filters rows by `user_id`. Sources, models, schedules and the
+shared report are visible to admins only.
 """
 import base64
 import hashlib
@@ -21,6 +22,7 @@ from sqlalchemy import select,func,update,delete,text,exists
 from starlette.requests import HTTPConnection
 from ..config import settings
 from ..db import Session,now
+from . import policy
 from .models import User,UserSession,ApiToken,LoginEvent,ROLES
 
 COOKIE='wos_session'
@@ -99,13 +101,20 @@ class Principal:
     display_name:str=''
     session_id:str|None=None
     must_change_password:bool=False
+    # None = everything the role allows; tokens carry an explicit, smaller set.
+    scopes:frozenset|None=None
+
+    def has(self,*needs):
+        held=policy.ROLE_SCOPES.get(self.role,frozenset())
+        if self.scopes is not None:held=held&self.scopes
+        return all(self.via!='token' if x==policy.SESSION else x in held for x in needs)
 
     @property
-    def is_admin(self):return self.role=='admin'
+    def is_admin(self):return self.has('admin')
 
 
-def principal_for(user,via,session_id=None):
-    return Principal(id=user.id,username=user.username,role=user.role,via=via,display_name=user.display_name or user.username,session_id=session_id,must_change_password=user.must_change_password)
+def principal_for(user,via,session_id=None,scopes=None):
+    return Principal(id=user.id,username=user.username,role=user.role,via=via,display_name=user.display_name or user.username,session_id=session_id,must_change_password=user.must_change_password,scopes=scopes)
 
 
 def system_owner(db):
@@ -145,9 +154,8 @@ def token_principal(db,raw):
     user=db.get(User,row.user_id)
     if not user or not user.active:return None
     if not row.last_used_at or stamp-row.last_used_at>SEEN_EVERY:row.last_used_at=stamp;db.commit()
-    principal=principal_for(user,'token')
     # A token cannot be used to finish a forced password change; that needs a browser login.
-    return principal
+    return principal_for(user,'token',scopes=frozenset(row.scopes or ()))
 
 
 def resolve(connection):
@@ -159,41 +167,25 @@ def resolve(connection):
 # ---------- authorization policy ----------
 
 PUBLIC=re.compile(r'^(/api/v1/webhooks/|/metrics$|/health/live$|/api/v1/auth/(status|login)$)')
-# Paths any signed-in user may change; their handlers scope every row to that user.
-MEMBER_WRITE=re.compile('|'.join([
-    r'^/api/v1/auth/(logout|me)(/|$)',
-    r'^/api/v1/ledger/(?!settings$|embeddings/rebuild$)',
-    r'^/api/v1/wealth/',
-    r'^/api/v1/market/rag/ask$',
-    r'^/api/v1/instruments/[^/]+/(watch|history)$',
-    r'^/api/v1/watchlist/',
-    r'^/api/v1/strategies(/|$)',
-    r'^/api/v1/strategy-drafts$',
-    r'^/api/v1/backtests$',
-    r'^/api/v1/paper/',
-    r'^/api/v1/alert-rules(/|$)',
-    r'^/api/v1/monitor/quotes$',
-    r'^/api/v1/notes$',
-    r'^/api/v1/jobs/[^/]+/(retry|cancel)$',
-]))
-ADMIN_READ=re.compile(r'^/api/v1/(settings/telegram|usage|auth/(users|events))(/|$)')
 PASSWORD_CHANGE_ALLOWED=re.compile(r'^/api/v1/auth/')
 
 
 def enforce(principal,method,path,connection=None):
     if principal.must_change_password and not PASSWORD_CHANGE_ALLOWED.match(path):
         raise HTTPException(403,{'code':'password_change_required','message':'請先變更密碼'})
-    if method in SAFE_METHODS:
-        if ADMIN_READ.match(path) and not principal.is_admin:raise HTTPException(403,'僅管理員可查看')
-        return
-    if principal.via=='session' and connection is not None and connection.headers.get(CSRF_HEADER)!='wos':
+    if method not in SAFE_METHODS and principal.via=='session' and connection is not None and connection.headers.get(CSRF_HEADER)!='wos':
         raise HTTPException(403,'缺少 X-Requested-With 標頭')
-    if not principal.is_admin and not MEMBER_WRITE.match(path):raise HTTPException(403,'僅管理員可變更系統設定')
+    needs=policy.required(method,path)
+    if principal.has(*needs):return
+    if principal.via=='token':
+        if policy.SESSION in needs:raise HTTPException(403,'存取權杖不能用於帳號與金鑰管理，請用瀏覽器登入')
+        raise HTTPException(403,'此存取權杖缺少權限：'+'、'.join(x for x in needs if not principal.has(x)))
+    raise HTTPException(403,'僅管理員可查看' if method in SAFE_METHODS else '僅管理員可變更系統設定')
 
 
 def auth(connection:HTTPConnection):
     """Global dependency. WebSockets authenticate inside their handler."""
-    path=connection.url.path
+    path=connection.scope['path']  # the path the router matched, independent of the Host header
     if connection.scope['type']=='websocket' or PUBLIC.match(path) or not path.startswith('/api/'):return None
     principal=resolve(connection)
     if not principal:raise HTTPException(401,'請先登入')
@@ -278,9 +270,9 @@ def set_password(db,user,password,must_change=False):
     user.password_changed_at=now();user.updated_at=now();user.failed_attempts=0;user.locked_until=None
 
 
-def new_api_token(db,user,name,days=None):
+def new_api_token(db,user,name,days=None,scopes=()):
     raw=TOKEN_PREFIX+secrets.token_urlsafe(32)
-    row=ApiToken(user_id=user.id,name=name[:100],token_hash=digest(raw),prefix=raw[:12],expires_at=now()+timedelta(days=days) if days else None)
+    row=ApiToken(user_id=user.id,name=name[:100],scopes=policy.normalize(scopes,user.role),token_hash=digest(raw),prefix=raw[:12],expires_at=now()+timedelta(days=days) if days else None)
     db.add(row);db.flush()
     return raw,row
 
@@ -369,6 +361,8 @@ def delete_user(db,user):
     for sql in statements:removed[sql.split()[2]]=removed.get(sql.split()[2],0)+db.execute(text(sql),p).rowcount
     from ..models import Instrument,WatchItem
     db.execute(update(Instrument).where(Instrument.watched.is_(True),~exists().where(WatchItem.instrument_id==Instrument.id)).values(watched=False))
+    # Cost records stay for the site budget, without saying whose they were.
+    db.execute(text('UPDATE llm_usage SET user_id=NULL WHERE user_id=:u'),p)
     db.execute(delete(UserSession).where(UserSession.user_id==uid));db.execute(delete(ApiToken).where(ApiToken.user_id==uid))
     db.delete(user);db.flush()
     return removed
@@ -383,4 +377,5 @@ def ensure_initial_admin(db):
 
 def user_view(user):
     return {'id':user.id,'username':user.username,'display_name':user.display_name,'role':user.role,'active':user.active,'must_change_password':user.must_change_password,
+            'ai_daily_calls':user.ai_daily_calls,'ai_monthly_usd':user.ai_monthly_usd,
             'locked':bool(user.locked_until and user.locked_until>now()),'locked_until':user.locked_until,'last_login_at':user.last_login_at,'password_changed_at':user.password_changed_at,'created_at':user.created_at}

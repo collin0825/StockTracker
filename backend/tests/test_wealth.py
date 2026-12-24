@@ -121,7 +121,8 @@ def test_metrics_and_webhook_bypass_app_token(db,monkeypatch):
 def test_mcp_tools_are_listed_and_callable(db):
     from app import mcp_server
     with db.begin():setup_book(db)
-    mcp_server.CALLER.set(OWNER)
+    from app.core.policy import SCOPES
+    mcp_server.CALLER.set(mcp_server.Caller(OWNER,frozenset(SCOPES)))
     tools={t.name:t for t in asyncio.run(mcp_server.mcp.list_tools())}
     assert {'net_worth','spending_total','what_if_cut','search_filings','set_category'}<=set(tools)
     assert tools['net_worth'].annotations.readOnlyHint and not tools['set_category'].annotations.readOnlyHint

@@ -14,6 +14,7 @@ from ...data import public,json_value
 from ...models import Instrument,PaperAccount,Position,MarketQuote,Bar
 from ..ledger.models import LedgerAccount,LedgerTransaction,Category
 from .models import Holding,NetWorthSnapshot
+from . import fx
 
 TZ=ZoneInfo('Asia/Taipei')
 D0=Decimal('0')
@@ -48,20 +49,28 @@ def parse_day(value,default):
 def account_balances(db,as_of=None,*,user_id):
     as_of=as_of or today();cutoff=datetime.combine(as_of,time.max,TZ)
     T=LedgerTransaction
-    def sums(column,account_id,opening_date):
-        q=select(T.direction,func.coalesce(func.sum(T.amount),0)).where(T.user_id==user_id,column==account_id,T.occurred_at<=cutoff)
-        if opening_date:q=q.where(T.occurred_at>=datetime.combine(opening_date,time.min,TZ))
-        return dict(db.execute(q.group_by(T.direction)).all())
+    def sums(column,account):
+        """Totals per direction in the account's own currency, plus how many rows had no exchange rate."""
+        q=select(T.direction).where(T.user_id==user_id,column==account.id,T.occurred_at<=cutoff)
+        if account.opening_date:q=q.where(T.occurred_at>=datetime.combine(account.opening_date,time.min,TZ))
+        same=q.add_columns(func.coalesce(func.sum(T.amount),0)).where(T.currency==account.currency).group_by(T.direction)
+        total={k:Decimal(v) for k,v in db.execute(same)};missing=0
+        for tx in db.scalars(q.with_only_columns(T).where(T.currency!=account.currency)):
+            value=tx.amount_twd if account.currency==fx.BASE else fx.convert(db,tx.amount,tx.currency,account.currency,fx.local_day(tx.occurred_at))
+            if value is None:missing+=1
+            else:total[tx.direction]=total.get(tx.direction,D0)+value
+        return total,missing
     rows=[]
     for a in db.scalars(select(LedgerAccount).where(LedgerAccount.user_id==user_id).order_by(LedgerAccount.archived,LedgerAccount.kind,LedgerAccount.name)):
-        own=sums(T.account_id,a.id,a.opening_date);incoming=sums(T.counter_account_id,a.id,a.opening_date)
-        expense,income,transfer_out,transfer_in=(Decimal(own.get('expense',0)),Decimal(own.get('income',0)),Decimal(own.get('transfer',0)),Decimal(incoming.get('transfer',0)))
+        (own,lost_own),(incoming,lost_in)=sums(T.account_id,a),sums(T.counter_account_id,a)
+        expense,income,transfer_out,transfer_in=own.get('expense',D0),own.get('income',D0),own.get('transfer',D0),incoming.get('transfer',D0)
         if a.kind=='credit_card':
             # Positive = amount owed. Spending raises it; refunds and payments lower it.
             balance=Decimal(a.opening_balance)+expense-income-transfer_in+transfer_out
         else:balance=Decimal(a.opening_balance)+income-expense-transfer_out+transfer_in
         unreconciled=db.scalar(select(func.count()).select_from(T).where(T.account_id==a.id,T.is_reconciled.is_(False))) if a.kind=='credit_card' else 0
-        rows.append({**json_value(public(a)),'balance':money(balance),'unreconciled':unreconciled})
+        rate,_=fx.rate(db,a.currency,as_of)
+        rows.append({**json_value(public(a)),'balance':money(balance),'balance_twd':money(balance*rate) if rate is not None else None,'unconverted':lost_own+lost_in,'unreconciled':unreconciled})
     return rows
 
 
@@ -90,13 +99,16 @@ def net_worth(db,as_of=None,*,user_id):
     as_of=as_of or today()
     balances=[x for x in account_balances(db,as_of,user_id=user_id) if not x['archived']]
     holdings=holdings_value(db,as_of,user_id=user_id)
-    cash=sum(Decimal(str(x['balance'])) for x in balances if x['kind'] in ('bank','cash','securities'))
-    liabilities=sum(Decimal(str(x['balance'])) for x in balances if x['kind']=='credit_card')
+    known=[x for x in balances if x['balance_twd'] is not None]
+    cash=sum(Decimal(str(x['balance_twd'])) for x in known if x['kind'] in ('bank','cash','securities'))
+    liabilities=sum(Decimal(str(x['balance_twd'])) for x in known if x['kind']=='credit_card')
     securities=sum(Decimal(str(x['market_value'])) for x in holdings if x['market_value'] is not None)
     missing=[x['code'] for x in holdings if x['market_value'] is None]
     return {'as_of':as_of.isoformat(),'cash':money(cash),'securities':money(securities),'liabilities':money(liabilities),'net_worth':money(cash+securities-liabilities),
             'accounts':balances,'holdings':holdings,'unpriced_holdings':missing,
-            'note':'淨值＝現金與證券戶現金＋實盤持股市值－信用卡未繳餘額；模擬帳戶不計入。'}
+            'fx':fx.used_rates(db,[x['currency'] for x in balances],as_of),
+            'unconverted_accounts':[x['name'] for x in balances if x['balance_twd'] is None or x['unconverted']],
+            'note':'淨值以新台幣計：現金與證券戶現金＋實盤持股市值－信用卡未繳餘額；外幣依台銀牌告中價換算，缺匯率的金額不計入並另外列出。模擬帳戶不計入。'}
 
 
 def save_snapshot(db,day=None,*,user_id):
@@ -104,7 +116,7 @@ def save_snapshot(db,day=None,*,user_id):
     row=db.scalar(select(NetWorthSnapshot).where(NetWorthSnapshot.user_id==user_id,NetWorthSnapshot.day==day))
     if not row:row=NetWorthSnapshot(user_id=user_id,day=day);db.add(row)
     row.cash,row.securities,row.liabilities,row.net_worth=(Decimal(str(value[k])) for k in ('cash','securities','liabilities','net_worth'))
-    row.detail={'accounts':[{k:x[k] for k in ('id','name','kind','balance')} for x in value['accounts']],'holdings':[{k:x[k] for k in ('code','quantity','price','market_value')} for x in value['holdings']]}
+    row.detail={'accounts':[{k:x[k] for k in ('id','name','kind','currency','balance','balance_twd')} for x in value['accounts']],'holdings':[{k:x[k] for k in ('code','quantity','price','market_value')} for x in value['holdings']]}
     row.created_at=now();db.flush()
     return value
 
@@ -150,11 +162,17 @@ def resolve_category(db,name_or_id,*,user_id):
     return sorted(ids)
 
 
+def unconverted_count(db,start,end,*,user_id):
+    """Foreign-currency rows still without a rate; they are missing from every spending total."""
+    lo,hi=bounds(start,end);T=LedgerTransaction
+    return db.scalar(select(func.count()).select_from(T).where(T.user_id==user_id,T.occurred_at>=lo,T.occurred_at<=hi,T.currency!=fx.BASE,T.amount_twd.is_(None)))
+
+
 def spending_summary(db,start=None,end=None,group_by='category',category=None,direction='expense',*,user_id):
     end=parse_day(end,today());start=parse_day(start,end.replace(day=1))
     if start>end:raise ValueError('起始日不可晚於結束日')
     if (end-start).days>1100:raise ValueError('查詢區間最多三年')
-    lo,hi=bounds(start,end);T=LedgerTransaction
+    lo,hi=bounds(start,end);T=LedgerTransaction;amount=func.coalesce(func.sum(fx.twd()),0)
     base=and_(T.user_id==user_id,T.direction==direction,T.occurred_at>=lo,T.occurred_at<=hi)
     if category:
         ids=resolve_category(db,category,user_id=user_id)
@@ -162,20 +180,20 @@ def spending_summary(db,start=None,end=None,group_by='category',category=None,di
         base=and_(base,T.category_id.in_(ids))
     _,paths=category_tree(db,user_id)
     if group_by=='category':
-        rows=db.execute(select(T.category_id,func.sum(T.amount),func.count()).where(base).group_by(T.category_id).order_by(func.sum(T.amount).desc())).all()
+        rows=db.execute(select(T.category_id,amount,func.count()).where(base).group_by(T.category_id).order_by(amount.desc())).all()
         return [{'category_id':cid,'category':paths.get(cid,'未分類'),'amount':money(total),'count':n} for cid,total,n in rows]
     if group_by=='parent':
         by_id,_=category_tree(db,user_id);acc={}
-        for cid,total,n in db.execute(select(T.category_id,func.sum(T.amount),func.count()).where(base).group_by(T.category_id)).all():
+        for cid,total,n in db.execute(select(T.category_id,amount,func.count()).where(base).group_by(T.category_id)).all():
             c=by_id.get(cid);key=(by_id[c.parent_id].name if c and c.parent_id in by_id else c.name if c else '未分類')
             a=acc.setdefault(key,[D0,0]);a[0]+=Decimal(total);a[1]+=n
         return sorted([{'category':k,'amount':money(v[0]),'count':v[1]} for k,v in acc.items()],key=lambda x:-x['amount'])
     if group_by=='merchant':
-        rows=db.execute(select(T.merchant_norm,func.sum(T.amount),func.count()).where(base).group_by(T.merchant_norm).order_by(func.sum(T.amount).desc()).limit(50)).all()
+        rows=db.execute(select(T.merchant_norm,amount,func.count()).where(base).group_by(T.merchant_norm).order_by(amount.desc()).limit(50)).all()
         return [{'merchant':m or '未知','amount':money(total),'count':n} for m,total,n in rows]
     if group_by in ('day','month'):
         bucket=func.to_char(func.timezone('Asia/Taipei',T.occurred_at),'YYYY-MM-DD' if group_by=='day' else 'YYYY-MM')
-        rows=db.execute(select(bucket,func.sum(T.amount),func.count()).where(base).group_by(bucket).order_by(bucket)).all()
+        rows=db.execute(select(bucket,amount,func.count()).where(base).group_by(bucket).order_by(bucket)).all()
         return [{group_by:k,'amount':money(total),'count':n} for k,total,n in rows]
     raise ValueError('group_by 只支援 category、parent、merchant、day、month')
 
@@ -189,7 +207,7 @@ def spending_total(db,start=None,end=None,category=None,*,user_id):
 def budget_status(db,month=None,*,user_id):
     start,end=month_range(month);lo,hi=bounds(start,end);T=LedgerTransaction
     by_id,paths=category_tree(db,user_id)
-    spent=dict(db.execute(select(T.category_id,func.sum(T.amount)).where(T.user_id==user_id,T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi).group_by(T.category_id)).all())
+    spent=dict(db.execute(select(T.category_id,func.coalesce(func.sum(fx.twd()),0)).where(T.user_id==user_id,T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi).group_by(T.category_id)).all())
     elapsed=min((today()-start).days+1,(end-start).days+1) if start<=today() else 0
     days=(end-start).days+1
     out=[]
@@ -211,7 +229,7 @@ def list_transactions(db,start=None,end=None,category=None,merchant=None,status=
     if merchant:q=q.where(or_(T.merchant_raw.ilike('%'+merchant+'%'),T.merchant_norm.ilike('%'+merchant.lower()+'%')))
     if status:q=q.where(T.status==status)
     _,paths=category_tree(db,user_id)
-    return [{'id':x.id,'time':x.occurred_at.astimezone(TZ).strftime('%Y-%m-%d %H:%M'),'merchant':x.merchant_raw,'amount':money(x.amount),'direction':x.direction,'category':paths.get(x.category_id),'status':x.status,'source':x.source}
+    return [{'id':x.id,'time':x.occurred_at.astimezone(TZ).strftime('%Y-%m-%d %H:%M'),'merchant':x.merchant_raw,'amount':money(x.amount),'currency':x.currency,'amount_twd':money(x.amount) if x.currency==fx.BASE else money(x.amount_twd) if x.amount_twd is not None else None,'direction':x.direction,'category':paths.get(x.category_id),'status':x.status,'source':x.source}
             for x in db.scalars(q.order_by(T.occurred_at.desc()).limit(max(1,min(int(limit),500))))]
 
 

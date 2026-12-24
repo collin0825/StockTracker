@@ -1,6 +1,7 @@
 """Login accounts, browser sessions, personal access tokens and the login audit trail (schema core)."""
 from datetime import datetime
-from sqlalchemy import String,Boolean,DateTime,Integer,Text,ForeignKey,Index
+from decimal import Decimal
+from sqlalchemy import String,Boolean,DateTime,Integer,Numeric,Text,ForeignKey,Index,text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped,mapped_column
 from ..db import Base,now
@@ -20,6 +21,9 @@ class User(Base):
     password_hash:Mapped[str]=mapped_column(String(200))
     active:Mapped[bool]=mapped_column(Boolean,default=True)
     must_change_password:Mapped[bool]=mapped_column(Boolean,default=True)
+    # Personal AI limits; NULL = the site default for members, no personal limit for admins (core/quota.py).
+    ai_daily_calls:Mapped[int|None]=mapped_column(Integer,nullable=True)
+    ai_monthly_usd:Mapped[Decimal|None]=mapped_column(Numeric(10,2),nullable=True)
     failed_attempts:Mapped[int]=mapped_column(Integer,default=0)
     locked_until:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
     password_changed_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
@@ -44,7 +48,7 @@ class UserSession(Base):
 
 
 class ApiToken(Base):
-    """Personal access token for scripts and MCP clients; acts as its owner."""
+    """Personal access token for scripts and MCP clients; acts as its owner within `scopes`."""
     __tablename__='api_tokens'
     __table_args__={'schema':SCHEMA}
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
@@ -52,6 +56,7 @@ class ApiToken(Base):
     name:Mapped[str]=mapped_column(String(100))
     token_hash:Mapped[str]=mapped_column(String(64),unique=True)
     prefix:Mapped[str]=mapped_column(String(16))
+    scopes:Mapped[list]=mapped_column(JSONB,default=list,server_default=text("'[]'::jsonb"))
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
     last_used_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
     expires_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)

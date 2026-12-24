@@ -8,6 +8,7 @@ from ...workflows import enqueue
 from .models import LedgerTransaction,LedgerAccount,Category
 from .normalize import parse_amount,normalize_merchant
 from .dedupe import fingerprint,find_duplicate
+from ..wealth import fx
 
 DEFAULT_CATEGORIES=[
     ('餐飲',None,'expense',None,''),('外食','餐飲','expense',None,'餐廳、便當、外送'),('飲料咖啡','餐飲','expense',None,'手搖飲、咖啡'),('生鮮雜貨','餐飲','expense',None,'超市、量販、超商食品'),
@@ -41,7 +42,10 @@ def match_account(db,user_id,card_label):
 
 def ingest(db,payload,source='applepay',*,user_id,enqueue_job=True):
     """Insert one transaction unless it duplicates a recent one. Never calls a model."""
-    amount,currency,negative=parse_amount(payload['amount'])
+    card=str(payload.get('card') or '').strip()[:100]
+    account_id=payload.get('account_id') or match_account(db,user_id,card)
+    account=db.get(LedgerAccount,account_id) if account_id else None
+    amount,currency,negative=parse_amount(payload['amount'],payload.get('currency') or (account.currency if account else fx.BASE))
     merchant_raw=str(payload.get('merchant') or payload.get('name') or '').strip()[:500]
     if not merchant_raw:raise ValueError('缺少商家名稱')
     direction=payload.get('direction') or ('income' if negative else 'expense')
@@ -49,16 +53,16 @@ def ingest(db,payload,source='applepay',*,user_id,enqueue_job=True):
     if occurred.tzinfo is None:raise ValueError('交易時間必須帶時區')
     occurred=occurred.astimezone(timezone.utc)
     if occurred>now().replace(microsecond=0)+timedelta(minutes=10):raise ValueError('交易時間不可晚於現在')
-    card=str(payload.get('card') or '').strip()[:100]
     norm=normalize_merchant(merchant_raw)
     digest=fingerprint(user_id,amount,norm,card,direction)
     client_ref=(str(payload.get('client_id') or '').strip()[:64]) or None
     duplicate=find_duplicate(db,user_id,digest,occurred,client_ref)
     if duplicate:return duplicate,True
-    tx=LedgerTransaction(user_id=user_id,account_id=payload.get('account_id') or match_account(db,user_id,card),occurred_at=occurred,amount=amount,direction=direction,currency=currency,
+    tx=LedgerTransaction(user_id=user_id,account_id=account_id,occurred_at=occurred,amount=amount,direction=direction,currency=currency,
+        amount_twd=None if currency==fx.BASE else fx.convert(db,amount,currency,fx.BASE,fx.local_day(occurred)),
         merchant_raw=merchant_raw,merchant_norm=norm,card_label=card,note=str(payload.get('note') or '')[:500],source=source,status='pending',
         category_id=payload.get('category_id'),dedupe_hash=digest,client_ref=client_ref,
-        raw_payload={k:(v.isoformat() if isinstance(v,datetime) else str(v) if isinstance(v,Decimal) else v) for k,v in payload.items() if k in ('amount','merchant','name','card','occurred_at','client_id','note','direction')})
+        raw_payload={k:(v.isoformat() if isinstance(v,datetime) else str(v) if isinstance(v,Decimal) else v) for k,v in payload.items() if k in ('amount','merchant','name','card','occurred_at','client_id','note','direction','currency') and v is not None})
     if tx.category_id:tx.status='classified';tx.classify_source='user'
     db.add(tx);db.flush()
     if enqueue_job and tx.status=='pending':enqueue(db,'ledger_classify',{'transaction_id':tx.id,'user_id':user_id},queue='ledger',priority=20)

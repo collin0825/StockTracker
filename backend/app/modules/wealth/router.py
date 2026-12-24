@@ -9,6 +9,7 @@ from ...data import public,json_value
 from ...models import Instrument
 from ...workflows import enqueue
 from ...core.auth import current_user
+from ...core import quota
 from ..ledger import settings as ledger_settings
 from ..ledger.models import LedgerAccount
 from ..market import rag
@@ -29,7 +30,7 @@ def overview(days:int=Query(180,ge=7,le=1100),user=Depends(current_user),db=Depe
     worth=queries.net_worth(db,user_id=u)
     return {**worth,'series':queries.net_worth_series(db,days,user_id=u),'month':{'start':start.isoformat(),'end':end.isoformat(),
             'spending':queries.spending_total(db,start,end,user_id=u)['amount'],'income':sum(x['amount'] for x in queries.spending_summary(db,start,end,'category',direction='income',user_id=u)),
-            'by_parent':queries.spending_summary(db,start,end,'parent',user_id=u)},'budgets':queries.budget_status(db,user_id=u),'review':review_counts(db,u),'paper_accounts':queries.paper_portfolio(db,u)}
+            'by_parent':queries.spending_summary(db,start,end,'parent',user_id=u),'unconverted':queries.unconverted_count(db,start,end,user_id=u)},'budgets':queries.budget_status(db,user_id=u),'review':review_counts(db,u),'paper_accounts':queries.paper_portfolio(db,u)}
 
 
 @router.post('/snapshots',status_code=201)
@@ -86,6 +87,7 @@ class AskInput(Strict):question:str=Field(min_length=2,max_length=500)
 @router.post('/ask',status_code=202)
 def ask(data:AskInput,user=Depends(current_user),db=Depends(get_db)):
     if not ledger_settings.route_dict(ledger_settings.load(db).advisor_route):raise HTTPException(409,'尚未設定 AI 財務顧問的模型路由；可先用 MCP 讓 Claude 呼叫同一組查詢工具')
+    quota.ensure(db,user.id)
     row=AdvisorQuestion(user_id=user.id,question=data.question);db.add(row);db.flush()
     job=enqueue(db,'wealth_ask',{'question_id':row.id,'user_id':user.id},queue='ledger',priority=30)
     db.commit();return {'question_id':row.id,'job_id':job.id,'status':job.status}
@@ -134,5 +136,6 @@ class RagAsk(Strict):
 @market_router.post('/ask',status_code=202)
 def rag_ask(data:RagAsk,user=Depends(current_user),db=Depends(get_db)):
     iid=queries.find_instrument(db,data.symbol).id if data.symbol else None
+    quota.ensure(db,user.id)
     job=enqueue(db,'rag_ask',{'question':data.question,'instrument_id':iid,'user_id':user.id},queue='ledger',priority=30)
     db.commit();return public(job)

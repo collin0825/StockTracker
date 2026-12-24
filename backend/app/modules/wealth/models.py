@@ -39,6 +39,17 @@ class NetWorthSnapshot(Base):
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
 
 
+class FxRate(Base):
+    """TWD per unit of a foreign currency, one row per day (modules/wealth/fx.py). Shared by all users."""
+    __tablename__='fx_rates'
+    __table_args__={'schema':SCHEMA}
+    currency:Mapped[str]=mapped_column(String(3),primary_key=True)
+    day:Mapped[date]=mapped_column(Date,primary_key=True)
+    rate:Mapped[Decimal]=mapped_column(Numeric(18,8))
+    source:Mapped[str]=mapped_column(String(40))
+    fetched_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
 class AdvisorQuestion(Base):
     __tablename__='advisor_questions'
     __table_args__={'schema':SCHEMA}

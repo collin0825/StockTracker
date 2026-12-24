@@ -32,6 +32,7 @@ from .manual_refresh import start_refresh,status as refresh_status
 from .research_context import overview_context,ordered_watchlist,set_watch,watch_ids,with_watch
 from .core.auth import auth,current_user,require_admin,token_principal,resolve as resolve_principal
 from .core.auth_router import router as auth_router
+from .core import policy,quota
 from .history import plan_instrument,settings_state as history_settings
 from .credentials import save_secret
 from .telegram import configuration as telegram_configuration,public_configuration,update_configuration,check_connection,send_test,discover_chats
@@ -169,7 +170,7 @@ async def market_socket(socket:WebSocket):
         principal=resolve_principal(socket)
         if not principal and request.get('token'):
             with Session() as db:principal=token_principal(db,str(request.get('token')))
-        if not principal or principal.must_change_password:await socket.close(code=1008);return
+        if not principal or principal.must_change_password or not principal.has('research:read'):await socket.close(code=1008);return
         iid=str(request.get('instrument_id',''))[:40]
         for _ in range(1200):
             with Session() as db:state=quote_state(db,iid)
@@ -186,20 +187,31 @@ def ready(db=Depends(get_db)):
 
 @app.get('/api/v1/dashboard')
 def dashboard(user=Depends(current_user),db=Depends(get_db)):
-    return json_value({**overview_context(db,user.id),'quality':quality(db),'instruments':db.scalar(select(func.count()).select_from(Instrument).where(Instrument.market!='DEMO')),'bars':db.scalar(select(func.count()).select_from(Bar).where(~Bar.instrument_id.like('DEMO:%'))),'jobs':[public(x) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(8))],'events':[public(x) for x in db.scalars(select(Event).order_by(Event.first_seen_at.desc()).limit(6))],'reports':[public(x) for x in db.scalars(select(Report).order_by(Report.created_at.desc()).limit(2))],'candidates':screener(db,instrument_ids=watch_ids(db,user.id))})
+    return json_value({**overview_context(db,user.id),'quality':quality(db),'instruments':db.scalar(select(func.count()).select_from(Instrument).where(Instrument.market!='DEMO')),'bars':db.scalar(select(func.count()).select_from(Bar).where(~Bar.instrument_id.like('DEMO:%'))),'jobs':[public(x) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(8))],'events':[public(x) for x in db.scalars(select(Event).order_by(Event.first_seen_at.desc()).limit(6))],# The shared report embeds the system owner's watchlist, so only admins receive it.
+        'reports':[public(x) for x in db.scalars(select(Report).order_by(Report.created_at.desc()).limit(2))] if user.is_admin else [],'candidates':screener(db,instrument_ids=watch_ids(db,user.id))})
 
 
 def visible_jobs(user):
-    """Admins see the whole queue; members only jobs they started."""
-    q=select(Job)
+    """Admins see the whole queue; members only jobs they started; tokens only modules they may read."""
+    q=select(Job);hidden=policy.hidden_job_kinds(user)
+    if hidden:q=q.where(Job.kind.not_in(hidden))
     return q if user.is_admin else q.where(Job.payload['user_id'].astext==user.id)
 
 
-def own_job(db,jid,user,lock=False):
+def own_job(db,jid,user,change=False):
     q=select(Job).where(Job.id==jid)
-    row=db.scalar(q.with_for_update() if lock else q)
-    if not row or not (user.is_admin or (row.payload or {}).get('user_id')==user.id):raise HTTPException(404,'找不到工作')
+    row=db.scalar(q.with_for_update() if change else q)
+    mine=row and (user.is_admin or (row.payload or {}).get('user_id')==user.id)
+    # A history backfill is shared market data: whoever asks for the same stock follows the same job.
+    if row and not mine and not change and row.kind=='history_complete':mine=True
+    if not mine or not user.has(policy.job_module(row.kind)+(':write' if change else ':read')):raise HTTPException(404,'找不到工作')
     return row
+
+
+def job_view(row,user):
+    data=public(row)
+    if not user.is_admin and (row.payload or {}).get('user_id')!=user.id:data['payload']={k:v for k,v in row.payload.items() if k!='user_id'}
+    return data
 
 
 @app.post('/api/v1/research/refresh',status_code=202)
@@ -260,11 +272,12 @@ def instrument_research(iid:str,timeframe:Literal['day','week','month','year']='
 
 
 @app.post('/api/v1/instruments/{iid}/history',status_code=202)
-def instrument_history(iid:str,data:HistoryRequest,db=Depends(get_db)):
-    plan=plan_instrument(db,iid,data.months)
+def instrument_history(iid:str,data:HistoryRequest,user=Depends(current_user),db=Depends(get_db)):
     active=db.scalar(select(Job).where(Job.kind=='history_complete',Job.status.in_(['pending','running']),Job.payload['instrument_id'].astext==iid).limit(1))
-    if active:return public(active)
-    job=enqueue(db,'history_complete',{**plan,'dependencies':plan['jobs']},queue='research',priority=40)
+    if active:return job_view(active,user)
+    quota.ensure_history(db,user)
+    plan=plan_instrument(db,iid,data.months)
+    job=enqueue(db,'history_complete',{**plan,'dependencies':plan['jobs'],'user_id':user.id},queue='research',priority=40)
     db.commit()
     return public(job)
 
@@ -516,7 +529,11 @@ def source_sync(sid:str,db=Depends(get_db)):
 
 
 @app.get('/api/v1/llm/providers')
-def providers(db=Depends(get_db)):return json_value([{**public(x),'base_url':effective_endpoint(x.kind,x.base_url),'endpoint_from_env':x.kind=='ollama' and bool(settings().ollama_base_url.strip()),'key_configured':not x.key_ref or bool(api_key(x.key_ref))} for x in db.scalars(select(Provider).order_by(Provider.kind,Provider.name))])
+def providers(user=Depends(current_user),db=Depends(get_db)):
+    rows=db.scalars(select(Provider).order_by(Provider.kind,Provider.name))
+    # Members only pick a model for a strategy draft; endpoints, key references and prices stay with admins.
+    if not user.is_admin:return [{k:getattr(x,k) for k in ('id','name','kind','model','enabled','is_free')} for x in rows if x.enabled]
+    return json_value([{**public(x),'base_url':effective_endpoint(x.kind,x.base_url),'endpoint_from_env':x.kind=='ollama' and bool(settings().ollama_base_url.strip()),'key_configured':not x.key_ref or bool(api_key(x.key_ref))} for x in rows])
 
 
 @app.post('/api/v1/llm/models')
@@ -570,18 +587,33 @@ def budget(data:BudgetInput,db=Depends(get_db)):
     return json_value(public(row))
 
 
+@app.get('/api/v1/ai/quota')
+def ai_quota(user=Depends(current_user),db=Depends(get_db)):
+    from .core.models import User
+    return json_value(quota.status(db,db.get(User,user.id)))
+
+
+@app.get('/api/v1/settings/ai-quota')
+def ai_quota_defaults(db=Depends(get_db)):return json_value(quota.load(db).model_dump())
+
+
+@app.put('/api/v1/settings/ai-quota')
+def ai_quota_update(data:quota.QuotaSettings,db=Depends(get_db)):
+    quota.save(db,data);db.commit();return json_value(data.model_dump())
+
+
 @app.get('/api/v1/jobs')
 def jobs(user=Depends(current_user),db=Depends(get_db)):return json_value([public(x) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(60))])
 
 
 @app.get('/api/v1/jobs/{jid}')
 def job(jid:str,user=Depends(current_user),db=Depends(get_db)):
-    return json_value(public(own_job(db,jid,user)))
+    return json_value(job_view(own_job(db,jid,user),user))
 
 
 @app.post('/api/v1/jobs/{jid}/retry')
 def retry(jid:str,user=Depends(current_user),db=Depends(get_db)):
-    row=own_job(db,jid,user,lock=True)
+    row=own_job(db,jid,user,change=True)
     if row.status not in ('failed','expired'):raise ValueError('只能重跑已失敗或過期的工作')
     if row.kind=='send_report':raise ValueError('通知可能已交付，請先核對交付紀錄')
     row.status='pending'
@@ -594,7 +626,7 @@ def retry(jid:str,user=Depends(current_user),db=Depends(get_db)):
 
 @app.post('/api/v1/jobs/{jid}/cancel')
 def cancel(jid:str,user=Depends(current_user),db=Depends(get_db)):
-    row=own_job(db,jid,user,lock=True)
+    row=own_job(db,jid,user,change=True)
     if row.status!='pending':raise ValueError('只能取消尚未開始的工作')
     row.status='cancelled'
     db.commit()

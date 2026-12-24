@@ -153,3 +153,7 @@ code.secret{display:inline-block;word-break:break-all;font-size:12px;background:
 .input-row{display:flex;gap:6px;align-items:center}.input-row>input{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
 .login-code{font-size:11px;background:var(--surface-raised);border:1px solid var(--border);border-radius:6px;padding:10px 12px;white-space:pre-wrap;word-break:break-all}
 .login-card h1{font-size:20px}.login-card .button.ghost{margin-top:14px}
+
+.scope-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:9px}
+.nowrap{white-space:nowrap}
+td .role-select{min-width:112px;padding-left:9px;padding-right:4px}

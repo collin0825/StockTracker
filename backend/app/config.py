@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     metrics_port: int = 0
     mcp_token: str = ''
     mcp_port: int = 8090
+    # Drop every write tool whatever the token allows; extra Host headers to accept (comma separated,
+    # e.g. a Tailscale name). Loopback names are always accepted.
+    mcp_read_only: bool = False
+    mcp_allowed_hosts: str = ''
     # Login (docs/auth.md). The initial admin is created once, only while no account exists.
     initial_admin_username: str = 'admin'
     initial_admin_password: str = ''

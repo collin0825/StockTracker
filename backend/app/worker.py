@@ -7,6 +7,7 @@ from .db import transaction,now
 from .models import Job,Source,Agent
 from .workflows import handle_job,send_outbox
 from .connectors import SourceRateLimited
+from .core.quota import acting_for
 
 log=logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ def run_one(queue):
     try:
         with transaction() as db:
             job=db.get(Job,jid)
-            result=handle_job(db,job)
+            with acting_for(job.payload.get('user_id')):result=handle_job(db,job)
             job.status='running' if result.get('delivery_pending') else 'succeeded'
             job.result=result
             job.updated_at=now()

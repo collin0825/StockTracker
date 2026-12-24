@@ -1,10 +1,13 @@
 import React,{useState} from 'react'
-import {Leaf,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Lock,Unlock} from 'lucide-react'
+import {Leaf,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Unlock} from 'lucide-react'
 import {api,post,patch,del,dateTime} from './api'
 import {Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
 
 const ROLE={admin:'管理員',member:'一般使用者'}
 const EVENT={login:'登入',logout:'登出',password_change:'變更密碼',password_reset:'管理員重設密碼',user_created:'建立帳號',user_updated:'更新帳號',user_deleted:'刪除帳號',token_created:'建立存取權杖'}
+const SCOPE={'research:read':'台股研究：讀取','research:write':'台股研究：修改','ledger:read':'記帳：讀取','ledger:write':'記帳：新增與修改','wealth:read':'淨值與持股：讀取','wealth:write':'淨值與持股：修改','ai:use':'使用 AI（消耗額度）',admin:'管理共用系統設定'}
+// Short form for the token list: one line per area.
+const scopeSummary=list=>[...[['research','台股研究'],['ledger','記帳'],['wealth','淨值']].flatMap(([k,n])=>list.includes(k+':write')?[n+' 讀寫']:list.includes(k+':read')?[n+' 唯讀']:[]),...(list.includes('ai:use')?['使用 AI']:[]),...(list.includes('admin')?['系統設定']:[])]
 const REASON={bad_password:'密碼錯誤',bad_password_locked:'密碼錯誤，已鎖定',locked:'帳號鎖定中',unknown_user:'帳號不存在',inactive:'帳號已停用',ip_throttled:'來源 IP 嘗試過多',bad_current:'目前密碼錯誤'}
 const device=ua=>{if(!ua)return '未知裝置';const os=/iPhone|iPad/.test(ua)?'iOS':/Android/.test(ua)?'Android':/Mac OS/.test(ua)?'macOS':/Windows/.test(ua)?'Windows':/Linux/.test(ua)?'Linux':'其他';const b=/Edg\//.test(ua)?'Edge':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':/Firefox\//.test(ua)?'Firefox':/curl|python|httpx/i.test(ua)?'程式':'瀏覽器';return b+' · '+os}
 function strongEnough(p,u){return p.length>=10&&!(u&&u.length>=3&&p.toLowerCase().includes(u.toLowerCase()))&&new Set(p).size>=4}
@@ -75,13 +78,17 @@ function Sessions({act,refresh}){
 }
 
 function Tokens({act,refresh}){
- const [n,setN]=useState(0),[form,setForm]=useState({name:'',expires_days:90}),[created,setCreated]=useState(null)
+ const [n,setN]=useState(0),[form,setForm]=useState({name:'',expires_days:90,scopes:null}),[created,setCreated]=useState(null)
+ const {data:available}=useLoad('/auth/me/tokens/scopes')
+ // Read-only until the user ticks more.
+ const chosen=form.scopes||(available||[]).filter(x=>x.read_only).map(x=>x.id)
+ const toggle=(id,on)=>setForm({...form,scopes:on?[...chosen,id]:chosen.filter(x=>x!==id)})
  const {data,error}=useLoad('/auth/me/tokens',refresh+n)
- async function create(e){e.preventDefault();const r=await act(()=>post('/auth/me/tokens',{name:form.name,expires_days:form.expires_days?Number(form.expires_days):null}),'已建立存取權杖');setCreated(r);setForm({name:'',expires_days:90});setN(x=>x+1)}
- return <><Notice>存取權杖讓 MCP（Claude Code／Desktop）或腳本以<strong>你的帳號</strong>存取資料：<code>Authorization: Bearer wpat_…</code>。權杖只在建立時顯示一次，資料庫只保存雜湊；不用時請撤銷。</Notice>
-  <div className="two-columns"><Panel title="建立存取權杖"><form className="form-stack" onSubmit={create}><Field label="用途名稱"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="例如 Claude Code" required maxLength={100}/></Field><Field label="有效天數" hint="留空代表不過期（不建議）"><input type="number" min="1" max="730" value={form.expires_days} onChange={e=>setForm({...form,expires_days:e.target.value})}/></Field><Button type="submit"><KeyRound size={14}/>建立</Button></form>
+ async function create(e){e.preventDefault();const r=await act(()=>post('/auth/me/tokens',{name:form.name,scopes:chosen,expires_days:form.expires_days?Number(form.expires_days):null}),'已建立存取權杖');setCreated(r);setForm({name:'',expires_days:90,scopes:null});setN(x=>x+1)}
+ return <><Notice>存取權杖讓 MCP（Claude Code／Desktop）或腳本以<strong>你的帳號</strong>存取資料，但只能做勾選的事：<code>Authorization: Bearer wpat_…</code>。權杖不能用來管理帳號、金鑰或其他權杖，而且只在建立時顯示一次；不用時請撤銷。</Notice>
+  <div className="two-columns"><Panel title="建立存取權杖"><form className="form-stack" onSubmit={create}><Field label="用途名稱"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="例如 Claude Code" required maxLength={100}/></Field><Field label="有效天數" hint="留空代表不過期（不建議）"><input type="number" min="1" max="730" value={form.expires_days} onChange={e=>setForm({...form,expires_days:e.target.value})}/></Field><Field label="權限" hint="預設唯讀。勾選「修改」會自動包含同一項的讀取。"/><div className="scope-list">{(available||[]).map(x=><Check key={x.id} checked={chosen.includes(x.id)} onChange={e=>toggle(x.id,e.target.checked)}><span title={x.description}>{SCOPE[x.id]||x.id}</span></Check>)}</div>{chosen.includes('admin')&&<Notice>這個權杖可以變更全站設定。除非腳本真的需要，否則不要勾選。</Notice>}<Button type="submit" disabled={!chosen.length}><KeyRound size={14}/>建立</Button></form>
    {created&&<div className="padded"><Notice><strong>請立即複製，關閉後無法再查看：</strong><br/><code className="secret">{created.token}</code></Notice><Button secondary onClick={()=>navigator.clipboard?.writeText(created.token)}><Copy size={14}/>複製</Button></div>}</Panel>
-   <Panel title="已建立的權杖"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'名稱',render:x=><span>{x.name}<small className="block muted">{x.prefix}…</small></span>},{label:'最近使用',render:x=>x.last_used_at?dateTime(x.last_used_at):'未使用'},{label:'到期',render:x=>x.expires_at?dateTime(x.expires_at):'不過期'},{label:'',render:x=>x.revoked?<Badge>已撤銷</Badge>:<Button ghost onClick={()=>act(()=>del('/auth/me/tokens/'+x.id),'已撤銷權杖').then(()=>setN(y=>y+1)).catch(()=>{})}>撤銷</Button>}]}/></Panel></div></>
+   <Panel title="已建立的權杖"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'名稱',render:x=><span>{x.name}<small className="block muted">{x.prefix}…</small>{scopeSummary(x.scopes||[]).map(s=><small key={s} className="block nowrap">{s}</small>)}</span>},{label:'最近使用',render:x=>x.last_used_at?dateTime(x.last_used_at):'未使用'},{label:'到期',render:x=>x.expires_at?dateTime(x.expires_at):'不過期'},{label:'',render:x=>x.revoked?<Badge>已撤銷</Badge>:<Button ghost onClick={()=>act(()=>del('/auth/me/tokens/'+x.id),'已撤銷權杖').then(()=>setN(y=>y+1)).catch(()=>{})}>撤銷</Button>}]}/></Panel></div></>
 }
 
 function Events({path,refresh,showUser}){
@@ -92,26 +99,46 @@ function Events({path,refresh,showUser}){
 }
 
 export function Users(props){
- const [n,setN]=useState(0),[tab,setTab]=useState('users'),[create,setCreate]=useState(false),[reset,setReset]=useState(null),[remove,setRemove]=useState(null)
+ const [n,setN]=useState(0),[tab,setTab]=useState('users'),[create,setCreate]=useState(false),[reset,setReset]=useState(null),[remove,setRemove]=useState(null),[limit,setLimit]=useState(null)
  const {data,error}=useLoad('/auth/users',props.refresh+n)
  const reload=()=>setN(x=>x+1)
  const change=(u,body,msg)=>props.act(()=>patch('/auth/users/'+u.id,body),msg).then(reload).catch(()=>{})
  const admins=(data||[]).filter(x=>x.role==='admin'&&x.active).length
- return <><div className="page-heading"><div><div className="eyebrow">USERS & ACCESS</div><h1>使用者管理</h1><p>建立家人或其他使用者的帳號。每個帳號的自選股、策略、回測、模擬帳戶、記帳與淨值各自獨立；資料來源、模型、排程與報告由管理員共用管理。</p></div><div className="heading-actions"><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></div></div>
+ return <><div className="page-heading"><div><div className="eyebrow">USERS & ACCESS</div><h1>使用者管理</h1><p>建立家人或其他使用者的帳號。每個帳號的自選股、策略、回測、模擬帳戶、記帳與淨值各自獨立；資料來源、模型、排程與報告只有管理員看得到。</p></div><div className="heading-actions"><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></div></div>
   <div className="stats-row"><Stat label="帳號數" value={data?.length??'—'}/><Stat label="啟用中的管理員" value={admins}/><Stat label="已鎖定" value={(data||[]).filter(x=>x.locked).length}/><Stat label="待變更密碼" value={(data||[]).filter(x=>x.must_change_password).length}/></div>
-  <Tabs tab={tab} setTab={setTab} items={[['users','帳號'],['events','全部登入紀錄']]}/>
+  <Tabs tab={tab} setTab={setTab} items={[['users','帳號'],['quota','AI 額度預設值'],['events','全部登入紀錄']]}/>
   {tab==='users'&&<Panel title="帳號"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[
    {label:'使用者',render:x=><div className="source-name"><span className="source-icon"><ShieldCheck size={16}/></span><div><strong>{x.display_name||x.username}</strong><small>{x.username}{x.id===props.me?.id?' · 你':''}</small></div></div>},
-   {label:'角色',render:x=><select value={x.role} disabled={x.id===props.me?.id} onChange={e=>change(x,{role:e.target.value},'角色已更新')}><option value="member">一般使用者</option><option value="admin">管理員</option></select>},
+   {label:'角色',render:x=><select className="role-select" value={x.role} disabled={x.id===props.me?.id} onChange={e=>change(x,{role:e.target.value},'角色已更新')}><option value="member">一般使用者</option><option value="admin">管理員</option></select>},
    {label:'狀態',render:x=><span>{x.active?<Badge status="ok">啟用</Badge>:<Badge>停用</Badge>} {x.locked&&<Badge status="failed">鎖定中</Badge>} {x.must_change_password&&<Badge>待改密碼</Badge>}</span>},
-   {label:'上次登入',render:x=>x.last_login_at?dateTime(x.last_login_at):'從未登入'},{label:'登入中裝置',key:'active_sessions'},
+   {label:'上次登入',render:x=>x.last_login_at?dateTime(x.last_login_at):'從未登入'},{label:'裝置',key:'active_sessions'},
+   {label:'AI 用量',render:x=><button className="text-button" title="過去 24 小時的互動呼叫／本月付費金額，點一下調整上限" onClick={()=>setLimit(x)}><span className="nowrap">{x.ai_quota.daily_calls.used}／{x.ai_quota.daily_calls.limit??'不限'} 次<small className="block">US${Number(x.ai_quota.monthly_usd.used).toFixed(2)}／{x.ai_quota.monthly_usd.limit==null?'不限':Number(x.ai_quota.monthly_usd.limit).toFixed(2)}</small></span></button>},
    {label:'操作',render:x=><div className="row-actions">{x.locked&&<Button ghost onClick={()=>change(x,{unlock:true},'已解除鎖定')}><Unlock size={14}/>解鎖</Button>}
-    {x.id!==props.me?.id&&<><Button ghost onClick={()=>setReset(x)}><KeyRound size={14}/>重設密碼</Button><Button ghost onClick={()=>change(x,{active:!x.active},x.active?'已停用並登出':'已啟用')}>{x.active?<><Lock size={14}/>停用</>:<><Unlock size={14}/>啟用</>}</Button><Button ghost onClick={()=>setRemove(x)}><Trash2 size={14}/>刪除</Button></>}</div>}]}/></Panel>}
+    {x.id!==props.me?.id&&<><Button ghost onClick={()=>setReset(x)}>重設密碼</Button><Button ghost onClick={()=>change(x,{active:!x.active},x.active?'已停用並登出':'已啟用')}>{x.active?'停用':'啟用'}</Button><Button ghost onClick={()=>setRemove(x)}>刪除</Button></>}</div>}]}/></Panel>}
+  {tab==='quota'&&<QuotaDefaults act={props.act} onSaved={reload}/>}
+  {limit&&<PersonalQuota user={limit} act={props.act} onClose={()=>{setLimit(null);reload()}}/>}
   {tab==='events'&&<Events path="/auth/events" refresh={props.refresh+n} showUser/>}
   {create&&<CreateUser act={props.act} onClose={()=>{setCreate(false);reload()}}/>}
   {reset&&<ResetPassword user={reset} act={props.act} onClose={()=>{setReset(null);reload()}}/>}
   {remove&&<DeleteUser user={remove} act={props.act} onClose={()=>{setRemove(null);reload()}}/>}
  </>
+}
+
+function QuotaDefaults({act,onSaved}){
+ const {data,setData}=useLoad('/settings/ai-quota')
+ if(!data)return null
+ const field=(key,label,hint,step='1')=><Field label={label} hint={hint}><input type="number" min="0" step={step} required value={data[key]} onChange={e=>setData({...data,[key]:e.target.value})}/></Field>
+ return <Panel title="一般使用者的 AI 額度預設值" description="避免一個人用完全站的模型配額。管理員預設不限；個別帳號可在帳號清單點額度另外設定。"><form className="form-stack" onSubmit={e=>{e.preventDefault();act(()=>api('/settings/ai-quota',{method:'PUT',body:JSON.stringify({member_daily_calls:Number(data.member_daily_calls),member_classify_calls:Number(data.member_classify_calls),member_monthly_usd:String(data.member_monthly_usd)})}),'已更新 AI 額度預設值').then(onSaved).catch(()=>{})}}>
+  <div className="form-grid">{field('member_daily_calls','每人 24 小時互動呼叫','顧問、財報問答與 AI 策略草稿；每題約 2 次')}{field('member_classify_calls','每人 24 小時自動分類','用完後，新商家改進待審核，不會漏帳')}</div>
+  {field('member_monthly_usd','每人每月付費模型上限（美元）','只計算付費模型；地端免費模型不受此限','0.01')}<Button type="submit">保存</Button></form></Panel>
+}
+
+function PersonalQuota({user,act,onClose}){
+ const [calls,setCalls]=useState(user.ai_daily_calls??''),[usd,setUsd]=useState(user.ai_monthly_usd??''),[error,setError]=useState('')
+ const blank=user.role==='admin'?'不限':'沿用預設值'
+ return <Modal title={'AI 額度：'+user.username} onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>patch('/auth/users/'+user.id,{ai_daily_calls:calls===''?null:Number(calls),ai_monthly_usd:usd===''?null:String(usd)}),'已更新 AI 額度');onClose()}catch(x){setError(x.message)}}}><ErrorBox message={error}/>
+  <div className="form-grid"><Field label="24 小時互動呼叫" hint={'留空＝'+blank+'；0＝停用'}><input type="number" min="0" value={calls} placeholder={blank} onChange={e=>setCalls(e.target.value)}/></Field><Field label="每月付費上限（美元）" hint={'留空＝'+blank}><input type="number" min="0" step="0.01" value={usd} placeholder={blank} onChange={e=>setUsd(e.target.value)}/></Field></div>
+  <div className="modal-actions"><Button type="submit">保存</Button></div></form></Modal>
 }
 
 function TempPassword({value,onChange,username}){

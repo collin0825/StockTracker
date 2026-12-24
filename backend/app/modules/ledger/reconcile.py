@@ -18,6 +18,7 @@ from ...core import metrics
 from .models import LedgerTransaction,LedgerAccount,StatementImport,StatementLine
 from .normalize import parse_amount,normalize_merchant
 from .dedupe import fingerprint
+from ..wealth import fx
 
 TZ=ZoneInfo('Asia/Taipei')
 DATE_HEADERS=('消費日','交易日','交易日期','消費日期','日期','date','transaction date','posted date','入帳日','入帳日期')
@@ -51,7 +52,7 @@ def parse_date(value):
     return date(y,mo,d)
 
 
-def read_rows(csv_text,mapping=None):
+def read_rows(csv_text,mapping=None,currency='TWD'):
     mapping=mapping or {}
     text=csv_text.lstrip('\ufeff')
     sample=text[:4096]
@@ -71,9 +72,9 @@ def read_rows(csv_text,mapping=None):
     for n,row in enumerate(body,start=header_index+2):
         try:
             values=lambda key:row[index[key]].strip() if key in index and index[key]<len(row) else ''
-            amount,currency,negative=parse_amount(values('amount'))
+            amount,row_currency,negative=parse_amount(values('amount'),currency)
             desc=values('description')
-            out.append({'line':n,'date':parse_date(values('date')),'description':desc,'amount':amount,'currency':currency,'negative':negative})
+            out.append({'line':n,'date':parse_date(values('date')),'description':desc,'amount':amount,'currency':row_currency,'negative':negative})
         except ValueError as exc:errors.append({'line':n,'error':str(exc)})
     return out,errors,cols
 
@@ -93,7 +94,7 @@ def line_fingerprint(account_id,row,occurrence):
 def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days=3,*,user_id):
     account=db.get(LedgerAccount,account_id)
     if not account or account.user_id!=user_id:raise ValueError('帳戶不存在')
-    rows,errors,cols=read_rows(csv_text,mapping)
+    rows,errors,cols=read_rows(csv_text,mapping,account.currency)
     batch=StatementImport(user_id=user_id,account_id=account_id,filename=filename[:200],rows=len(rows),detail={'columns':cols,'errors':errors[:50]})
     db.add(batch);db.flush()
     seen={};consumed=set();created_ids=[];results=[]
@@ -111,7 +112,7 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
             start=datetime.combine(row['date']-window,time.min,TZ);end=datetime.combine(row['date']+window,time.max,TZ)
             candidates=[] if is_payment else list(db.scalars(select(LedgerTransaction).where(
                 LedgerTransaction.user_id==user_id,LedgerTransaction.is_reconciled.is_(False),
-                LedgerTransaction.amount==row['amount'],LedgerTransaction.direction==direction,
+                LedgerTransaction.amount==row['amount'],LedgerTransaction.currency==row['currency'],LedgerTransaction.direction==direction,
                 LedgerTransaction.occurred_at>=start,LedgerTransaction.occurred_at<=end,
                 (LedgerTransaction.account_id==account_id)|(LedgerTransaction.account_id.is_(None)))))
             candidates=[c for c in candidates if c.id not in consumed]
@@ -126,7 +127,8 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
                 occurred=datetime.combine(row['date'],time(12,0),TZ)
                 norm=normalize_merchant(row['description'])
                 tx=LedgerTransaction(user_id=user_id,account_id=None if is_payment else account_id,counter_account_id=account_id if is_payment else None,
-                    occurred_at=occurred,amount=row['amount'],direction=direction,currency=row['currency'],merchant_raw=row['description'][:500],merchant_norm=norm,
+                    occurred_at=occurred,amount=row['amount'],direction=direction,currency=row['currency'],
+                    amount_twd=None if row['currency']==fx.BASE else fx.convert(db,row['amount'],row['currency'],fx.BASE,row['date']),merchant_raw=row['description'][:500],merchant_norm=norm,
                     source='import',status='pending',is_reconciled=True,dedupe_hash=fingerprint(user_id,row['amount'],norm,'',direction),raw_payload={'import_id':batch.id,'line':row['line']})
                 db.add(tx);db.flush();tx_id=tx.id
                 status='payment' if is_payment else 'created'

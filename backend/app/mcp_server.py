@@ -3,9 +3,12 @@
 The tools are the same read-only queries the in-app advisor uses, plus one review
 action that only changes a transaction's category. Every call acts as one user:
 
-* `Authorization: Bearer wpat_...` personal access token -> that token's owner
-  (create it under 帳號與登入 → 存取權杖).
-* MCP_TOKEN / APP_TOKEN -> the system owner (earliest active admin).
+* `Authorization: Bearer wpat_...` personal access token -> that token's owner, limited to
+  the token's scopes (create it under 帳號與登入 → 存取權杖).
+* MCP_TOKEN / APP_TOKEN -> the system owner (earliest active admin), every tool.
+
+Each tool needs the scopes in TOOL_SCOPES; tools the caller cannot use are not listed and a
+direct call is refused. MCP_READ_ONLY=true removes the write tools for everyone.
 
 Streamable HTTP on MCP_PORT; `--stdio [--user NAME]` for local clients.
 """
@@ -16,7 +19,9 @@ import logging
 import sys
 import anyio
 from contextvars import ContextVar
+from dataclasses import dataclass
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from .config import settings
@@ -26,32 +31,66 @@ from .data import json_value
 log=logging.getLogger(__name__)
 READ=ToolAnnotations(readOnlyHint=True,destructiveHint=False,openWorldHint=False)
 WRITE=ToolAnnotations(readOnlyHint=False,destructiveHint=False,idempotentHint=True,openWorldHint=False)
-INSTRUCTIONS=('Personal Wealth OS：個人記帳、淨值與台股研究資料。金額單位為新台幣元，日期為 Asia/Taipei。'
+INSTRUCTIONS=('Personal Wealth OS：個人記帳、淨值與台股研究資料。金額單位為新台幣元（外幣帳戶的 balance 是原幣，balance_twd 才是台幣），日期為 Asia/Taipei。'
               '回答數字時請直接引用工具結果，不要自行推估；涉及投資時提醒非投資建議。分類名稱可用「外食」或「餐飲／外食」。')
 
-mcp=FastMCP('wealth-os',instructions=INSTRUCTIONS,host='0.0.0.0',port=settings().mcp_port,stateless_http=True,json_response=True,
-            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=['127.0.0.1','127.0.0.1:*','localhost','localhost:*','mcp','mcp:*'],allowed_origins=['http://127.0.0.1:*','http://localhost:*']))
+TOOL_SCOPES={
+    'net_worth':('wealth:read',),'net_worth_history':('wealth:read',),'portfolio':('wealth:read',),'budget_status':('ledger:read',),
+    'spending_total':('ledger:read',),'spending_breakdown':('ledger:read',),'list_transactions':('ledger:read',),'review_queue':('ledger:read',),'categories':('ledger:read',),
+    'set_category':('ledger:write',),
+    'quote':('research:read',),'affordability':('research:read',),'search_filings':('research:read',),'watchlist_signals':('research:read',),
+    'what_if_cut':('ledger:read','research:read'),
+}
 
 
-CALLER:ContextVar[str|None]=ContextVar('wealth_os_mcp_caller',default=None)
+@dataclass(frozen=True)
+class Caller:
+    user_id:str
+    scopes:frozenset
+
+    def may(self,tool):
+        needs=TOOL_SCOPES.get(tool)  # a tool missing from the table is closed, not open
+        if needs is None or (settings().mcp_read_only and any(not s.endswith(':read') for s in needs)):return False
+        return self.scopes.issuperset(needs)
+
+
+CALLER:ContextVar[Caller|None]=ContextVar('wealth_os_mcp_caller',default=None)
 
 
 def caller():
-    uid=CALLER.get()
-    if not uid:raise ValueError('MCP 呼叫未對應到任何使用者')
-    return uid
+    who=CALLER.get()
+    if not who:raise ValueError('MCP 呼叫未對應到任何使用者')
+    return who
+
+
+class ScopedMCP(FastMCP):
+    async def list_tools(self):
+        who=caller();return [t for t in await super().list_tools() if who.may(t.name)]
+
+    async def call_tool(self,name,arguments):
+        if not caller().may(name):raise ToolError('此存取權杖沒有使用這個工具的權限：'+name)
+        return await super().call_tool(name,arguments)
+
+
+def allowed_hosts():
+    extra=[h.strip() for h in settings().mcp_allowed_hosts.split(',') if h.strip()]
+    return [form for host in ('127.0.0.1','localhost','mcp',*extra) for form in (host,host+':*')]
+
+
+mcp=ScopedMCP('wealth-os',instructions=INSTRUCTIONS,host='0.0.0.0',port=settings().mcp_port,stateless_http=True,json_response=True,
+            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=allowed_hosts(),allowed_origins=['http://127.0.0.1:*','http://localhost:*']))
 
 
 async def read(fn):
     """fn(db, user_id); runs in a worker thread with a read session."""
-    uid=caller()
+    uid=caller().user_id
     def run():
         with Session() as db:return json_value(fn(db,uid))
     return await anyio.to_thread.run_sync(run)
 
 
 async def write(fn):
-    uid=caller()
+    uid=caller().user_id
     def run():
         with transaction() as db:return json_value(fn(db,uid))
     return await anyio.to_thread.run_sync(run)
@@ -187,15 +226,20 @@ async def watchlist_signals()->list:
     return await read(run)
 
 
-def user_for_token(raw):
-    """MCP_TOKEN / APP_TOKEN -> system owner; wpat_ token -> its owner. None when unknown."""
-    from .core.auth import token_principal,system_owner
+def caller_for(principal):
+    from .core.policy import SCOPES
+    return Caller(principal.id,frozenset(s for s in SCOPES if principal.has(s)))
+
+
+def caller_for_token(raw):
+    """MCP_TOKEN / APP_TOKEN -> system owner; wpat_ token -> its owner and scopes. None when unknown."""
+    from .core.auth import token_principal,system_owner,principal_for
     with Session() as db:
         static=settings().mcp_token
         if static and hmac.compare_digest(raw,static):
-            owner=system_owner(db);return owner.id if owner else None
+            owner=system_owner(db);return caller_for(principal_for(owner,'mcp_token')) if owner else None
         principal=token_principal(db,raw)
-        return principal.id if principal and principal.id and not principal.must_change_password else None
+        return caller_for(principal) if principal and principal.id and not principal.must_change_password else None
 
 
 class BearerGuard:
@@ -205,12 +249,12 @@ class BearerGuard:
     async def __call__(self,scope,receive,send):
         if scope['type']=='http':
             given=dict(scope.get('headers') or []).get(b'authorization',b'').decode('latin-1')
-            uid=await anyio.to_thread.run_sync(user_for_token,given[7:].strip()) if given.startswith('Bearer ') else None
-            if not uid:
+            who=await anyio.to_thread.run_sync(caller_for_token,given[7:].strip()) if given.startswith('Bearer ') else None
+            if not who:
                 body=json.dumps({'error':'unauthorized'}).encode()
                 await send({'type':'http.response.start','status':401,'headers':[(b'content-type',b'application/json'),(b'www-authenticate',b'Bearer')]})
                 await send({'type':'http.response.body','body':body});return
-            token=CALLER.set(uid)
+            token=CALLER.set(who)
             try:await self.app(scope,receive,send)
             finally:CALLER.reset(token)
             return
@@ -229,12 +273,12 @@ def main():
     logging.basicConfig(level=logging.INFO,stream=sys.stderr)
     if args.stdio:
         from sqlalchemy import select
-        from .core.auth import system_owner
+        from .core.auth import system_owner,principal_for
         from .core.models import User
         with Session() as db:
             user=db.scalar(select(User).where(User.username==args.user.lower(),User.active.is_(True))) if args.user else system_owner(db)
         if not user:raise SystemExit('找不到可用的帳號；請先建立使用者或指定 --user')
-        CALLER.set(user.id)
+        CALLER.set(caller_for(principal_for(user,'stdio')))
         mcp.run('stdio');return
     import uvicorn
     uvicorn.run(http_app(),host='0.0.0.0',port=settings().mcp_port,log_level='info')

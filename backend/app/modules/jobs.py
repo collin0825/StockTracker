@@ -7,7 +7,7 @@ from ..models import AppSetting,Outbox
 from ..workflows import enqueue
 
 TZ=ZoneInfo('Asia/Taipei')
-KINDS={'ledger_classify','ledger_embed_memory','rag_index','rag_ask','wealth_ask','net_worth_snapshot','budget_alert'}
+KINDS={'ledger_classify','ledger_embed_memory','rag_index','rag_ask','wealth_ask','net_worth_snapshot','budget_alert','fx_sync'}
 
 
 def handle(db,job):
@@ -43,6 +43,9 @@ def handle(db,job):
         except ValueError as exc:
             row.status='failed';row.error=str(exc)[:500]
             return {'question_id':row.id,'status':'failed','error':row.error}
+    if job.kind=='fx_sync':
+        from .wealth.fx import sync
+        return sync(db)
     if job.kind=='net_worth_snapshot':return snapshot_all(db)
     if job.kind=='budget_alert':return budget_alert(db)
 
@@ -99,5 +102,10 @@ def maintenance(db,stamp):
     if tw.minute%10==0:
         enqueue(db,'rag_index',{},queue='ledger',dedup_key='maintenance:rag_index:'+slot,priority=70)
         enqueue(db,'ledger_embed_memory',{},queue='ledger',dedup_key='maintenance:embed_memory:'+slot,priority=60)
+    # Bank rates for foreign-currency accounts: after the bank closes, and every half hour while a
+    # transaction is still waiting for its first rate (e.g. an overseas Apple Pay purchase).
+    from .wealth import fx
+    if tw.strftime('%H:%M')=='17:30' and fx.needed(db):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+tw.date().isoformat(),priority=40)
+    elif tw.minute in (0,30) and fx.pending(db):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+slot,priority=40)
     if tw.strftime('%H:%M')=='23:50':enqueue(db,'net_worth_snapshot',{},queue='ledger',dedup_key='maintenance:net_worth:'+tw.date().isoformat(),priority=50)
     if tw.strftime('%H:%M')=='21:00':enqueue(db,'budget_alert',{},queue='ledger',dedup_key='maintenance:budget_alert:'+tw.date().isoformat(),priority=50)

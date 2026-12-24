@@ -18,6 +18,7 @@ from .service import ingest,tx_view,category_map,review_counts
 from . import settings as ledger_settings
 from .classify import correct,rebuild_memory_embeddings
 from .reconcile import import_statement
+from ..wealth import fx
 
 TZ=ZoneInfo('Asia/Taipei')
 router=APIRouter(prefix='/api/v1/ledger',tags=['ledger'])
@@ -161,6 +162,10 @@ class AccountInput(Strict):
     due_day:int|None=Field(None,ge=1,le=31)
     archived:bool=False
 
+    @field_validator('currency')
+    @classmethod
+    def known_currency(cls,v):return fx.check(v)
+
 
 @router.get('/accounts')
 def accounts(user=Depends(current_user),db=Depends(get_db)):
@@ -170,13 +175,18 @@ def accounts(user=Depends(current_user),db=Depends(get_db)):
 
 @router.post('/accounts',status_code=201)
 def account_create(data:AccountInput,user=Depends(current_user),db=Depends(get_db)):
-    row=LedgerAccount(user_id=user.id,**data.model_dump());db.add(row);db.commit();return json_value(public(row))
+    row=LedgerAccount(user_id=user.id,**data.model_dump());db.add(row);db.flush()
+    if row.currency!=fx.BASE:fx.sync_soon(db,user.id)
+    db.commit();return json_value(public(row))
 
 
 @router.put('/accounts/{aid}')
 def account_update(aid:str,data:AccountInput,user=Depends(current_user),db=Depends(get_db)):
     row=owned(db,LedgerAccount,aid,user,'找不到帳戶')
+    if data.currency!=row.currency and db.scalar(select(LedgerTransaction.id).where(or_(LedgerTransaction.account_id==aid,LedgerTransaction.counter_account_id==aid)).limit(1)):
+        raise ValueError('帳戶已有交易，不能更改幣別；請另建帳戶')
     for k,v in data.model_dump().items():setattr(row,k,v)
+    if row.currency!=fx.BASE:fx.sync_soon(db,user.id)
     db.commit();return json_value(public(row))
 
 
@@ -232,6 +242,11 @@ class ManualInput(Strict):
     counter_account_id:str|None=None
     category_id:str|None=None
     note:str=Field('',max_length=500)
+    currency:str|None=None  # default: the account's currency
+
+    @field_validator('currency')
+    @classmethod
+    def known_currency(cls,v):return fx.check(v) if v else None
 
 
 class TxPatch(Strict):
@@ -262,6 +277,7 @@ def transaction_create(data:ManualInput,user=Depends(current_user),db=Depends(ge
     payload={**data.model_dump(),'amount':str(data.amount),'client_id':None}
     tx,duplicate=ingest(db,payload,source='manual',user_id=user.id)
     if data.counter_account_id:tx.counter_account_id=data.counter_account_id
+    if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,user.id)
     db.commit()
     return {**tx_view(db,tx,category_map(db,user.id)),'duplicate':duplicate}
 
@@ -329,9 +345,9 @@ def confirm_suggestions(data:BulkConfirm,user=Depends(current_user),db=Depends(g
 
 @router.get('/summary')
 def summary(month:str|None=Query(None,pattern=r'^\d{4}-\d{2}$'),user=Depends(current_user),db=Depends(get_db)):
-    from ..wealth.queries import spending_summary,budget_status,month_range
+    from ..wealth.queries import spending_summary,budget_status,month_range,unconverted_count
     start,end=month_range(month);u=user.id
-    return {'month':start.strftime('%Y-%m'),'by_category':spending_summary(db,start,end,'category',user_id=u),'by_day':spending_summary(db,start,end,'day',user_id=u),'top_merchants':spending_summary(db,start,end,'merchant',user_id=u)[:10],'budgets':budget_status(db,start.strftime('%Y-%m'),user_id=u),'counts':review_counts(db,u)}
+    return {'month':start.strftime('%Y-%m'),'by_category':spending_summary(db,start,end,'category',user_id=u),'by_day':spending_summary(db,start,end,'day',user_id=u),'top_merchants':spending_summary(db,start,end,'merchant',user_id=u)[:10],'budgets':budget_status(db,start.strftime('%Y-%m'),user_id=u),'counts':review_counts(db,u),'unconverted':unconverted_count(db,start,end,user_id=u)}
 
 
 # ---------- Statement import ----------

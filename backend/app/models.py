@@ -213,6 +213,8 @@ class Usage(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     provider_id: Mapped[str] = mapped_column(String(36))
     agent_id: Mapped[str] = mapped_column(String(10))
+    # Who asked; NULL for scheduled system work (core/quota.py).
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     model: Mapped[str] = mapped_column(String(150))
     status: Mapped[str] = mapped_column(String(30), default='reserved')
     reserved_cost: Mapped[Decimal] = mapped_column(Numeric(14, 8), default=0)

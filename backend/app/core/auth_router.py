@@ -1,5 +1,5 @@
 """Login, own account (password, sessions, tokens, history) and admin user management."""
-from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 from fastapi import APIRouter,Depends,HTTPException,Request,Response,Query
 from fastapi.responses import JSONResponse
@@ -8,7 +8,7 @@ from sqlalchemy import select,func
 from ..config import settings
 from ..db import get_db,now
 from ..data import json_value
-from . import auth as A
+from . import auth as A,policy,quota
 from .models import User,UserSession,ApiToken,LoginEvent
 
 router=APIRouter(prefix='/api/v1/auth',tags=['auth'])
@@ -37,7 +37,7 @@ def ua(request):return request.headers.get('user-agent','')[:300]
 
 def me_view(db,principal):
     user=db.get(User,principal.id)
-    return {**json_value(A.user_view(user)),'via':principal.via,'session_id':principal.session_id}
+    return {**json_value(A.user_view(user)),'via':principal.via,'session_id':principal.session_id,'scopes':[s for s in policy.SCOPES if principal.has(s)]}
 
 
 # ---------- public ----------
@@ -144,7 +144,7 @@ def my_events(limit:int=Query(50,ge=1,le=200),user=Depends(A.current_user),db=De
 def event_view(x):return {'id':x.id,'username':x.username,'event':x.event,'success':x.success,'reason':x.reason,'ip':x.ip,'user_agent':x.user_agent,'created_at':x.created_at}
 
 
-def token_view(x):return {'id':x.id,'name':x.name,'prefix':x.prefix,'created_at':x.created_at,'last_used_at':x.last_used_at,'expires_at':x.expires_at,'revoked':x.revoked_at is not None}
+def token_view(x):return {'id':x.id,'name':x.name,'prefix':x.prefix,'scopes':x.scopes,'created_at':x.created_at,'last_used_at':x.last_used_at,'expires_at':x.expires_at,'revoked':x.revoked_at is not None}
 
 
 @router.get('/me/tokens')
@@ -155,14 +155,21 @@ def tokens(user=Depends(A.current_user),db=Depends(get_db)):
 class TokenInput(Strict):
     name:str=Field(min_length=1,max_length=100)
     expires_days:int|None=Field(None,ge=1,le=730)
+    # Read-only unless the caller asks for more.
+    scopes:list[str]=Field(default_factory=lambda:sorted(policy.READ_ONLY),max_length=20)
 
 
 @router.post('/me/tokens',status_code=201)
 def token_create(data:TokenInput,user=Depends(A.current_user),db=Depends(get_db)):
     if user.via!='session':raise HTTPException(403,'請用瀏覽器登入後建立存取權杖')
-    raw,row=A.new_api_token(db,db.get(User,user.id),data.name,data.expires_days)
-    A.record(db,'token_created',True,user=db.get(User,user.id),detail={'token_id':row.id,'name':row.name});db.commit()
-    return {**json_value(token_view(row)),'token':raw,'notice':'權杖只顯示這一次；可用於 MCP（Authorization: Bearer）與腳本，權限等同你的帳號。'}
+    raw,row=A.new_api_token(db,db.get(User,user.id),data.name,data.expires_days,data.scopes)
+    A.record(db,'token_created',True,user=db.get(User,user.id),detail={'token_id':row.id,'name':row.name,'scopes':row.scopes});db.commit()
+    return {**json_value(token_view(row)),'token':raw,'notice':'權杖只顯示這一次；可用於 MCP（Authorization: Bearer）與腳本，只能做勾選的事。'}
+
+
+@router.get('/me/tokens/scopes')
+def token_scopes(user=Depends(A.current_user)):
+    return [{'id':k,'description':v,'read_only':k in policy.READ_ONLY} for k,v in policy.SCOPES.items() if user.has(k)]
 
 
 @router.delete('/me/tokens/{tid}')
@@ -178,7 +185,7 @@ def token_revoke(tid:str,user=Depends(A.current_user),db=Depends(get_db)):
 @router.get('/users')
 def users(admin=Depends(A.require_admin),db=Depends(get_db)):
     active=dict(db.execute(select(UserSession.user_id,func.count()).where(UserSession.revoked_at.is_(None),UserSession.expires_at>now()).group_by(UserSession.user_id)).all())
-    return json_value([{**A.user_view(x),'active_sessions':active.get(x.id,0)} for x in db.scalars(select(User).order_by(User.created_at))])
+    return json_value([{**A.user_view(x),'active_sessions':active.get(x.id,0),'ai_quota':quota.status(db,x)} for x in db.scalars(select(User).order_by(User.created_at))])
 
 
 class UserCreate(Strict):
@@ -199,6 +206,9 @@ class UserPatch(Strict):
     role:Literal['admin','member']|None=None
     active:bool|None=None
     unlock:bool=False
+    # Sending null clears a personal limit and returns to the site default.
+    ai_daily_calls:int|None=Field(None,ge=0,le=10000)
+    ai_monthly_usd:Decimal|None=Field(None,ge=0,le=10000)
 
 
 def target(db,uid):
@@ -218,9 +228,11 @@ def user_patch(uid:str,data:UserPatch,admin=Depends(A.require_admin),db=Depends(
     if data.active is not None:
         row.active=data.active
         if not data.active:A.revoke_sessions(db,row.id)
+    for key in ('ai_daily_calls','ai_monthly_usd'):
+        if key in data.model_fields_set:setattr(row,key,getattr(data,key))
     if data.unlock:row.locked_until=None;row.failed_attempts=0
     row.updated_at=now()
-    A.record(db,'user_updated',True,user=row,detail={'by':admin.username,**data.model_dump(exclude_none=True)});db.commit()
+    A.record(db,'user_updated',True,user=row,detail={'by':admin.username,**data.model_dump(mode='json',exclude_unset=True)});db.commit()
     return json_value(A.user_view(row))
 
 

@@ -1,0 +1,252 @@
+"""Route classification, what members can read, token/MCP scopes and per-person AI limits."""
+import json
+from datetime import timedelta
+from decimal import Decimal
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from starlette.requests import HTTPConnection
+from app.main import app
+from app.config import settings
+from app.db import now,transaction
+from app.data import upsert_instrument
+from app.models import Agent,AppSetting,Job,Provider,Report,Usage
+from app.core import auth as A,policy,quota
+from app.core.models import ApiToken,User
+from test_auth import H,make_user,signed_in as login
+
+real=pytest.mark.real_auth
+OWNER_LOGIN=('owner','owner-test-passphrase')
+
+
+def api_routes():
+    found=set()
+    def walk(routes,prefix=''):
+        for r in routes:
+            path=prefix+getattr(r,'path','')
+            if getattr(r,'methods',None):found.update((m,path) for m in r.methods if m not in ('HEAD','OPTIONS'))
+            elif getattr(r,'routes',None):walk(r.routes,path)
+    for path,item in app.openapi()['paths'].items():found.update((m.upper(),path) for m in item)
+    walk(app.routes)
+    return sorted((m,p) for m,p in found if p.startswith('/api/'))
+
+
+# Shared system routes that are closed on purpose. A route in neither list fails the test below,
+# so a new endpoint cannot be merged without deciding who may use it.
+ADMIN_ONLY={
+    ('GET','/api/v1/agents'),('PATCH','/api/v1/agents/{aid}'),('POST','/api/v1/agents/{aid}/runs'),
+    ('PUT','/api/v1/budgets'),('PUT','/api/v1/credentials/{reference}'),('POST','/api/v1/demo'),('POST','/api/v1/history/plan'),
+    ('POST','/api/v1/llm/models'),('POST','/api/v1/llm/providers'),('PUT','/api/v1/llm/providers/{pid}'),('GET','/api/v1/usage'),
+    ('POST','/api/v1/market/quotes'),('POST','/api/v1/market/rag/index'),
+    ('GET','/api/v1/reports'),('POST','/api/v1/reports'),('GET','/api/v1/reports/{rid}/chart.png'),('POST','/api/v1/reports/{rid}/send'),
+    ('POST','/api/v1/research/refresh'),('GET','/api/v1/research/refresh/latest'),('POST','/api/v1/retention/cleanup'),
+    ('GET','/api/v1/schedules'),('POST','/api/v1/schedules'),('PUT','/api/v1/schedules/{sid}'),('POST','/api/v1/schedules/{sid}/run'),
+    ('GET','/api/v1/settings/ai-quota'),('PUT','/api/v1/settings/ai-quota'),('PUT','/api/v1/settings/llm'),('PUT','/api/v1/settings/scheduler'),
+    ('GET','/api/v1/settings/retention'),('PUT','/api/v1/settings/retention'),
+    ('GET','/api/v1/settings/telegram'),('PUT','/api/v1/settings/telegram'),('POST','/api/v1/settings/telegram/check'),('POST','/api/v1/settings/telegram/test'),('POST','/api/v1/settings/telegram/chats'),
+    ('GET','/api/v1/source-adapters'),('GET','/api/v1/sources'),('POST','/api/v1/sources'),('GET','/api/v1/sources/key-guide'),('POST','/api/v1/sources/sync-free'),
+    ('PUT','/api/v1/sources/{sid}'),('PATCH','/api/v1/sources/{sid}'),('POST','/api/v1/sources/{sid}/sync'),
+    ('GET','/api/v1/storage'),('POST','/api/v1/strategy-scorecard/refresh'),
+    ('GET','/api/v1/workflow-events'),('POST','/api/v1/workflow-events'),('PUT','/api/v1/workflow-events/{eid}'),('POST','/api/v1/workflow-events/{eid}/run'),
+}
+
+
+def test_every_route_is_classified():
+    routes=api_routes();assert len(routes)>120
+    open_routes=[r for r in routes if not A.PUBLIC.match(r[1])]
+    sample=lambda p:p.replace('{','x').replace('}','')
+    unclassified=[r for r in open_routes if policy.rule_for(r[0],sample(r[1])) is None and r not in ADMIN_ONLY]
+    assert not unclassified,f'decide in core/policy.py who may call: {unclassified}'
+    stale=[r for r in ADMIN_ONLY if r not in routes or policy.rule_for(r[0],sample(r[1])) is not None]
+    assert not stale,f'ADMIN_ONLY no longer matches the app: {stale}'
+    assert policy.required('GET','/api/v1/something-new')==('admin',)
+
+
+@real
+def test_member_cannot_read_shared_report_or_system_settings(db):
+    db.add(Report(title='R',content='owner watchlist',evidence={'watchlist_snapshot':[{'code':'2330'}]}))
+    db.add(Provider(name='gemma',kind='ollama',model='gemma4',base_url='http://10.9.8.7:11434',enabled=True,is_free=True));db.commit()
+    make_user(db,'nina');m=login('nina');admin=login(*OWNER_LOGIN)
+    for method,path in sorted(ADMIN_ONLY):
+        if method=='GET':assert m.get(path.replace('{rid}','x')).status_code==403,path
+    for path in ('/ledger/settings','/ledger/embedding/status','/auth/users','/auth/events'):assert m.get('/api/v1'+path).status_code==403,path
+    assert m.get('/api/v1/dashboard').json()['reports']==[] and len(admin.get('/api/v1/dashboard').json()['reports'])==1
+    shown=m.get('/api/v1/llm/providers')
+    assert set(shown.json()[0])=={'id','name','kind','model','enabled','is_free'} and '10.9.8.7' not in shown.text
+    assert '10.9.8.7' in admin.get('/api/v1/llm/providers').text
+    # Everything a member's own pages load still works.
+    for path in ('system','instruments','monitor','jobs','strategies','strategy-scorecard','strategy-signals','preopen-context','backtests','paper/accounts','market/rag/stats',
+                 'ledger/accounts','ledger/categories','ledger/summary','ledger/transactions','ledger/review','ledger/imports','ledger/memory','ledger/webhook-keys','wealth/overview','wealth/holdings','wealth/questions','ai/quota','auth/me/tokens/scopes'):
+        assert m.get('/api/v1/'+path).status_code==200,path
+
+
+def bearer(client,**body):
+    created=client.post('/api/v1/auth/me/tokens',json={'name':'t',**body},headers=H)
+    assert created.status_code==201,created.text
+    return created.json(),TestClient(app,headers={'Authorization':'Bearer '+created.json()['token']})
+
+
+@real
+def test_token_scopes_limit_what_a_token_can_do(db):
+    admin=login(*OWNER_LOGIN)
+    # Default: read-only, and not an admin even though its owner is.
+    created,api=bearer(admin)
+    assert created['scopes']==['research:read','ledger:read','wealth:read']
+    assert api.get('/api/v1/ledger/accounts').status_code==200 and api.get('/api/v1/reports').status_code==403
+    r=api.post('/api/v1/ledger/accounts',json={'name':'x','kind':'cash'})
+    assert r.status_code==403 and 'ledger:write' in r.json()['detail']
+    assert api.get('/api/v1/auth/me').json()['scopes']==created['scopes']
+    # One module only; write brings read with it.
+    created,api=bearer(admin,scopes=['ledger:write'])
+    assert created['scopes']==['ledger:read','ledger:write']
+    assert api.post('/api/v1/ledger/accounts',json={'name':'x','kind':'cash'}).status_code==201
+    assert api.get('/api/v1/wealth/overview').status_code==403 and api.get('/api/v1/instruments').status_code==403
+    assert api.post('/api/v1/wealth/ask',json={'question':'本月花多少'}).status_code==403
+    # Never account, user or key management, even with the admin scope.
+    _,api=bearer(admin,scopes=['admin','ledger:write'])
+    assert api.get('/api/v1/settings/telegram').status_code==200
+    for method,path,body in (('get','/auth/users',None),('get','/auth/me/sessions',None),('post','/auth/me/tokens',{'name':'y'}),('post','/ledger/webhook-keys',{'name':'y'}),
+                             ('post','/auth/users',{'username':'evil','password':'Correct-horse-9'}),('patch','/auth/me',{'display_name':'z'})):
+        r=api.request(method,'/api/v1'+path,json=body);assert r.status_code==403 and '瀏覽器' in r.json()['detail'],path
+    assert admin.post('/api/v1/auth/me/tokens',json={'name':'t','scopes':['root']},headers=H).status_code==422
+    assert admin.post('/api/v1/auth/me/tokens',json={'name':'t','scopes':[]},headers=H).status_code==422
+
+
+@real
+def test_admin_scope_needs_the_admin_role_and_ends_with_it(db):
+    make_user(db,'omar');member=login('omar')
+    assert member.post('/api/v1/auth/me/tokens',json={'name':'t','scopes':['admin']},headers=H).status_code==422
+    boss=make_user(db,'petra','admin');_,api=bearer(login('petra'),scopes=['admin'])
+    assert api.get('/api/v1/sources').status_code==200
+    db.get(User,boss.id).role='member';db.commit()
+    assert api.get('/api/v1/sources').status_code==403
+
+
+@real
+def test_jobs_hide_modules_a_token_cannot_read(db):
+    user=make_user(db,'quin');c=login('quin')
+    db.add_all([Job(kind=k,queue='ledger',payload={'user_id':user.id},status='failed') for k in ('ledger_classify','wealth_ask','backtest')]);db.commit()
+    _,api=bearer(c,scopes=['research:read'])
+    assert [x['kind'] for x in api.get('/api/v1/jobs').json()]==['backtest'] and len(c.get('/api/v1/jobs').json())==3
+    ids={x['kind']:x['id'] for x in c.get('/api/v1/jobs').json()}
+    assert api.get('/api/v1/jobs/'+ids['ledger_classify']).status_code==404
+    assert api.post(f"/api/v1/jobs/{ids['backtest']}/retry").status_code==404  # read-only
+    assert c.post(f"/api/v1/jobs/{ids['backtest']}/retry",headers=H).status_code==200
+
+
+@real
+def test_history_backfill_belongs_to_requester_and_is_limited(db,monkeypatch):
+    iid=upsert_instrument(db,'2330','台積電','TWSE');other=upsert_instrument(db,'2317','鴻海','TWSE');db.commit()
+    a=make_user(db,'rita');make_user(db,'saul');ra,sa=login('rita'),login('saul')
+    job=ra.post(f'/api/v1/instruments/{iid}/history',json={},headers=H).json()
+    assert job['id'] in [x['id'] for x in ra.get('/api/v1/jobs').json()]
+    same=sa.post(f'/api/v1/instruments/{iid}/history',json={},headers=H).json()
+    assert same['id']==job['id'] and 'user_id' not in same['payload']
+    seen=sa.get('/api/v1/jobs/'+job['id'])
+    assert seen.status_code==200 and a.id not in seen.text
+    assert sa.post(f"/api/v1/jobs/{job['id']}/cancel",headers=H).status_code==404
+    monkeypatch.setattr(quota,'HISTORY_JOBS_PER_DAY',1)
+    assert ra.post(f'/api/v1/instruments/{other}/history',json={},headers=H).status_code==429
+
+
+def provider(db,free=True):
+    p=Provider(name='p',kind='ollama' if free else 'openai',model='m',base_url='http://x' if free else 'https://api.openai.com/v1',enabled=True,is_free=free,daily_calls=1000,input_price=0 if free else 1000,output_price=0 if free else 1000)
+    db.add(p)
+    for aid in ('A9','A10'):db.get(Agent,aid).config={'max_calls':1000,'daily_budget':1000}
+    db.commit();return p
+
+
+def test_ai_calls_are_attributed_and_limited_per_person(db):
+    from app.llm import reserve
+    p=provider(db);a=make_user(db,'tess');b=make_user(db,'uma')
+    quota.save(db,quota.QuotaSettings(member_daily_calls=2,member_classify_calls=1));db.commit()
+    with quota.acting_for(a.id):
+        reserve(p,'A10',10);reserve(p,'A10',10)
+        with pytest.raises(ValueError,match='個人 24 小時'):reserve(p,'A10',10)
+        reserve(p,'A9',10)  # classification has its own allowance
+        with pytest.raises(ValueError,match='個人 24 小時'):reserve(p,'A9',10)
+    with quota.acting_for(b.id):reserve(p,'A10',10)
+    reserve(p,'A10',10)  # scheduled system work
+    with quota.acting_for('owner'):
+        for _ in range(5):reserve(p,'A10',10)
+    db.expire_all()
+    assert sorted((u or '-') for u in db.scalars(select(Usage.user_id).where(Usage.agent_id=='A10').distinct()))==sorted(['-','owner',a.id,b.id])
+    db.get(User,a.id).ai_daily_calls=3;db.commit()
+    with quota.acting_for(a.id):reserve(p,'A10',10)
+
+
+def test_paid_spend_is_capped_per_person(db):
+    from app.llm import reserve
+    from app.models import Budget
+    p=provider(db,free=False);u=make_user(db,'vera')
+    db.get(Budget,'global').daily_limit=db.get(Budget,'global').monthly_limit=Decimal(1000)
+    db.merge(AppSetting(key='llm',value={'enabled':True,'allow_paid_llm':True}));db.commit()
+    with quota.acting_for(u.id):
+        with pytest.raises(ValueError,match='費用上限'):reserve(p,'A10',2000)
+    db.get(User,u.id).ai_monthly_usd=Decimal(500);db.commit()
+    with quota.acting_for(u.id):reserve(p,'A10',2000)
+
+
+def test_worker_runs_a_job_on_behalf_of_its_user(db,monkeypatch):
+    from app import worker
+    seen=[]
+    monkeypatch.setattr(worker,'handle_job',lambda db,job:(seen.append(quota.acting_user()),{'ok':True})[1])
+    db.add_all([Job(kind='rag_ask',queue='ledger',payload={'user_id':'u-1'},priority=1),Job(kind='rag_index',queue='ledger',payload={},priority=2)]);db.commit()
+    assert worker.run_one('ledger') and worker.run_one('ledger')
+    assert seen==['u-1',None] and quota.acting_user() is None
+
+
+@real
+def test_ask_is_refused_up_front_when_quota_is_used_up(db):
+    from app.modules.ledger import settings as ledger_settings
+    p=provider(db)
+    ledger_settings.save(db,ledger_settings.LedgerSettings(advisor_route={'llm_mode':'local_only','local_provider_id':p.id}));db.commit()
+    user=make_user(db,'wade');c=login('wade');admin=login(*OWNER_LOGIN)
+    assert admin.put('/api/v1/settings/ai-quota',json={'member_daily_calls':1,'member_classify_calls':5,'member_monthly_usd':'0.5'},headers=H).status_code==200
+    assert c.post('/api/v1/wealth/ask',json={'question':'本月花多少'},headers=H).status_code==202
+    refused=c.post('/api/v1/market/rag/ask',json={'question':'台積電資本支出'},headers=H)  # one already waiting
+    assert refused.status_code==429 and '額度' in refused.json()['detail']
+    assert c.get('/api/v1/ai/quota').json()['daily_calls']=={'used':0,'limit':1}
+    r=admin.patch('/api/v1/auth/users/'+user.id,json={'ai_daily_calls':10},headers=H)
+    assert r.json()['ai_daily_calls']==10 and c.post('/api/v1/market/rag/ask',json={'question':'台積電資本支出'},headers=H).status_code==202
+    assert admin.patch('/api/v1/auth/users/'+user.id,json={'ai_daily_calls':None},headers=H).json()['ai_daily_calls'] is None
+    assert admin.get('/api/v1/ai/quota').json()['daily_calls']['limit'] is None
+
+
+@real
+def test_mcp_tools_follow_token_scopes(db,monkeypatch):
+    from app import mcp_server
+    monkeypatch.setattr(mcp_server.mcp,'_session_manager',None)  # a manager runs once per app
+    make_user(db,'xena');c=login('xena')
+    ledger,_=bearer(c,scopes=['ledger:read']);full,_=bearer(c,scopes=['ledger:write','wealth:read','research:read'])
+    with TestClient(mcp_server.http_app(),base_url='http://127.0.0.1') as mcp:
+        def call(token,method,params=None):
+            r=mcp.post('/mcp',headers={'Authorization':'Bearer '+token['token'],'Accept':'application/json, text/event-stream','Content-Type':'application/json'},json={'jsonrpc':'2.0','id':1,'method':method,'params':params or {}})
+            assert r.status_code==200,r.text
+            return r.json()['result']
+        names=lambda token:{t['name'] for t in call(token,'tools/list')['tools']}
+        assert names(ledger)=={k for k,v in mcp_server.TOOL_SCOPES.items() if v==('ledger:read',)}
+        assert names(full)==set(mcp_server.TOOL_SCOPES)
+        assert not call(ledger,'tools/call',{'name':'categories','arguments':{}}).get('isError')
+        for tool,args in (('net_worth',{}),('set_category',{'transaction_id':'x','category':'外食'})):
+            denied=call(ledger,'tools/call',{'name':tool,'arguments':args})
+            assert denied['isError'] and '權限' in denied['content'][0]['text'],tool
+        monkeypatch.setattr(settings(),'mcp_read_only',True)
+        assert 'set_category' not in names(full) and call(full,'tools/call',{'name':'set_category','arguments':{'transaction_id':'x','category':'外食'}})['isError']
+
+
+def test_mcp_scope_table_and_hosts(monkeypatch):
+    import asyncio
+    from mcp.server.fastmcp import FastMCP
+    from app import mcp_server
+    registered={t.name for t in asyncio.run(FastMCP.list_tools(mcp_server.mcp))}
+    assert registered==set(mcp_server.TOOL_SCOPES)
+    monkeypatch.setattr(settings(),'mcp_allowed_hosts','wealth.tail1234.ts.net')
+    assert {'127.0.0.1','localhost:*','wealth.tail1234.ts.net','wealth.tail1234.ts.net:*'}<=set(mcp_server.allowed_hosts())
+
+
+@real
+def test_policy_uses_the_routed_path_not_the_host_header(db):
+    scope={'type':'http','method':'GET','path':'/api/v1/storage','query_string':b'','scheme':'http','server':('api',8000),'client':('1.1.1.1',1),'headers':[(b'host',b'x/api/v1/auth/status?')]}
+    with pytest.raises(Exception) as caught:A.auth(HTTPConnection(scope))
+    assert caught.value.status_code==401

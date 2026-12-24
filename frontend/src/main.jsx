@@ -16,8 +16,8 @@ import './styles.css'
 
 const pages=[['wealth','總資產總覽',PiggyBank],['ledger','記帳總覽',Receipt],['review','待審核',ListChecks],['imports','帳單對帳',FileSpreadsheet],['advisor','AI 財務顧問',Sparkles],['overview','研究總覽',LayoutDashboard],['research','個股研究',ChartCandlestick],['strategies','策略管理',FlaskConical],['screener','條件選股',Filter],['scorecard','策略成績單',ChartCandlestick],['backtests','策略回測',FlaskConical],['paper','模擬帳戶',Wallet],['monitor','條件監控',Radio],['reports','研究報告',FileText],['agents','Agent 與事件',Bot],['sources','資料來源與網站',Database],['schedules','排程管理',CalendarClock],['models','模型與成本',Settings],['telegram','Telegram 通知',Send],['storage','資料庫與保存',Database],['ledger-settings','記帳設定',SlidersHorizontal],['account','帳號與登入',UserCog],['users','使用者管理',UsersIcon]]
 const sections={wealth:'財務總覽',overview:'研究工作台',agents:'管理與設定',account:'帳號'}
-// Shared system pages: only admins may change them (the API enforces the same rule).
-const ADMIN_PAGES=new Set(['agents','sources','schedules','models','telegram','storage','users'])
+// Shared system pages. The API refuses members on these (backend app/core/policy.py); hiding them is only tidiness.
+const ADMIN_PAGES=new Set(['reports','agents','sources','schedules','models','telegram','storage','users'])
 
 function App(){
  const [status,setStatus]=useState(null)

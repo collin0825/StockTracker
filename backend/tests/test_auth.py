@@ -93,7 +93,7 @@ def test_member_cannot_change_shared_settings(db):
     assert c.put('/api/v1/ledger/settings',json={},headers=H).status_code==403
     assert c.get('/api/v1/settings/telegram').status_code==403
     assert c.get('/api/v1/auth/users').status_code==403
-    assert c.get('/api/v1/sources').status_code==200  # shared data stays readable
+    assert c.get('/api/v1/sources').status_code==403 and c.get('/api/v1/market/industries').status_code==200  # settings closed, market data shared
     assert c.post('/api/v1/ledger/accounts',json={'name':'錢包','kind':'cash'},headers=H).status_code==201
 
 
@@ -150,7 +150,7 @@ def test_jobs_are_visible_only_to_their_owner(db):
 def test_personal_access_token_and_app_token(db,monkeypatch):
     make_user(db,'ivy')
     c=signed_in('ivy')
-    created=c.post('/api/v1/auth/me/tokens',json={'name':'script','expires_days':30},headers=H).json()
+    created=c.post('/api/v1/auth/me/tokens',json={'name':'script','expires_days':30,'scopes':['ledger:write']},headers=H).json()
     token=created['token']
     assert token.startswith('wpat_') and 'token_hash' not in created
     api=TestClient(app,headers={'Authorization':'Bearer '+token})
@@ -223,8 +223,9 @@ def test_session_expiry_and_status(db):
     assert c.get('/api/v1/auth/me').status_code==401
 
 
-def test_mcp_personal_token_acts_as_its_owner(db):
+def test_mcp_personal_token_acts_as_its_owner(db,monkeypatch):
     from app import mcp_server
+    monkeypatch.setattr(mcp_server.mcp,'_session_manager',None)
     make_user(db,'mia')
     c=signed_in('mia')
     c.post('/api/v1/ledger/accounts',json={'name':'Mia 現金','kind':'cash','opening_balance':500},headers=H)

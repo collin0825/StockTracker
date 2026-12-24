@@ -17,6 +17,7 @@ from .models import Provider,Budget,Usage,Agent
 from .schemas import ResearchOutput
 from .runtime import llm_flags
 from .core.metrics import record_llm
+from .core import quota
 
 
 def validate_endpoint(kind,url):
@@ -100,7 +101,9 @@ def reserve(provider,agent_id,input_bound):
             for start,limit in [(day_start,budget.daily_limit),(month_start,budget.monthly_limit)]:
                 spent=db.scalar(select(func.coalesce(func.sum(func.coalesce(Usage.actual_cost,Usage.reserved_cost)),0)).where(Usage.created_at>=start))
                 if limit<=0 or spent+projected>limit:raise ValueError('LLM 預算不足，使用規則報告')
-        usage=Usage(provider_id=provider.id,agent_id=agent_id,model=provider.model,reserved_cost=projected,detail={'input_price':str(provider.input_price),'output_price':str(provider.output_price),'is_free':provider.is_free})
+        user_id=quota.acting_user()
+        quota.check_call(db,user_id,agent_id,projected)
+        usage=Usage(provider_id=provider.id,agent_id=agent_id,user_id=user_id,model=provider.model,reserved_cost=projected,detail={'input_price':str(provider.input_price),'output_price':str(provider.output_price),'is_free':provider.is_free})
         db.add(usage)
         db.flush()
         return usage.id

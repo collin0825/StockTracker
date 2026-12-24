@@ -3,9 +3,10 @@ import {createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightwei
 import {X,LoaderCircle,ArrowUpRight,Inbox} from 'lucide-react'
 import {api,fmt,safeUrl} from './api'
 
+// A null path loads nothing: used for data the signed-in role may not read.
 export function useLoad(path,refresh=0){
   const [data,setData]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true)
-  useEffect(()=>{let active=true;setLoading(true);api(path).then(x=>{if(active){setData(x);setError('')}}).catch(x=>active&&setError(x.message)).finally(()=>active&&setLoading(false));return()=>{active=false}},[path,refresh])
+  useEffect(()=>{if(!path){setData(null);setError('');setLoading(false);return}let active=true;setLoading(true);api(path).then(x=>{if(active){setData(x);setError('')}}).catch(x=>active&&setError(x.message)).finally(()=>active&&setLoading(false));return()=>{active=false}},[path,refresh])
   return {data,error,loading,setData}
 }
 export function Button({children,secondary=false,ghost=false,busy=false,className='',...props}){return <button {...props} disabled={props.disabled||busy} className={`button ${secondary?'secondary':''} ${ghost?'ghost':''} ${className}`}>{busy&&<LoaderCircle size={15} className="spin"/>}{children}</button>}

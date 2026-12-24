@@ -62,7 +62,7 @@ def run_tool(db,call,user_id):
     if c.tool=='spending_by':return queries.spending_summary(db,c.start,c.end,c.group_by or 'category',c.category,**u)
     if c.tool=='budget_status':return queries.budget_status(db,c.month,**u)
     if c.tool=='net_worth':
-        v=queries.net_worth(db,**u);return {k:v[k] for k in ('as_of','cash','securities','liabilities','net_worth','unpriced_holdings','note')}
+        v=queries.net_worth(db,**u);return {k:v[k] for k in ('as_of','cash','securities','liabilities','net_worth','unpriced_holdings','fx','unconverted_accounts','note')}
     if c.tool=='net_worth_series':return queries.net_worth_series(db,max(7,min(c.days or 180,1100)),**u)
     if c.tool=='list_transactions':return queries.list_transactions(db,c.start,c.end,c.category,c.merchant,None,c.limit or 30,**u)
     if c.tool=='quote':return queries.quote(db,c.symbol)

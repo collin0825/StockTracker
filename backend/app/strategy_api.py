@@ -12,6 +12,7 @@ from .strategy_service import save_strategy,completed_session,market_context
 from .strategy_performance import scorecard
 from .llm_routing import analyze_routed,RouteFailed
 from .core.auth import current_user,require_admin
+from .core import quota
 
 router=APIRouter(prefix='/api/v1',tags=['Strategies'])
 
@@ -189,6 +190,7 @@ def create_draft(db,request,user_id=None):
 @router.post('/strategy-drafts',status_code=202)
 def draft(data:DraftRequest,user=Depends(current_user),db=Depends(get_db)):
     from .workflows import enqueue
+    if data.use_llm:quota.ensure(db,user.id)
     job=enqueue(db,'strategy_draft',{**data.model_dump(mode='json'),'user_id':user.id},priority=25);db.commit();return json_value(public(job))
 
 
