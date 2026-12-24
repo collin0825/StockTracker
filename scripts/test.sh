@@ -13,4 +13,4 @@ if [ $# = 0 ]; then
     "$engine" run -i --rm --network none docker.io/library/python:3.13-slim sh -c "$unpack && python3 -m unittest discover -s scripts/tests"
 fi
 tar --no-xattrs --exclude '._*' --exclude __pycache__ -cf - backend |
-  "$engine" compose run --rm -T --no-deps -e SCHEDULER_ENABLED=false -e METRICS_PORT=0 -e COVERAGE_FILE=/tmp/.coverage --entrypoint sh api -c "$unpack && cd backend && exec python -m app.testing \"\$@\"" sh "$@"
+  "$engine" compose run --rm -T --no-deps -e SCHEDULER_ENABLED=false -e METRICS_PORT=0 -e TEST_SLOT="${TEST_SLOT:-}" -e COVERAGE_FILE=/tmp/.coverage --entrypoint sh api -c "$unpack && cd backend && exec python -m app.testing \"\$@\"" sh "$@"

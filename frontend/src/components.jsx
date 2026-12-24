@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react'
+import React,{createContext,useContext,useEffect,useRef,useState} from 'react'
 import {createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts'
 import {X,LoaderCircle,ArrowUpRight,Inbox} from 'lucide-react'
 import {api,fmt,safeUrl} from './api'
@@ -9,7 +9,11 @@ export function useLoad(path,refresh=0){
   useEffect(()=>{if(!path){setData(null);setError('');setLoading(false);return}let active=true;setLoading(true);api(path).then(x=>{if(active){setData(x);setError('')}}).catch(x=>active&&setError(x.message)).finally(()=>active&&setLoading(false));return()=>{active=false}},[path,refresh])
   return {data,error,loading,setData}
 }
-export function Button({children,secondary=false,ghost=false,busy=false,className='',...props}){return <button {...props} disabled={props.disabled||busy} className={`button ${secondary?'secondary':''} ${ghost?'ghost':''} ${className}`}>{busy&&<LoaderCircle size={15} className="spin"/>}{children}</button>}
+// What the signed-in person may do. The API decides; hiding what would be refused is only a courtesy.
+export const Rights=createContext(()=>true)
+export function Can({needs,children,otherwise=null}){return useContext(Rights)(needs)?children:otherwise}
+export function Button({needs,...props}){const can=useContext(Rights);return !needs||can(needs)?<PlainButton {...props}/>:null}
+function PlainButton({children,secondary=false,ghost=false,busy=false,className='',...props}){return <button {...props} disabled={props.disabled||busy} className={`button ${secondary?'secondary':''} ${ghost?'ghost':''} ${className}`}>{busy&&<LoaderCircle size={15} className="spin"/>}{children}</button>}
 export function Field({label,children,hint}){return <label className="field"><span>{label}</span>{children}{hint&&<small>{hint}</small>}</label>}
 export function Check({children,...props}){return <label className="check"><input type="checkbox" {...props}/><span>{children}</span></label>}
 export function Badge({status,children}){return <span className={'badge '+(['ok','succeeded','sent','filled'].includes(status)?'good':['failed','error','rejected','failed_or_unknown','truncated','invalid_output','invalid_evidence','invalid_claims','timeout','http_error','connection_error'].includes(status)?'bad':'')}>{children||({failed_or_unknown:'失敗／未確認',truncated:'輸出達上限',invalid_output:'格式驗證失敗',invalid_claims:'數值敘述未通過',invalid_evidence:'證據驗證失敗',timeout:'模型逾時',http_error:'服務錯誤',connection_error:'連線失敗',never:'尚未執行',ok:'正常',error:'異常',changed:'設定已更新',pending:'待執行',running:'執行中',succeeded:'完成',failed:'失敗',expired:'已過期',cancelled:'已取消',rules_only:'規則報告',ai_reviewed:'含 AI 摘要',sent:'已交付',unknown:'待核對',sending:'交付中',filled:'已成交',rejected:'已拒絕'}[status]||status)}</span>}

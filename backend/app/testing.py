@@ -7,10 +7,11 @@ from sqlalchemy.engine import make_url
 from .config import settings
 
 if __name__=='__main__':
+    name='twstock_test'+os.environ.get('TEST_SLOT','')   # parts of the suite can run at the same time, each in its own database
     url=make_url(settings().database_url)
     admin=create_engine(url.set(database='postgres'),isolation_level='AUTOCOMMIT')
     with admin.connect() as connection:
-        if not connection.scalar(text("select 1 from pg_database where datname='twstock_test'")):
-            connection.execute(text('create database twstock_test'))
-    env={**os.environ,'TEST_DATABASE_URL':url.set(database='twstock_test').render_as_string(hide_password=False),'LLM_ENABLED':'false','TELEGRAM_ENABLED':'false'}
+        if not connection.scalar(text('select 1 from pg_database where datname=:n'),{'n':name}):
+            connection.execute(text(f'create database "{name}"'))
+    env={**os.environ,'TEST_DATABASE_URL':url.set(database=name).render_as_string(hide_password=False),'LLM_ENABLED':'false','TELEGRAM_ENABLED':'false'}
     raise SystemExit(subprocess.call([sys.executable,'-m','pytest','-q','-p','no:cacheprovider',*sys.argv[1:]],env=env))

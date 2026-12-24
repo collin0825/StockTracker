@@ -1,8 +1,8 @@
 """Who may call what: one table for browser sessions, access tokens and MCP.
 
 A request passes when the caller holds every scope the route needs. A person holds the
-scopes of their role; an access token holds the scopes chosen when it was created, and
-never more than its owner's role. **Anything not listed here needs `admin`**, so a new
+scopes of their role minus those an administrator switched off for them (users.disabled_scopes);
+an access token holds the scopes chosen when it was created, and never more than its owner. **Anything not listed here needs `admin`**, so a new
 endpoint stays closed until it is classified (tests/test_policy.py checks every route).
 
 Scopes answer "which kind of action". Which *rows* is a separate check: every handler
@@ -21,8 +21,9 @@ SCOPES={
     'ai:use':'使用會消耗 AI 額度的功能（顧問、RAG 問答、策略草稿）',
     'admin':'系統管理：模型、Agent、排程、資料來源與全站設定',
 }
-ROLE_SCOPES={'admin':frozenset(SCOPES),'member':frozenset(SCOPES)-{'admin'}}
 READ_ONLY=frozenset(s for s in SCOPES if s.endswith(':read'))
+ROLE_SCOPES={'admin':frozenset(SCOPES),'member':frozenset(SCOPES)-{'admin'},'viewer':READ_ONLY}
+MODULES={'research':'台股研究','ledger':'記帳','wealth':'淨值與持股','ai':'AI 功能'}
 # Not a scope: the route needs a person at a browser (or APP_TOKEN), never a personal token.
 SESSION='session'
 
@@ -75,14 +76,40 @@ def required(method,path):
     return ('admin',) if needs is None else needs
 
 
-def normalize(scopes,role):
-    """Validate scopes for a new token; ':write' implies ':read' so tokens are usable."""
+def granted(role,disabled=()):
+    """What a person may do: their role, minus the modules switched off for them."""
+    return ROLE_SCOPES.get(role,frozenset())-frozenset(disabled or ())
+
+
+def switched_off(scopes):
+    """Validate users.disabled_scopes; a module that cannot be read cannot be changed either."""
+    allowed=[s for s in SCOPES if s!='admin']   # administration is a role, not a module
+    unknown=[s for s in scopes if s not in allowed]
+    if unknown:raise ValueError('不能關閉的權限：'+'、'.join(unknown))
+    chosen=set(scopes)|{s.replace(':read',':write') for s in scopes if s.endswith(':read')}
+    return [s for s in allowed if s in chosen]
+
+
+def refusal(principal,needs,reading):
+    """Why this caller was refused, in words the person can act on."""
+    missing=[s for s in needs if not principal.has(s)]
+    if principal.via=='token':
+        if SESSION in missing:return '存取權杖不能用於帳號與金鑰管理，請用瀏覽器登入'
+        return '此存取權杖缺少權限：'+'、'.join(missing)
+    if 'admin' in missing:return '僅管理員可查看' if reading else '僅管理員可變更系統設定'
+    off=[s for s in missing if s in principal.disabled]
+    if off:return '系統管理員沒有為你的帳號開放'+('修改' if off[0].endswith(':write') and principal.has(off[0].replace(':write',':read')) else '')+'「'+MODULES[off[0].split(':')[0]]+'」'
+    return '你的帳號只能查看，不能新增或修改'
+
+
+def normalize(scopes,held):
+    """Validate scopes for a new token against what its owner holds; ':write' implies ':read' so tokens are usable."""
     unknown=[s for s in scopes if s not in SCOPES]
     if unknown:raise ValueError('不支援的權限：'+'、'.join(unknown))
     chosen=set(scopes)|{s.replace(':write',':read') for s in scopes if s.endswith(':write')}
     if not chosen:raise ValueError('請至少選擇一項權限')
-    beyond=chosen-ROLE_SCOPES.get(role,frozenset())
-    if beyond:raise ValueError('你的角色沒有這些權限：'+'、'.join(sorted(beyond)))
+    beyond=chosen-held
+    if beyond:raise ValueError('你的帳號沒有這些權限：'+'、'.join(sorted(beyond)))
     return [s for s in SCOPES if s in chosen]
 
 

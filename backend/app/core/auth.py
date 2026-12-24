@@ -103,9 +103,10 @@ class Principal:
     must_change_password:bool=False
     # None = everything the role allows; tokens carry an explicit, smaller set.
     scopes:frozenset|None=None
+    disabled:frozenset=frozenset()
 
     def has(self,*needs):
-        held=policy.ROLE_SCOPES.get(self.role,frozenset())
+        held=policy.granted(self.role,self.disabled)
         if self.scopes is not None:held=held&self.scopes
         return all(self.via!='token' if x==policy.SESSION else x in held for x in needs)
 
@@ -114,7 +115,7 @@ class Principal:
 
 
 def principal_for(user,via,session_id=None,scopes=None):
-    return Principal(id=user.id,username=user.username,role=user.role,via=via,display_name=user.display_name or user.username,session_id=session_id,must_change_password=user.must_change_password,scopes=scopes)
+    return Principal(id=user.id,username=user.username,role=user.role,via=via,display_name=user.display_name or user.username,session_id=session_id,must_change_password=user.must_change_password,scopes=scopes,disabled=frozenset(user.disabled_scopes or ()))
 
 
 def system_owner(db):
@@ -177,10 +178,7 @@ def enforce(principal,method,path,connection=None):
         raise HTTPException(403,'缺少 X-Requested-With 標頭')
     needs=policy.required(method,path)
     if principal.has(*needs):return
-    if principal.via=='token':
-        if policy.SESSION in needs:raise HTTPException(403,'存取權杖不能用於帳號與金鑰管理，請用瀏覽器登入')
-        raise HTTPException(403,'此存取權杖缺少權限：'+'、'.join(x for x in needs if not principal.has(x)))
-    raise HTTPException(403,'僅管理員可查看' if method in SAFE_METHODS else '僅管理員可變更系統設定')
+    raise HTTPException(403,policy.refusal(principal,needs,method in SAFE_METHODS))
 
 
 def auth(connection:HTTPConnection):
@@ -272,7 +270,7 @@ def set_password(db,user,password,must_change=False):
 
 def new_api_token(db,user,name,days=None,scopes=()):
     raw=TOKEN_PREFIX+secrets.token_urlsafe(32)
-    row=ApiToken(user_id=user.id,name=name[:100],scopes=policy.normalize(scopes,user.role),token_hash=digest(raw),prefix=raw[:12],expires_at=now()+timedelta(days=days) if days else None)
+    row=ApiToken(user_id=user.id,name=name[:100],scopes=policy.normalize(scopes,policy.granted(user.role,user.disabled_scopes)),token_hash=digest(raw),prefix=raw[:12],expires_at=now()+timedelta(days=days) if days else None)
     db.add(row);db.flush()
     return raw,row
 
@@ -285,14 +283,14 @@ def active_admins(db,exclude=None):
     return db.scalar(q)
 
 
-def create_user(db,username,password,role='member',display_name='',must_change=True,actor=None):
+def create_user(db,username,password,role='member',display_name='',must_change=True,actor=None,disabled_scopes=()):
     name=normalize_username(username)
-    if role not in ROLES:raise ValueError('角色只能是 admin 或 member')
+    if role not in ROLES:raise ValueError('角色只能是 '+'、'.join(ROLES))
     check_password_policy(password,name)
     if db.scalar(select(User.id).where(User.username==name)):raise ValueError('帳號已存在')
     first=not db.scalar(select(func.count()).select_from(User))
     if first:role='admin'
-    user=User(username=name,display_name=(display_name or name)[:80],role=role,password_hash=hash_password(password),must_change_password=must_change)
+    user=User(username=name,display_name=(display_name or name)[:80],role=role,password_hash=hash_password(password),must_change_password=must_change,disabled_scopes=policy.switched_off(disabled_scopes))
     db.add(user);db.flush()
     if first:claim_legacy(db,user.id)
     seed_user(db,user.id)
@@ -382,6 +380,6 @@ def ensure_initial_admin(db):
 
 
 def user_view(user):
-    return {'id':user.id,'username':user.username,'display_name':user.display_name,'role':user.role,'active':user.active,'must_change_password':user.must_change_password,
+    return {'id':user.id,'username':user.username,'display_name':user.display_name,'role':user.role,'disabled_scopes':user.disabled_scopes,'active':user.active,'must_change_password':user.must_change_password,
             'ai_daily_calls':user.ai_daily_calls,'ai_monthly_usd':user.ai_monthly_usd,
             'locked':bool(user.locked_until and user.locked_until>now()),'locked_until':user.locked_until,'last_login_at':user.last_login_at,'password_changed_at':user.password_changed_at,'created_at':user.created_at}

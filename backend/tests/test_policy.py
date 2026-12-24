@@ -127,6 +127,53 @@ def test_admin_scope_needs_the_admin_role_and_ends_with_it(db):
 
 
 @real
+def test_viewer_reads_and_changes_nothing(db):
+    make_user(db,'vic','viewer');c=login('vic');mine=[]
+    for method,path in api_routes():
+        needs=policy.required(method,path.replace('{','x').replace('}',''))
+        if method!='GET' and not A.PUBLIC.match(path) and policy.SESSION not in needs and policy.granted('viewer')>=set(needs):mine.append(path)
+    assert mine==['/api/v1/jobs/{jid}/cancel','/api/v1/jobs/{jid}/retry']  # both look for the write right of the job's module
+    for path in ('ledger/transactions','ledger/summary','wealth/overview','wealth/questions','strategies','instruments'):assert c.get('/api/v1/'+path).status_code==200,path
+    for method,path,body in (('post','ledger/accounts',{'name':'x','kind':'cash'}),('post','wealth/snapshots',None),('put','wealth/holdings',{'instrument_id':'0050','quantity':1}),('post','wealth/ask',{'question':'本月花多少'}),('post','ledger/webhook-keys',{'name':'x'})):
+        r=c.request(method,'/api/v1/'+path,json=body,headers=H);assert r.status_code==403 and '只能查看' in r.json()['detail'],path
+    assert c.get('/api/v1/sources').status_code==403 and c.get('/api/v1/auth/me').json()['scopes']==['research:read','ledger:read','wealth:read']
+    created,_=bearer(c);assert created['scopes']==['research:read','ledger:read','wealth:read']
+    assert c.post('/api/v1/auth/me/tokens',json={'name':'t','scopes':['ledger:write']},headers=H).status_code==422
+
+
+@real
+def test_modules_can_be_switched_off_for_one_person(db,monkeypatch):
+    from app import mcp_server,telegram
+    from app.core import api_keys
+    from app.modules.ledger.models import WebhookKey
+    user=make_user(db,'wes');c=login('wes');admin=login(*OWNER_LOGIN);raw,digest,prefix=api_keys.new_key()
+    db.add(WebhookKey(user_id=user.id,name='phone',key_hash=digest,prefix=prefix))
+    db.add(AppSetting(key='telegram:'+user.id,value={'enabled':True,'chat_id':'9'}));db.commit()
+    monkeypatch.setattr(telegram,'_token',lambda value,env:'1:x' if value else '')
+    _,api=bearer(c,scopes=['ledger:write','research:read'])
+    pay=lambda:TestClient(app).post('/api/v1/webhooks/apple-pay',json={'amount':'80','merchant':'全家'},headers={'X-API-Key':raw})
+    switch=lambda off:admin.patch('/api/v1/auth/users/'+user.id,json={'disabled_scopes':off},headers=H)
+    topics=lambda:[t for t in ('reports','budget_alerts','system_alerts') if telegram.recipients(db,t)]
+    assert pay().status_code==202 and topics()==['reports','budget_alerts']
+    # No research and no AI: the page, the token and the evening report stop at once.
+    assert switch(['ai:use','research:read']).json()['disabled_scopes']==['research:read','research:write','ai:use'];db.expire_all()
+    r=c.get('/api/v1/strategies');assert r.status_code==403 and r.json()['detail']=='系統管理員沒有為你的帳號開放「台股研究」'
+    assert '「AI 功能」' in c.post('/api/v1/wealth/ask',json={'question':'本月花多少'},headers=H).json()['detail']
+    assert api.get('/api/v1/strategies').status_code==403 and api.get('/api/v1/ledger/accounts').status_code==200 and topics()==['budget_alerts']
+    assert bearer(c)[0]['scopes']==['ledger:read','wealth:read'] and 'research:read' not in [x['id'] for x in c.get('/api/v1/auth/me/tokens/scopes').json()]
+    # Bookkeeping read-only: Apple Pay is refused too, reading still works.
+    assert switch(['ledger:write']).json()['disabled_scopes']==['ledger:write'];db.expire_all()
+    assert pay().status_code==403 and c.get('/api/v1/ledger/accounts').status_code==200 and c.get('/api/v1/strategies').status_code==200
+    assert '開放修改「記帳」' in c.post('/api/v1/ledger/accounts',json={'name':'x','kind':'cash'},headers=H).json()['detail']
+    who=mcp_server.caller_for_token(bearer(c)[0]['token']);assert who.may('categories') and not who.may('set_category')
+    assert switch(['admin']).status_code==422 and switch(['root']).status_code==422 and switch([]).json()['disabled_scopes']==[]
+    assert pay().status_code==202
+    r=admin.post('/api/v1/auth/users',json={'username':'xia','password':'Correct-horse-9','role':'viewer','disabled_scopes':['research:read']},headers=H)
+    assert r.status_code==201 and r.json()['role']=='viewer' and r.json()['disabled_scopes']==['research:read','research:write']
+    me=admin.get('/api/v1/auth/me').json()['id'];assert admin.patch('/api/v1/auth/users/'+me,json={'role':'viewer'},headers=H).status_code==422
+
+
+@real
 def test_jobs_hide_modules_a_token_cannot_read(db):
     user=make_user(db,'quin');c=login('quin')
     db.add_all([Job(kind=k,queue='ledger',payload={'user_id':user.id},status='failed') for k in ('ledger_classify','wealth_ask','backtest')]);db.commit()

@@ -4,7 +4,10 @@ import {Leaf,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Unlock} fr
 import {api,post,patch,del,dateTime} from './api'
 import {Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
 
-const ROLE={admin:'系統管理員',member:'一般使用者'}
+const ROLE={admin:'系統管理員',member:'一般使用者',viewer:'只能查看'}
+const MODULE=[['research','台股研究','行情、自選股、策略、報告'],['ledger','記帳','交易、分類、預算、對帳'],['wealth','淨值與持股','總資產、實盤持股']]
+// users.disabled_scopes in words, for the user list.
+const switchedOff=u=>[...MODULE.flatMap(([k,n])=>u.disabled_scopes.includes(k+':read')?['沒有'+n]:u.disabled_scopes.includes(k+':write')&&u.role!=='viewer'?[n+'唯讀']:[]),...(u.disabled_scopes.includes('ai:use')&&u.role!=='viewer'?['沒有 AI']:[])]
 const EVENT={login:'登入',logout:'登出',password_change:'變更密碼',password_reset:'管理員重設密碼',user_created:'建立帳號',user_updated:'更新帳號',user_deleted:'刪除帳號',token_created:'建立存取權杖'}
 const SCOPE={'research:read':'台股研究：讀取','research:write':'台股研究：修改','ledger:read':'記帳：讀取','ledger:write':'記帳：新增與修改','wealth:read':'淨值與持股：讀取','wealth:write':'淨值與持股：修改','ai:use':'使用 AI（消耗額度）',admin:'管理共用系統設定'}
 // Short form for the token list: one line per area.
@@ -101,7 +104,7 @@ function Events({path,refresh,showUser}){
 }
 
 export function Users(props){
- const [n,setN]=useState(0),[tab,setTab]=useState('users'),[create,setCreate]=useState(false),[reset,setReset]=useState(null),[remove,setRemove]=useState(null),[limit,setLimit]=useState(null)
+ const [n,setN]=useState(0),[tab,setTab]=useState('users'),[create,setCreate]=useState(false),[reset,setReset]=useState(null),[remove,setRemove]=useState(null),[limit,setLimit]=useState(null),[rights,setRights]=useState(null)
  const {data,error}=useLoad('/auth/users',props.refresh+n)
  const reload=()=>setN(x=>x+1)
  const change=(u,body,msg)=>props.act(()=>patch('/auth/users/'+u.id,body),msg).then(reload).catch(()=>{})
@@ -111,13 +114,15 @@ export function Users(props){
   <Tabs tab={tab} setTab={setTab} items={[['users','帳號'],['quota','AI 額度預設值'],['events','全部登入紀錄']]}/>
   {tab==='users'&&<Panel title="帳號"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[
    {label:'使用者',render:x=><div className="source-name"><span className="source-icon"><ShieldCheck size={16}/></span><div><strong>{x.display_name||x.username}</strong><small>{x.username}{x.id===props.me?.id?' · 你':''}</small></div></div>},
-   {label:'角色',render:x=><select className="role-select" value={x.role} disabled={x.id===props.me?.id} onChange={e=>change(x,{role:e.target.value},'角色已更新')}><option value="member">一般使用者</option><option value="admin">系統管理員</option></select>},
+   {label:'角色',render:x=><select className="role-select" value={x.role} disabled={x.id===props.me?.id} onChange={e=>change(x,{role:e.target.value},'角色已更新')}>{Object.entries(ROLE).map(([k,n])=><option key={k} value={k}>{n}</option>)}</select>},
+   {label:'開放的功能',render:x=><button className="text-button" title="點一下調整這個帳號能用的功能" onClick={()=>setRights(x)}>{switchedOff(x).join('、')||'全部'}</button>},
    {label:'狀態',render:x=><span>{x.active?<Badge status="ok">啟用</Badge>:<Badge>停用</Badge>} {x.locked&&<Badge status="failed">鎖定中</Badge>} {x.must_change_password&&<Badge>待改密碼</Badge>}</span>},
    {label:'上次登入',render:x=>x.last_login_at?dateTime(x.last_login_at):'從未登入'},{label:'裝置',key:'active_sessions'},
    {label:'AI 用量',render:x=><button className="text-button" title="過去 24 小時的互動呼叫／本月付費金額，點一下調整上限" onClick={()=>setLimit(x)}><span className="nowrap">{x.ai_quota.daily_calls.used}／{x.ai_quota.daily_calls.limit??'不限'} 次<small className="block">US${Number(x.ai_quota.monthly_usd.used).toFixed(2)}／{x.ai_quota.monthly_usd.limit==null?'不限':Number(x.ai_quota.monthly_usd.limit).toFixed(2)}</small></span></button>},
    {label:'操作',render:x=><div className="row-actions">{x.locked&&<Button ghost onClick={()=>change(x,{unlock:true},'已解除鎖定')}><Unlock size={14}/>解鎖</Button>}
     {x.id!==props.me?.id&&<><Button ghost onClick={()=>setReset(x)}>重設密碼</Button><Button ghost onClick={()=>change(x,{active:!x.active},x.active?'已停用並登出':'已啟用')}>{x.active?'停用':'啟用'}</Button><Button ghost onClick={()=>setRemove(x)}>刪除</Button></>}</div>}]}/></Panel>}
   {tab==='quota'&&<QuotaDefaults act={props.act} onSaved={reload}/>}
+  {rights&&<ModuleSwitches user={rights} act={props.act} onClose={()=>{setRights(null);reload()}}/>}
   {limit&&<PersonalQuota user={limit} act={props.act} onClose={()=>{setLimit(null);reload()}}/>}
   {tab==='events'&&<Events path="/auth/events" refresh={props.refresh+n} showUser/>}
   {create&&<CreateUser act={props.act} onClose={()=>{setCreate(false);reload()}}/>}
@@ -133,6 +138,17 @@ function QuotaDefaults({act,onSaved}){
  return <Panel title="一般使用者的 AI 額度預設值" description="避免一個人用完全站的模型配額。管理員預設不限；個別帳號可在帳號清單點額度另外設定。"><form className="form-stack" onSubmit={e=>{e.preventDefault();act(()=>api('/settings/ai-quota',{method:'PUT',body:JSON.stringify({member_daily_calls:Number(data.member_daily_calls),member_classify_calls:Number(data.member_classify_calls),member_monthly_usd:String(data.member_monthly_usd)})}),'已更新 AI 額度預設值').then(onSaved).catch(()=>{})}}>
   <div className="form-grid">{field('member_daily_calls','每人 24 小時互動呼叫','顧問、財報問答與 AI 策略草稿；每題約 2 次')}{field('member_classify_calls','每人 24 小時自動分類','用完後，新商家改進待審核，不會漏帳')}</div>
   {field('member_monthly_usd','每人每月付費模型上限（美元）','只計算付費模型；地端免費模型不受此限','0.01')}<Button type="submit">保存</Button></form></Panel>
+}
+
+function ModuleSwitches({user,act,onClose}){
+ const [off,setOff]=useState(user.disabled_scopes),[error,setError]=useState(''),viewer=user.role==='viewer'
+ const level=k=>off.includes(k+':read')?'off':viewer||off.includes(k+':write')?'read':'write'
+ const choose=(k,v)=>setOff([...off.filter(x=>!x.startsWith(k+':')),...(v==='write'?[]:v==='read'?(viewer?[]:[k+':write']):[k+':read',k+':write'])])
+ return <Modal title={'開放的功能：'+user.username} onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>patch('/auth/users/'+user.id,{disabled_scopes:off}),'已更新開放的功能');onClose()}catch(x){setError(x.message)}}}><ErrorBox message={error}/>
+  {MODULE.map(([k,name,hint])=><Field key={k} label={name} hint={hint}><select value={level(k)} onChange={e=>choose(k,e.target.value)}>{!viewer&&<option value="write">可以查看與修改</option>}<option value="read">只能查看</option><option value="off">不開放</option></select></Field>)}
+  {!viewer&&<Check checked={!off.includes('ai:use')} onChange={e=>setOff(e.target.checked?off.filter(x=>x!=='ai:use'):[...off,'ai:use'])}>可以使用 AI（財務顧問、財報問答、AI 策略草稿）</Check>}
+  <Notice>立即生效，也會限制這個帳號的 Telegram bot、Apple Pay 捷徑與存取權杖。已有的資料會保留，重新開放後就看得到。</Notice>
+  <div className="modal-actions"><Button type="submit">保存</Button></div></form></Modal>
 }
 
 function PersonalQuota({user,act,onClose}){
@@ -151,7 +167,7 @@ function CreateUser({act,onClose}){
  const [form,setForm]=useState({username:'',display_name:'',role:'member',password:randomPassword()}),[error,setError]=useState('')
  return <Modal title="新增使用者" onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>post('/auth/users',form),'已建立帳號');onClose()}catch(x){setError(x.message)}}}><ErrorBox message={error}/>
   <div className="form-grid"><Field label="帳號" hint="3–40 個英數字，可含 . _ -"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value.toLowerCase()})} autoCapitalize="none" required/></Field><Field label="顯示名稱"><input value={form.display_name} onChange={e=>setForm({...form,display_name:e.target.value})}/></Field></div>
-  <Field label="角色" hint="只有系統管理員能操作模型、Agent、排程、資料來源、外部 MCP 與帳號；看不到別人的記帳、選股、報告與提問。每個人都可以設定自己的 Telegram bot。"><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}><option value="member">一般使用者</option><option value="admin">系統管理員</option></select></Field>
+  <Field label="角色" hint="只有系統管理員能操作模型、Agent、排程、資料來源、外部 MCP 與帳號；看不到別人的記帳、選股、報告與提問。「只能查看」的帳號不能記帳、改自選股或使用 AI。每個人都可以設定自己的 Telegram bot。"><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}>{Object.entries(ROLE).map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></Field>
   <TempPassword value={form.password} onChange={v=>setForm({...form,password:v})} username={form.username}/>
   <Notice>新帳號會自動建立預設記帳分類與四套策略範本；自選股、記帳與淨值從空白開始。</Notice>
   <div className="modal-actions"><Button type="submit" disabled={!strongEnough(form.password,form.username)}>建立</Button></div></form></Modal>

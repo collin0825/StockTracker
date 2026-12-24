@@ -8,7 +8,7 @@ from ..db import Base,now
 from ..models import uid
 
 SCHEMA='core'
-ROLES=('admin','member')
+ROLES=('admin','member','viewer')
 
 
 class User(Base):
@@ -21,6 +21,8 @@ class User(Base):
     password_hash:Mapped[str]=mapped_column(String(200))
     active:Mapped[bool]=mapped_column(Boolean,default=True)
     must_change_password:Mapped[bool]=mapped_column(Boolean,default=True)
+    # Scopes an administrator switched off for this person (core/policy.py).
+    disabled_scopes:Mapped[list]=mapped_column(JSONB,default=list,server_default=text("'[]'::jsonb"))
     # Personal AI limits; NULL = the site default for members, no personal limit for admins (core/quota.py).
     ai_daily_calls:Mapped[int|None]=mapped_column(Integer,nullable=True)
     ai_monthly_usd:Mapped[Decimal|None]=mapped_column(Numeric(10,2),nullable=True)

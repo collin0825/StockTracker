@@ -183,7 +183,7 @@ td .role-select{min-width:112px;padding-left:9px;padding-right:4px}
 /* Phone: bottom navigation, room for the notch and home bar, rows as cards */
 .bottom-nav,.drawer-shade{display:none}
 @media(max-width:720px){
-.bottom-nav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;inset:auto 0 0;z-index:15;background:#0b1017;border-top:1px solid var(--border);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.bottom-nav{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;position:fixed;inset:auto 0 0;z-index:15;background:#0b1017;border-top:1px solid var(--border);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .bottom-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:58px;border:0;background:none;color:var(--muted);font-size:11px}.bottom-nav button[aria-current]{color:var(--accent);font-weight:600}
 .bottom-nav .add{color:#071019}.bottom-nav .add svg{background:var(--accent);border-radius:14px;padding:8px;width:46px;height:42px}
 .drawer-shade{display:block;position:fixed;inset:0;background:#000000a0;z-index:18}

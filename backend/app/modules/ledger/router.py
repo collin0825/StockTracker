@@ -69,10 +69,13 @@ def webhook_key(db,x_api_key):
     if not x_api_key:
         metrics.WEBHOOK.labels('unauthorized').inc();raise HTTPException(401,'缺少 X-API-Key')
     key=db.scalar(select(WebhookKey).where(WebhookKey.key_hash==api_keys.hash_key(x_api_key),WebhookKey.revoked_at.is_(None)))
+    from ...core.auth import principal_for
     from ...core.models import User
     owner=db.get(User,key.user_id) if key else None
     if not key or not owner or not owner.active:
         metrics.WEBHOOK.labels('unauthorized').inc();raise HTTPException(401,'X-API-Key 無效或已撤銷')
+    if not principal_for(owner,'webhook').has('ledger:write'):
+        metrics.WEBHOOK.labels('unauthorized').inc();raise HTTPException(403,'這個帳號沒有記帳權限')
     key.last_used_at=now()
     return key
 

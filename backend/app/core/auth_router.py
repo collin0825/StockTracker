@@ -11,6 +11,8 @@ from ..data import json_value
 from . import auth as A,policy,quota
 from .models import User,UserSession,ApiToken,LoginEvent
 
+Role=Literal['admin','member','viewer']
+
 router=APIRouter(prefix='/api/v1/auth',tags=['auth'])
 
 
@@ -156,13 +158,13 @@ class TokenInput(Strict):
     name:str=Field(min_length=1,max_length=100)
     expires_days:int|None=Field(None,ge=1,le=730)
     # Read-only unless the caller asks for more.
-    scopes:list[str]=Field(default_factory=lambda:sorted(policy.READ_ONLY),max_length=20)
+    scopes:list[str]|None=Field(None,max_length=20)
 
 
 @router.post('/me/tokens',status_code=201)
 def token_create(data:TokenInput,user=Depends(A.current_user),db=Depends(get_db)):
     if user.via!='session':raise HTTPException(403,'請用瀏覽器登入後建立存取權杖')
-    raw,row=A.new_api_token(db,db.get(User,user.id),data.name,data.expires_days,data.scopes)
+    raw,row=A.new_api_token(db,db.get(User,user.id),data.name,data.expires_days,[s for s in policy.READ_ONLY if user.has(s)] if data.scopes is None else data.scopes)
     A.record(db,'token_created',True,user=db.get(User,user.id),detail={'token_id':row.id,'name':row.name,'scopes':row.scopes});db.commit()
     return {**json_value(token_view(row)),'token':raw,'notice':'權杖只顯示這一次；可用於 MCP（Authorization: Bearer）與腳本，只能做勾選的事。'}
 
@@ -191,19 +193,21 @@ def users(admin=Depends(A.require_admin),db=Depends(get_db)):
 class UserCreate(Strict):
     username:str=Field(min_length=3,max_length=40)
     display_name:str=Field('',max_length=80)
-    role:Literal['admin','member']='member'
+    role:Role='member'
+    disabled_scopes:list[str]=Field(default_factory=list,max_length=20)
     password:str=Field(min_length=1,max_length=128)
 
 
 @router.post('/users',status_code=201)
 def user_create(data:UserCreate,admin=Depends(A.require_admin),db=Depends(get_db)):
-    user=A.create_user(db,data.username,data.password,data.role,data.display_name,must_change=True,actor=admin);db.commit()
+    user=A.create_user(db,data.username,data.password,data.role,data.display_name,must_change=True,actor=admin,disabled_scopes=data.disabled_scopes);db.commit()
     return json_value(A.user_view(user))
 
 
 class UserPatch(Strict):
     display_name:str|None=Field(None,min_length=1,max_length=80)
-    role:Literal['admin','member']|None=None
+    role:Role|None=None
+    disabled_scopes:list[str]|None=Field(None,max_length=20)
     active:bool|None=None
     unlock:bool=False
     # Sending null clears a personal limit and returns to the site default.
@@ -220,11 +224,13 @@ def target(db,uid):
 @router.patch('/users/{uid}')
 def user_patch(uid:str,data:UserPatch,admin=Depends(A.require_admin),db=Depends(get_db)):
     row=target(db,uid)
-    losing_admin=(data.role=='member' and row.role=='admin') or (data.active is False and row.role=='admin' and row.active)
+    demoted=data.role not in (None,'admin')
+    losing_admin=(demoted and row.role=='admin') or (data.active is False and row.role=='admin' and row.active)
     if losing_admin and not A.active_admins(db,exclude=row.id):raise ValueError('至少要保留一位啟用中的管理員')
-    if uid==admin.id and (data.active is False or data.role=='member'):raise ValueError('不能停用或降級自己的帳號')
+    if uid==admin.id and (data.active is False or demoted):raise ValueError('不能停用或降級自己的帳號')
     if data.display_name is not None:row.display_name=data.display_name.strip()
     if data.role:row.role=data.role
+    if data.disabled_scopes is not None:row.disabled_scopes=policy.switched_off(data.disabled_scopes)
     if data.active is not None:
         row.active=data.active
         if not data.active:A.revoke_sessions(db,row.id)

@@ -60,11 +60,11 @@ def ready(config,topic=None):
 
 def recipients(db,topic):
     """[(user id, configuration)] of active people whose own bot is on and who want this kind of message."""
+    from .core.auth import principal_for
     from .core.models import User
-    q=select(User).where(User.active.is_(True)).order_by(User.created_at,User.id)
-    if topic=='system_alerts':q=q.where(User.role=='admin')
-    found=[]
-    for user in db.scalars(q):
+    needs={'reports':'research:read','budget_alerts':'ledger:read','system_alerts':'admin'}[topic];found=[]
+    for user in db.scalars(select(User).where(User.active.is_(True)).order_by(User.created_at,User.id)):
+        if not principal_for(user,'telegram').has(needs):continue
         try:config=configuration(db,user.id)
         except ValueError:continue  # one unreadable token must not silence everyone else
         if ready(config,topic):found.append((user.id,config))
