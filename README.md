@@ -17,7 +17,13 @@
 - **監控**：Prometheus（9090）＋ Grafana（3000）三張儀表板與告警。見 [監控](docs/observability.md)。
 - Embedding 使用遠端 Ollama 上的 `bge-m3`（1024 維），本機不跑模型，見 [Embedding server](docs/embedding-server.md)。規劃與取捨見 [Wealth OS 規劃](docs/wealth-os-plan.md)。
 
-**多使用者**：帳號密碼登入，**每個人的自選股、策略、回測、模擬帳戶、監控、記帳與淨值彼此分開**。資料來源、模型、排程與報告共用，由管理員管理。支援強制改密碼、登入裝置管理、錯誤鎖定、登入紀錄，以及給 MCP 與腳本用的個人存取權杖。見 [登入與多使用者](docs/auth.md)。
+**多使用者**：帳號密碼登入，**每個人的自選股、策略、回測、模擬帳戶、監控、記帳與淨值彼此分開**。資料來源、模型、排程與報告只有管理員看得到。支援強制改密碼、登入裝置管理、錯誤鎖定、登入紀錄，以及給 MCP 與腳本用、可限定權限範圍的個人存取權杖；每個人有自己的 AI 額度。見 [登入與多使用者](docs/auth.md)。
+
+**外幣**：帳戶與交易支援 19 種外幣，依台灣銀行牌告中價換算進支出與淨值，見 [記帳說明](docs/ledger.md)。
+
+**自動部署**：合併進 `main` 後，主機自動備份資料庫、更新，失敗時自動回復上一版。見 [自動部署](docs/deploy.md)。
+
+**接下來**：手機優先與家庭共享，見 [下一個里程碑](docs/next-milestone.md) 與 [權限與共享架構](docs/permissions-and-sharing.md)。
 
 A9／A10 初始關閉。沒有 LLM 時，分類只走記憶，其餘進待確認；到「記帳設定 → AI」選擇路由後才會呼叫模型。
 
@@ -253,6 +259,8 @@ git log -1 --oneline
 ```bash
 podman compose exec -T api python -m app.testing
 ```
+
+部署腳本的測試不需要任何套件：`python3 -m unittest discover -s scripts/tests`。
 
 本機開發亦可在 `backend` 的虛擬環境執行 `python -m app.testing`，可加 `--cov=app` 看覆蓋率。前端執行 `npm run build`。測試不連 embedding server，用假向量取代。
 

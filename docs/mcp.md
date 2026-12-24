@@ -5,9 +5,10 @@
 - 實作：`backend/app/mcp_server.py`，官方 Python SDK（FastMCP），Streamable HTTP，stateless + JSON 回應。
 - 位址：`http://127.0.0.1:8090/mcp`，只綁本機。
 - 驗證與身分：每次呼叫都代表一位使用者，只看得到那個人的記帳、持股與自選股。
-  - **建議**：在「帳號 → 帳號與登入 → 存取權杖」建立自己的 `wpat_…` 權杖，用 `Authorization: Bearer wpat_…` 連接，MCP 就會以你的帳號身分操作。
+  - **建議**：在「帳號 → 帳號與登入 → 存取權杖」建立自己的 `wpat_…` 權杖，用 `Authorization: Bearer wpat_…` 連接，MCP 就會以你的帳號身分操作，而且**只看得到勾選範圍內的工具**。
   - `MCP_TOKEN`（由 `scripts/configure.py` 產生）或 `APP_TOKEN`：身分是系統擁有者，也就是最早建立的啟用中管理員。
-- Host 標頭只接受 `127.0.0.1`、`localhost`、`mcp`，用來防 DNS rebinding。
+  - `.env` 設 `MCP_READ_ONLY=true` 會移除**所有連線**的寫入工具。
+- Host 標頭只接受 `127.0.0.1`、`localhost`、`mcp`，用來防 DNS rebinding。要用其他名稱連線（例如 `tailscale serve`），在 `.env` 的 `MCP_ALLOWED_HOSTS` 加上該主機名稱，以逗號分隔。
 
 ## 連接
 
@@ -43,25 +44,25 @@ curl -s http://127.0.0.1:8090/mcp -H "Authorization: Bearer wpat_你的權杖" \
 
 ## 工具
 
-除 `set_category` 外皆為唯讀（`readOnlyHint`）。
+除 `set_category` 外皆為唯讀（`readOnlyHint`）。權杖沒有對應的權限時，該工具不會出現在清單，直接呼叫也會被拒絕。
 
-| 工具 | 用途 |
-| --- | --- |
-| `net_worth` | 目前淨資產：現金、證券市值、信用卡負債、各帳戶餘額 |
-| `net_worth_history` | 每日淨資產快照序列 |
-| `spending_total` | 指定期間（可限分類）的支出合計 |
-| `spending_breakdown` | 依分類／大類／商家／日／月分組 |
-| `budget_status` | 本月各分類預算使用率與進度 |
-| `list_transactions` | 交易查詢（期間、分類、商家關鍵字、狀態） |
-| `review_queue` | 待人工確認的交易與 AI 建議分類 |
-| `categories` | 分類樹 |
-| `set_category` | **寫入**：修正一筆交易分類，並更新商家記憶 |
-| `quote` | 個股最新收盤 |
-| `affordability` | 某筆金額可買幾股（含 0.1425% 手續費、最低 20 元） |
-| `what_if_cut` | 「若每月少花 X 類」可省多少、可多買幾股 |
-| `portfolio` | 持股市值與損益 |
-| `search_filings` | 重大訊息／新聞 RAG 檢索（向量優先，關鍵字備援） |
-| `watchlist_signals` | 自選股的策略訊號 |
+| 工具 | 用途 | 需要的權限 |
+| --- | --- | --- |
+| `net_worth` | 目前淨資產：現金、證券市值、信用卡負債、各帳戶餘額 | `wealth:read` |
+| `net_worth_history` | 每日淨資產快照序列 | `wealth:read` |
+| `spending_total` | 指定期間（可限分類）的支出合計 | `ledger:read` |
+| `spending_breakdown` | 依分類／大類／商家／日／月分組 | `ledger:read` |
+| `budget_status` | 本月各分類預算使用率與進度 | `ledger:read` |
+| `list_transactions` | 交易查詢（期間、分類、商家關鍵字、狀態） | `ledger:read` |
+| `review_queue` | 待人工確認的交易與 AI 建議分類 | `ledger:read` |
+| `categories` | 分類樹 | `ledger:read` |
+| `set_category` | **寫入**：修正一筆交易分類，並更新商家記憶 | `ledger:write` |
+| `quote` | 個股最新收盤 | `research:read` |
+| `affordability` | 某筆金額可買幾股（含 0.1425% 手續費、最低 20 元） | `research:read` |
+| `what_if_cut` | 「若每月少花 X 類」可省多少、可多買幾股 | `ledger:read`、`research:read` |
+| `portfolio` | 持股市值與損益 | `wealth:read` |
+| `search_filings` | 重大訊息／新聞 RAG 檢索（向量優先，關鍵字備援） | `research:read` |
+| `watchlist_signals` | 自選股的策略訊號 | `research:read` |
 
 ## 安全
 

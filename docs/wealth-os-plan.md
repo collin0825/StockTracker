@@ -13,6 +13,7 @@
 > - 帳單對帳用標準庫 `SequenceMatcher` 加包含加分，沒有新增 `rapidfuzz` 相依。
 > - 實盤持倉：手動輸入（`wealth.holdings`），券商 CSV 匯入尚未做。
 > - **多使用者已實作**（原列在 Phase 4 之後）：`core` schema 存放帳號、session、存取權杖與登入紀錄；自選股、策略、回測、模擬帳戶、監控、筆記、記帳與淨值都依 `user_id` 隔離。詳見 [auth.md](auth.md)。
+> - **權限範圍、個人 AI 額度、多幣別與自動部署已實作**（2026-12-24）。設計見 [細粒度權限與家庭共享架構](permissions-and-sharing.md) 與 [自動部署](deploy.md)；接下來做什麼見 [下一個里程碑](next-milestone.md)。
 
 ---
 

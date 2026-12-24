@@ -1,0 +1,92 @@
+# 自動部署
+
+合併進 `main` 後，執行 Wealth OS 的主機會自己換成新版本。主機**主動去拉**映像，不需要對外開放任何連接埠，GitHub 上也沒有這台主機的任何憑證。
+
+```
+合併進 main ─▶ GitHub Actions 檢查與發佈映像 ─▶ GHCR :latest
+                                                  ▲ 每 5 分鐘詢問一次
+主機定時器 ─▶ scripts/deploy.py run ───────────────┘
+   發現新版本 → 等五個映像都到齊 → 下載 → 備份資料庫 → 啟動 → 健康檢查
+                                                              └ 失敗 → 回復上一版
+```
+
+## 安裝
+
+```bash
+python3 scripts/deploy.py install
+```
+
+這會：
+
+- 建立 `~/.wealth-os/`（只有你的帳號能讀），放設定、`.env` 的副本、備份與紀錄。
+- 建立每 5 分鐘執行一次的定時器：macOS 用 launchd，Linux 用 systemd 使用者服務。
+
+不直接讀專案裡的 `.env` 與腳本，是因為 macOS 的背景工作不一定有權限讀外接磁碟，而且磁碟可能沒掛載。**改了專案的 `.env` 之後要執行 `sync-env`**，下次部署才會生效。
+
+| 選項 | 預設 | 說明 |
+| --- | --- | --- |
+| `--channel` | `latest` | `latest` 跟 `main`；`dev` 跟 `dev` 分支，適合測試機 |
+| `--interval` | `300` | 檢查間隔（秒） |
+| `--env-file` | 專案的 `.env` | 要複製的設定檔 |
+
+## 日常操作
+
+```bash
+python3 scripts/deploy.py status      # 目前版本、上一版、失敗紀錄
+python3 scripts/deploy.py run         # 立刻檢查一次
+python3 scripts/deploy.py run --force # 連先前失敗或手動退掉的版本也重試
+python3 scripts/deploy.py rollback    # 回到上一版
+python3 scripts/deploy.py sync-env    # 重新複製 .env
+python3 scripts/deploy.py uninstall   # 停止自動部署，服務與資料不受影響
+tail -f ~/.wealth-os/deploy.log
+```
+
+- `rollback` 之後，被退掉的版本不會再自動裝回來，有更新的版本時才會繼續。
+- 改了 `scripts/deploy.py` 本身，要再執行一次 `install` 才會更新主機上的副本。
+- 自動部署啟用後，在專案目錄執行 `podman compose up --build` 會換回本機建置的映像，直到下一個新版本發佈。
+
+## 失敗時會發生什麼
+
+- **下載或備份失敗**：什麼都不動，下次再試。
+- **啟動或健康檢查失敗**：保存容器紀錄到 `~/.wealth-os/last-failure.log`，再用上一版的映像啟動。同一個壞版本不會自動重試。
+- **資料庫不會自動還原**：退回程式時，資料庫維持在新版結構，部署期間新增的資料也都保留。
+- 每次部署前的備份在 `~/.wealth-os/backups/`，保留最近 5 份，並確認過可以讀取。需要還原時手動執行：
+
+```bash
+# 會丟掉備份之後的所有資料。先停止其他服務，重建資料庫，再還原與啟動。
+podman ps --format '{{.Names}}' | grep '^twstock-research-' | grep -v postgres > /tmp/wos-services
+xargs podman stop < /tmp/wos-services
+podman exec twstock-research-postgres-1 dropdb -U twstock --maintenance-db postgres --force twstock
+podman exec twstock-research-postgres-1 createdb -U twstock --maintenance-db postgres twstock
+podman exec -i twstock-research-postgres-1 pg_restore -U twstock -d twstock --exit-on-error < ~/.wealth-os/backups/檔名.dump
+xargs podman start < /tmp/wos-services
+```
+
+這些備份和資料庫在同一台機器上，**不能取代異地備份**。備份含有全部帳務資料，`.env` 含有所有金鑰，請勿放進雲端同步資料夾。
+
+## 寫資料庫遷移的規則
+
+自動回復要能成功，舊程式就必須能在新結構上執行：
+
+- 同一版只能**新增**：可為空的欄位、有預設值的欄位、新資料表、新索引。
+- 刪除、改名、改型別或加上 `NOT NULL` 要拆成兩版：先讓程式不再使用，下一版再刪。
+
+## 實際演練（2026-12-24）
+
+用獨立的專案名稱、連接埠、資料庫與本機映像庫，走完整流程：
+
+| 情境 | 結果 | 網站中斷 |
+| --- | --- | --- |
+| 首次部署 A | 十二個服務全部啟動，健康檢查通過 | — |
+| A → B（正常版本） | 備份後更新 | 約 16 秒 |
+| B → C（程式無法啟動，且多一個遷移） | 自動回到 B，資料保留 | 約 21 秒 |
+| 定時器再次執行 | 不重試 C | 0 |
+| 手動 `rollback` 到 A | 成功，定時器沒有把它蓋掉 | — |
+| 把部署前的備份還原到較新結構的資料庫 | 資料與結構都回到備份當時 | — |
+
+更新時會短暫中斷，因為每個服務只有一份。Apple Pay 捷徑在這段時間送出會失敗，請使用[離線累積後補傳](apple-pay-shortcut.md)的設定。
+
+## 限制
+
+- 主機要開機、已登入，而且 Podman machine 在執行。Podman 沒開時會跳過，等它啟動後再部署；**不會替你啟動 Podman**。
+- 沒有驗證映像簽章，信任來自 GitHub 帳號與 `main` 的合併權限。所以要為 `main` 開啟分支保護，並為 GitHub 帳號開啟兩步驟驗證。

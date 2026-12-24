@@ -4,12 +4,14 @@ Wealth OS 的商家記憶與財報／新聞 RAG 使用 **bge-m3（1024 維）**�
 
 ## 2026-12-24 實際執行紀錄
 
-Server：`192.168.10.20:11434`（Ollama `0.40.25`，原有 `gemma4:26b-a4b`、`muse-glimmer-1.5:30b`）。
+Server：區網的 Ollama，位址只放在 `.env` 的 `OLLAMA_BASE_URL`（Ollama `0.40.25`，原有 `gemma4:26b-a4b`、`muse-glimmer-1.5:30b`）。
+
+以下指令先載入位址：`export $(grep ^OLLAMA_BASE_URL= .env)`
 
 ### 1. 確認聊天模型不能當 embedding 用
 
 ```bash
-curl -s -m 60 http://192.168.10.20:11434/api/embed \
+curl -s -m 60 $OLLAMA_BASE_URL/api/embed \
   -d '{"model":"gemma4:26b-a4b","input":["全家便利商店"]}'
 # → {"error":"This server does not support embeddings. Start it with `--embeddings`"}
 ```
@@ -17,7 +19,7 @@ curl -s -m 60 http://192.168.10.20:11434/api/embed \
 ### 2. 透過 Ollama HTTP API 下載 bge-m3（不需要 SSH）
 
 ```bash
-curl -s -m 590 http://192.168.10.20:11434/api/pull \
+curl -s -m 590 $OLLAMA_BASE_URL/api/pull \
   -d '{"model":"bge-m3","stream":false}'
 # → {"status":"success"}
 ```
@@ -27,7 +29,7 @@ curl -s -m 590 http://192.168.10.20:11434/api/pull \
 ### 3. 驗證 OpenAI 相容介面與維度
 
 ```bash
-curl -s -m 60 http://192.168.10.20:11434/v1/embeddings \
+curl -s -m 60 $OLLAMA_BASE_URL/v1/embeddings \
   -H 'Content-Type: application/json' \
   -d '{"model":"bge-m3","input":["全家便利商店 南京店","全家","全聯福利中心"]}'
 ```
@@ -44,7 +46,7 @@ curl -s -m 60 http://192.168.10.20:11434/v1/embeddings \
 ### 4. 檢查已安裝模型
 
 ```bash
-curl -s http://192.168.10.20:11434/api/tags | python3 -c \
+curl -s $OLLAMA_BASE_URL/api/tags | python3 -c \
   "import json,sys;print([m['name'] for m in json.load(sys.stdin)['models']])"
 ```
 
@@ -62,9 +64,9 @@ EMBEDDING_TIMEOUT_SECONDS=10
 
 ```bash
 # 更新到最新版 bge-m3（重新 pull 同名模型）
-curl -s http://192.168.10.20:11434/api/pull -d '{"model":"bge-m3","stream":false}'
+curl -s $OLLAMA_BASE_URL/api/pull -d '{"model":"bge-m3","stream":false}'
 # 刪除
-curl -s -X DELETE http://192.168.10.20:11434/api/delete -d '{"model":"bge-m3"}'
+curl -s -X DELETE $OLLAMA_BASE_URL/api/delete -d '{"model":"bge-m3"}'
 ```
 
 更新模型版本後，已存的向量與新向量不一定相容。請在「記帳設定」執行「重算向量」，或呼叫 `POST /api/v1/ledger/embeddings/rebuild`。
