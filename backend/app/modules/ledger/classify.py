@@ -138,8 +138,8 @@ def classify_transaction(db,tx_id,force=False,http=None,embed=None,llm=None):
     return {'status':'needs_review','stages':detail['stages']}
 
 
-def correct(db,tx,category_id,apply_to_same_merchant=True):
-    """User feedback: set the category, learn the merchant, optionally fix siblings."""
+def correct(db,tx,category_id,apply_to_same_merchant=True,may_change=lambda tx:True):
+    """User feedback: set the category, learn the merchant, optionally fix those siblings this person may change."""
     previous_source,previous_category=tx.classify_source,tx.category_id
     if previous_category!=category_id and previous_source in ('memory_exact','memory_vector','llm_local','llm_cloud'):
         metrics.OVERRIDE.labels(previous_source).inc()
@@ -149,7 +149,8 @@ def correct(db,tx,category_id,apply_to_same_merchant=True):
     updated=0
     if apply_to_same_merchant and tx.merchant_norm:
         for other in db.scalars(select(LedgerTransaction).where(LedgerTransaction.space_id==tx.space_id,LedgerTransaction.merchant_norm==tx.merchant_norm,LedgerTransaction.id!=tx.id,LedgerTransaction.status.in_(['pending','needs_review']))):
-            other.category_id=category_id;other.classify_source='memory_exact';other.status='classified';other.ai_confidence=Decimal('1');other.updated_at=now();updated+=1
+            if not may_change(other):continue
+            other.category_id=category_id;other.classify_source='memory_exact';other.status='classified';other.ai_confidence=Decimal('1');other.updated_at=now();other.version+=1;updated+=1
     return {'memory_id':mem.id if mem else None,'embedding_pending':bool(mem and mem.embedding is None),'also_updated':updated,'overridden':previous_source if previous_category!=category_id and previous_source in ('memory_exact','memory_vector','llm_local','llm_cloud') else None}
 
 

@@ -115,7 +115,7 @@ def test_statement_import_uses_account_currency_and_does_not_match_other_currenc
         rates(db,USD='32');usd=account(db,'美金卡','USD','credit_card')
         spend(db,'NT$30','STARBUCKS',usd)
         day=now().astimezone(TW).strftime('%Y/%m/%d')
-        _,results,_,errors=import_statement(db,usd.id,f'交易日,說明,金額\n{day},STARBUCKS,30\n',space_id=OWNER)
+        _,results,_,errors=import_statement(db,usd.id,f'交易日,說明,金額\n{day},STARBUCKS,30\n',space_id=OWNER,user_id=OWNER)
         assert not errors and results[0]['status']=='created'
         assert db.get(LedgerTransaction,results[0]['transaction_id']).currency=='USD'
 

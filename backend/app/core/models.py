@@ -2,7 +2,7 @@
 from datetime import datetime
 from decimal import Decimal
 from sqlalchemy import String,Boolean,DateTime,Integer,Numeric,Text,ForeignKey,Index,text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY,JSONB
 from sqlalchemy.orm import Mapped,mapped_column
 from ..db import Base,now
 from ..models import uid
@@ -104,6 +104,36 @@ class SpaceMember(Base):
     display_name:Mapped[str]=mapped_column(String(80),default='')
     joined_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
     left_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+
+class SpaceInvite(Base):
+    """One use, 72 hours; only the hash of the link's secret is stored."""
+    __tablename__='space_invites'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    space_id:Mapped[str]=mapped_column(ForeignKey('core.spaces.id',ondelete='CASCADE'),index=True)
+    role:Mapped[str]=mapped_column(String(20))
+    token_hash:Mapped[str]=mapped_column(String(64),unique=True)
+    invited_by:Mapped[str]=mapped_column(String(36))
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    expires_at:Mapped[datetime]=mapped_column(DateTime(timezone=True))
+    used_by:Mapped[str|None]=mapped_column(String(36),nullable=True)
+    used_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+    revoked_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+
+class SpaceEvent(Base):
+    """What happened in a household, for all its members except those who may not look into one of `account_ids`."""
+    __tablename__='space_events'
+    __table_args__=(Index('ix_core_space_events_space_time','space_id','at'),{'schema':SCHEMA})
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    space_id:Mapped[str]=mapped_column(ForeignKey('core.spaces.id',ondelete='CASCADE'))
+    actor_id:Mapped[str|None]=mapped_column(String(36),nullable=True)
+    action:Mapped[str]=mapped_column(String(40))
+    target:Mapped[str]=mapped_column(String(36),default='')
+    account_ids:Mapped[list]=mapped_column(ARRAY(String(36)),default=list,server_default='{}')
+    summary:Mapped[str]=mapped_column(Text,default='')
+    at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
 
 
 class McpServer(Base):

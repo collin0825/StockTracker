@@ -37,7 +37,13 @@ def handle(db,job):
         row=db.get(AdvisorQuestion,p['question_id'])
         if not row:raise ValueError('問題不存在')
         try:
-            result=ask(db,row.question,ledger_settings.route_dict(ledger_settings.load(db).advisor_route),space_id=p.get('space_id') or row.user_id,user_id=row.user_id)
+            from ..core import spaces
+            from ..core.auth import principal_for
+            from ..core.models import User
+            from .ledger import access
+            space=spaces.resolve(db,principal_for(db.get(User,row.user_id),'job'),row.space_id)   # still a member when it runs?
+            if not space:raise ValueError('你已經不是這本帳的成員')
+            result=ask(db,row.question,ledger_settings.route_dict(ledger_settings.load(db).advisor_route),view=access.view(db,space),user_id=row.user_id)
             row.plan=result['plan'];row.results=result['results'];row.answer=result['answer'];row.status='answered'
             return {'question_id':row.id,'status':'answered'}
         except ValueError as exc:
@@ -51,11 +57,12 @@ def handle(db,job):
 
 
 def snapshot_all(db):
-    """Daily net-worth snapshot of every active person's own space."""
+    """Daily net-worth snapshot of every active person's own space and every household."""
+    from .ledger.access import whole
     from .wealth.queries import save_snapshot
-    from ..core.models import User
+    from ..core.models import Space,User
     done=0
-    for uid in list(db.scalars(select(User.id).where(User.active.is_(True)))):save_snapshot(db,space_id=uid);done+=1
+    for sid in [*db.scalars(select(User.id).where(User.active.is_(True))),*db.scalars(select(Space.id).where(Space.kind=='household',Space.archived_at.is_(None)))]:save_snapshot(db,space_id=sid,view=whole(db,sid));done+=1
     return {'snapshots':done}  # a count only: job results are visible to administrators
 
 
@@ -74,15 +81,21 @@ def budget_alert(db,user_id):
     state_key='budget_alerts_sent:'+user_id
     state=db.get(AppSetting,state_key)
     sent=set((state.value if state else {}).get(month,[]))
-    lines=[];keys=[]
-    for row in budget_status(db,month,space_id=user_id):
+    from ..core import spaces
+    from ..core.auth import principal_for
+    from ..core.models import User
+    from .ledger import access
+    person=principal_for(db.get(User,user_id),'job');lines=[];keys=[]
+    # Their own budgets, then those of each household they are in, as far as they may see them.
+    ledgers=[('',spaces.personal(user_id))]+[(f'{s.name}・',spaces.SpaceContext(s.id,user_id,m.role,s.name)) for s,m in spaces.households(db,person) if not s.archived_at]
+    for home,row in [(home,row) for home,space in ledgers for row in budget_status(db,month,**access.view(db,space).rows)]:
         if row['ratio'] is None:continue
         level=max((x for x in config.budget_alert_levels if row['ratio']>=x),default=None)
         if level is None:continue
         key=f'{row["category_id"]}:{level:g}'
         if key in sent:continue
         keys.append(key)
-        lines.append(f'▸ {row["category"]}｜已用 {row["spent"]:,.0f} / {row["budget"]:,.0f} 元（{row["ratio"]:.0%}）'+('，已超支' if row['ratio']>=1 else ''))
+        lines.append(f'▸ {home}{row["category"]}｜已用 {row["spent"]:,.0f} / {row["budget"]:,.0f} 元（{row["ratio"]:.0%}）'+('，已超支' if row['ratio']>=1 else ''))
     if not lines:return {'status':'no_alert'}
     if not ready(configuration(db,user_id),'budget_alerts'):return {'status':'telegram_disabled','alerts':lines}
     # Remember each category/level per month so the same threshold never alerts twice.

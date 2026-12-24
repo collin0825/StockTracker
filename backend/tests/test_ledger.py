@@ -195,11 +195,11 @@ def test_statement_reconciliation(db):
         b,_=ingest(db,{'amount':'1490','merchant':'Uber Eats','card':'Pi','occurred_at':datetime(2026,12,5,20,0,tzinfo=tw)},space_id=OWNER,user_id=OWNER,enqueue_job=False)
         assert a.account_id==card.id
         csv_text='玉山銀行信用卡帳單\n消費日,入帳日,消費明細,新臺幣金額\n115/12/04,115/12/05,統一超商－台北市,120\n2026/12/06,2026/12/07,UBER EATS 台北,"1,490"\n2026/12/06,2026/12/07,誠品書店,350\n2026/12/10,2026/12/10,感謝您繳款,-5000\n'
-        batch,results,created,errors=import_statement(db,card.id,csv_text,'dec.csv',space_id=OWNER)
+        batch,results,created,errors=import_statement(db,card.id,csv_text,'dec.csv',space_id=OWNER,user_id=OWNER)
         assert [r['status'] for r in results]==['matched','matched','created','payment'] and not errors
         assert db.get(LedgerTransaction,a.id).is_reconciled and db.get(LedgerTransaction,b.id).is_reconciled
         assert len(created)==1
-        again,results2,_,_=import_statement(db,card.id,csv_text,'dec.csv',space_id=OWNER)
+        again,results2,_,_=import_statement(db,card.id,csv_text,'dec.csv',space_id=OWNER,user_id=OWNER)
         assert all(r['status']=='already_imported' for r in results2)
     from app.modules.wealth.queries import account_balances
     with db.begin():

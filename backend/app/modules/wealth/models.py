@@ -55,6 +55,7 @@ class AdvisorQuestion(Base):
     __table_args__={'schema':SCHEMA}
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
     user_id:Mapped[str]=mapped_column(String(36))
+    space_id:Mapped[str|None]=mapped_column(String(36),nullable=True)  # the ledger it was asked about; empty = personal
     question:Mapped[str]=mapped_column(Text)
     status:Mapped[str]=mapped_column(String(20),default='pending')
     plan:Mapped[dict]=mapped_column(JSONB,default=dict)

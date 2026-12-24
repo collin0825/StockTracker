@@ -44,6 +44,11 @@ _RULES=[
     (R,r'auth/me/(sessions|tokens|tokens/scopes|events)',(SESSION,)),
     (W,r'auth/(logout|me)(/.*)?',(SESSION,)),
     (R+' '+W,r'auth/(users|events)(/.*)?',('admin',SESSION)),
+    # ---- household spaces; roles inside a space are checked in core/spaces_router.py
+    (R,r'spaces',()),
+    (R,r'spaces/.+',('ledger:read',SESSION)),
+    ('POST',r'spaces',('ledger:write',SESSION)),
+    (W,r'spaces/.+',('ledger:read',SESSION)),
     # ---- everyone's own Telegram bot; a token must not be able to redirect someone's messages
     (R+' '+W,r'me/telegram(/.*)?',(SESSION,)),
     (R+' '+W,r'system/telegram(/.*)?',('admin',SESSION)),
@@ -60,6 +65,8 @@ _RULES=[
     ('PATCH DELETE',r'ledger/transactions/[^/]+',('ledger:write',),'edit_own'),
     ('POST',r'ledger/(transactions/[^/]+/classify|review/confirm-suggestions)',('ledger:write',),'edit_own'),
     ('POST',r'ledger/classify-pending',('ledger:write',),'edit_any'),
+    ('PUT',r'ledger/accounts/[^/]+/grants',('ledger:write',SESSION),'own'),   # lets somebody look into an account
+    ('PUT',r'ledger/accounts/[^/]+/my-share',('ledger:write',),'view'),   # only changes the caller's own net worth
     (W,r'ledger/(accounts|categories|imports|memory)(/[^/]+)?',('ledger:write',),'manage'),
     (R,r'ledger/.+',('ledger:read',)),
     (W,r'ledger/.+',('ledger:write',)),

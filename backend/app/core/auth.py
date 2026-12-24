@@ -23,7 +23,7 @@ from starlette.requests import HTTPConnection
 from ..config import settings
 from ..db import Session,now
 from . import policy
-from .models import User,UserSession,ApiToken,LoginEvent,Space,SpaceMember,ROLES
+from .models import User,UserSession,ApiToken,LoginEvent,Space,ROLES
 
 COOKIE='wos_session'
 CSRF_HEADER='x-requested-with'
@@ -272,9 +272,12 @@ def set_password(db,user,password,must_change=False):
     user.password_changed_at=now();user.updated_at=now();user.failed_attempts=0;user.locked_until=None
 
 
-def new_api_token(db,user,name,days=None,scopes=()):
+def new_api_token(db,user,name,days=None,scopes=(),space_ids=()):
+    from .spaces import households
+    beyond=set(space_ids)-{s.id for s,_ in households(db,principal_for(user,'session')) if not s.archived_at}
+    if beyond:raise ValueError('只能選擇你目前是成員的共用帳本')
     raw=TOKEN_PREFIX+secrets.token_urlsafe(32)
-    row=ApiToken(user_id=user.id,name=name[:100],scopes=policy.normalize(scopes,policy.granted(user.role,user.disabled_scopes)),token_hash=digest(raw),prefix=raw[:12],expires_at=now()+timedelta(days=days) if days else None)
+    row=ApiToken(user_id=user.id,name=name[:100],scopes=policy.normalize(scopes,policy.granted(user.role,user.disabled_scopes)),space_ids=sorted(set(space_ids)),token_hash=digest(raw),prefix=raw[:12],expires_at=now()+timedelta(days=days) if days else None)
     db.add(row);db.flush()
     return raw,row
 
@@ -331,8 +334,10 @@ def claim_legacy(db,user_id):
 
 
 def delete_user(db,user):
-    """Remove one account and everything it owns. Shared market data is untouched."""
-    uid=user.id;p={'u':uid}
+    """Remove one account and everything it owns. Shared market data is untouched, and so is what the
+    person recorded in a household that others still use."""
+    from . import spaces
+    uid=user.id;p={'u':uid};spaces.prepare_deletion(db,user)
     statements=[
         'DELETE FROM signal_outcomes WHERE signal_id IN (SELECT s.id FROM strategy_signals s JOIN strategies t ON t.id=s.strategy_id WHERE t.user_id=:u)',
         'DELETE FROM strategy_signals WHERE strategy_id IN (SELECT id FROM strategies WHERE user_id=:u)',
@@ -349,30 +354,22 @@ def delete_user(db,user):
         'DELETE FROM cash_ledger WHERE account_id IN (SELECT id FROM paper_accounts WHERE user_id=:u)',
         'DELETE FROM paper_accounts WHERE user_id=:u',
         'DELETE FROM watchlist_items WHERE user_id=:u',
-        'DELETE FROM wealth.holdings WHERE user_id=:u',
-        'DELETE FROM wealth.net_worth_snapshots WHERE user_id=:u',
         'DELETE FROM wealth.advisor_questions WHERE user_id=:u',
-        'DELETE FROM ledger.statement_lines WHERE import_id IN (SELECT id FROM ledger.statement_imports WHERE user_id=:u)',
-        'DELETE FROM ledger.transactions WHERE user_id=:u',
-        'DELETE FROM ledger.statement_imports WHERE user_id=:u',
-        'DELETE FROM ledger.merchant_memory WHERE user_id=:u',
         'DELETE FROM ledger.webhook_keys WHERE user_id=:u',
-        'DELETE FROM ledger.categories WHERE user_id=:u',
-        'DELETE FROM ledger.accounts WHERE user_id=:u',
         'DELETE FROM notification_outbox WHERE user_id=:u',
         'DELETE FROM reports WHERE user_id=:u',
         "DELETE FROM jobs WHERE payload->>'user_id'=:u",
         "DELETE FROM app_settings WHERE key IN ('telegram:'||:u,'budget_alerts_sent:'||:u,'tg_setup:personal:'||:u,'tg_setup:alerts:'||:u,'tg_setup:join:'||:u,'tg_ask:'||:u,'tg_chats:'||:u)",
         "UPDATE app_settings SET value=value #- ARRAY['people',CAST(:u AS text)] WHERE key='telegram_alerts'",
     ]
-    removed={}
+    removed=spaces.purge_ledger(db,uid)
     for sql in statements:removed[sql.split()[2]]=removed.get(sql.split()[2],0)+db.execute(text(sql),p).rowcount
     from ..models import Instrument,WatchItem
     db.execute(update(Instrument).where(Instrument.watched.is_(True),~exists().where(WatchItem.instrument_id==Instrument.id)).values(watched=False))
     # Cost records stay for the site budget, without saying whose they were.
     db.execute(text('UPDATE llm_usage SET user_id=NULL WHERE user_id=:u'),p)
     db.execute(text('UPDATE core.mcp_calls SET user_id=NULL WHERE user_id=:u'),p)
-    db.execute(delete(Space).where(Space.id==uid));db.execute(update(SpaceMember).where(SpaceMember.user_id==uid,SpaceMember.left_at.is_(None)).values(left_at=now()))
+    db.execute(delete(Space).where(Space.id==uid))
     db.execute(delete(UserSession).where(UserSession.user_id==uid));db.execute(delete(ApiToken).where(ApiToken.user_id==uid))
     db.delete(user);db.flush()
     return removed

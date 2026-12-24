@@ -43,7 +43,7 @@ def test_every_ledger_route_says_what_it_needs_in_a_space():
     assert [r for r in ROLES if 'own' in policy.SPACE_ROLES[r]]==['owner']
     # Reading never needs more than looking, writing always does.
     for method,path,uses_space in routes:
-        if uses_space and not path.endswith('/wealth/ask'):assert (policy.capability(method,filled(path))=='view')==(method=='GET'),path
+        if uses_space and not path.endswith(('/wealth/ask','/my-share')):assert (policy.capability(method,filled(path))=='view')==(method=='GET'),path
 
 
 def household(db,**members):
@@ -62,11 +62,12 @@ def test_who_may_do_what_on_every_route(db):
     make_user(db,'stranger');people={n:login(n) for n in ('olga','eddy','cody','vera','gone','stranger')};admin=login(*OWNER_LOGIN)
     narrow=bearer(people['olga'],scopes=[s for s in policy.SCOPES if s!='admin'])[1]
     routes=[(m,p) for m,p,uses in handlers() if uses];assert len(routes)>20
+    browser_only=[r for r in routes if policy.SESSION in policy.required(r[0],filled(r[1]))];assert browser_only==[('PUT','/api/v1/ledger/accounts/{aid}/grants')]
     for method,path in routes:
         url=filled(path)+'?space='+home;ask=lambda client:client.request(method,url,json=None if method=='GET' else {},headers=H)
         # Not a member (any more), an administrator, or a token without this space: as if it did not exist.
         for name,client in (('stranger',people['stranger']),('gone',people['gone']),('administrator',admin),('token',narrow)):
-            r=ask(client);assert r.status_code==404 and r.json()['detail']==spaces.NOT_FOUND,(name,method,path)
+            r=ask(client);assert r.status_code==403 if name=='token' and (method,path) in browser_only else r.status_code==404 and r.json()['detail']==spaces.NOT_FOUND,(name,method,path)
         for name,role in (('olga','owner'),('eddy','editor'),('cody','contributor'),('vera','viewer')):
             r=ask(people[name]);allowed=policy.capability(method,filled(path)) in policy.SPACE_ROLES[role]
             refused=r.status_code==403 and '我們家' in r.json()['detail']
@@ -103,7 +104,7 @@ def test_personal_space_belongs_to_one_person_only(db):
     # Even a membership row written by mistake opens nothing.
     db.add(SpaceMember(space_id=user.id,user_id=other.id,role='owner',display_name='x'));db.commit()
     assert login('rosa').get('/api/v1/ledger/accounts?space='+user.id).status_code==404
-    ingest(db,{'amount':'10','merchant':'x'},space_id=user.id,user_id=user.id);home=household(db,paul='editor')
+    ingest(db,{'amount':'10','merchant':'x'},space_id=user.id,user_id=user.id);home=household(db,paul='editor',rosa='owner')
     A.delete_user(db,db.get(User,user.id));db.commit();db.expire_all()
     assert not db.get(Space,user.id) and not db.scalar(select(LedgerTransaction.id).where(LedgerTransaction.space_id==user.id))
     left=db.get(SpaceMember,(home,user.id));assert left.left_at and left.display_name=='paul'  # the household keeps the name

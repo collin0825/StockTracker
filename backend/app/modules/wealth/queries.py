@@ -12,7 +12,9 @@ from sqlalchemy import select,func,case,and_,or_
 from ...db import now
 from ...data import public,json_value
 from ...models import Instrument,PaperAccount,Position,MarketQuote,Bar
-from ..ledger.models import LedgerAccount,LedgerTransaction,Category
+from ...core.models import Space,SpaceMember
+from ..ledger.access import View
+from ..ledger.models import AccountGrant,AccountOwner,LedgerAccount,LedgerTransaction,Category
 from .models import Holding,NetWorthSnapshot
 from . import fx
 
@@ -46,31 +48,65 @@ def parse_day(value,default):
 
 # ---------- Accounts and net worth ----------
 
-def account_balances(db,as_of=None,*,space_id):
-    as_of=as_of or today();cutoff=datetime.combine(as_of,time.max,TZ)
-    T=LedgerTransaction
-    def sums(column,account):
+def visible(space_id,hidden=()):
+    """Transactions of a space, without those of accounts this person may not look into."""
+    T=LedgerTransaction;own=T.space_id==space_id
+    return and_(own,*[or_(c.is_(None),c.not_in(hidden)) for c in (T.account_id,T.counter_account_id)]) if hidden else own
+
+
+def balance_row(db,a,as_of):
+    """One account with its balance, from every transaction of the space it belongs to."""
+    T=LedgerTransaction;cutoff=datetime.combine(as_of,time.max,TZ)
+    def sums(column):
         """Totals per direction in the account's own currency, plus how many rows had no exchange rate."""
-        q=select(T.direction).where(T.space_id==space_id,column==account.id,T.occurred_at<=cutoff)
-        if account.opening_date:q=q.where(T.occurred_at>=datetime.combine(account.opening_date,time.min,TZ))
-        same=q.add_columns(func.coalesce(func.sum(T.amount),0)).where(T.currency==account.currency).group_by(T.direction)
+        q=select(T.direction).where(T.space_id==a.space_id,column==a.id,T.occurred_at<=cutoff)
+        if a.opening_date:q=q.where(T.occurred_at>=datetime.combine(a.opening_date,time.min,TZ))
+        same=q.add_columns(func.coalesce(func.sum(T.amount),0)).where(T.currency==a.currency).group_by(T.direction)
         total={k:Decimal(v) for k,v in db.execute(same)};missing=0
-        for tx in db.scalars(q.with_only_columns(T).where(T.currency!=account.currency)):
-            value=tx.amount_twd if account.currency==fx.BASE else fx.convert(db,tx.amount,tx.currency,account.currency,fx.local_day(tx.occurred_at))
+        for tx in db.scalars(q.with_only_columns(T).where(T.currency!=a.currency)):
+            value=tx.amount_twd if a.currency==fx.BASE else fx.convert(db,tx.amount,tx.currency,a.currency,fx.local_day(tx.occurred_at))
             if value is None:missing+=1
             else:total[tx.direction]=total.get(tx.direction,D0)+value
         return total,missing
+    (own,lost_own),(incoming,lost_in)=sums(T.account_id),sums(T.counter_account_id)
+    expense,income,transfer_out,transfer_in=own.get('expense',D0),own.get('income',D0),own.get('transfer',D0),incoming.get('transfer',D0)
+    if a.kind=='credit_card':
+        # Positive = amount owed. Spending raises it; refunds and payments lower it.
+        balance=Decimal(a.opening_balance)+expense-income-transfer_in+transfer_out
+    else:balance=Decimal(a.opening_balance)+income-expense-transfer_out+transfer_in
+    unreconciled=db.scalar(select(func.count()).select_from(T).where(T.account_id==a.id,T.is_reconciled.is_(False))) if a.kind=='credit_card' else 0
+    rate,_=fx.rate(db,a.currency,as_of)
+    return {**json_value(public(a)),'balance':money(balance),'balance_twd':money(balance*rate) if rate is not None else None,'unconverted':lost_own+lost_in,'unreconciled':unreconciled}
+
+
+BALANCE_ONLY=('id','space_id','name','kind','currency','archived','balance','balance_twd','unconverted')
+
+
+def account_balances(db,as_of=None,*,space_id,view=None):
+    """Accounts of a space as one person sees them. `access`: full, read (no changes) or balance
+    (nothing but the balance); accounts shown by other members come last, with `shared_by`."""
+    view=view or View(space_id);as_of=as_of or today();rows=[]
+    order=(LedgerAccount.archived,LedgerAccount.kind,LedgerAccount.name)
+    for a in db.scalars(select(LedgerAccount).where(LedgerAccount.space_id==space_id).order_by(*order)):
+        if a.id in view.unseen:continue
+        rows.append({**balance_row(db,a,as_of),'access':view.limited.get(a.id,'full')})
+    if view.shared:
+        names=dict(db.execute(select(SpaceMember.user_id,SpaceMember.display_name).where(SpaceMember.space_id==space_id)).all())   # a personal space has its owner's id
+        for a in db.scalars(select(LedgerAccount).where(LedgerAccount.id.in_(view.shared),LedgerAccount.archived.is_(False)).order_by(*order)):
+            rows.append({**balance_row(db,a,as_of),'access':view.shared[a.id],'shared_by':a.space_id,'shared_by_name':names.get(a.space_id,'')})
+    return [{k:v for k,v in x.items() if k in BALANCE_ONLY+('access','shared_by','shared_by_name')} if x['access']=='balance' else x for x in rows]
+
+
+def shares_of(db,user_id,as_of):
+    """The part of household accounts a person counts as their own; nothing unless they chose it."""
+    member=and_(SpaceMember.space_id==LedgerAccount.space_id,SpaceMember.user_id==user_id,SpaceMember.left_at.is_(None))
+    unseen=select(AccountGrant.account_id).where(AccountGrant.grantee_kind=='user',AccountGrant.grantee_id==user_id,AccountGrant.level=='none')
+    q=select(LedgerAccount,AccountOwner.percent,Space.name).join(AccountOwner,AccountOwner.account_id==LedgerAccount.id).join(Space,Space.id==LedgerAccount.space_id).join(SpaceMember,member).where(
+        AccountOwner.user_id==user_id,AccountOwner.percent>0,Space.archived_at.is_(None),LedgerAccount.archived.is_(False),or_(SpaceMember.role=='owner',LedgerAccount.id.not_in(unseen))).order_by(LedgerAccount.name)
     rows=[]
-    for a in db.scalars(select(LedgerAccount).where(LedgerAccount.space_id==space_id).order_by(LedgerAccount.archived,LedgerAccount.kind,LedgerAccount.name)):
-        (own,lost_own),(incoming,lost_in)=sums(T.account_id,a),sums(T.counter_account_id,a)
-        expense,income,transfer_out,transfer_in=own.get('expense',D0),own.get('income',D0),own.get('transfer',D0),incoming.get('transfer',D0)
-        if a.kind=='credit_card':
-            # Positive = amount owed. Spending raises it; refunds and payments lower it.
-            balance=Decimal(a.opening_balance)+expense-income-transfer_in+transfer_out
-        else:balance=Decimal(a.opening_balance)+income-expense-transfer_out+transfer_in
-        unreconciled=db.scalar(select(func.count()).select_from(T).where(T.account_id==a.id,T.is_reconciled.is_(False))) if a.kind=='credit_card' else 0
-        rate,_=fx.rate(db,a.currency,as_of)
-        rows.append({**json_value(public(a)),'balance':money(balance),'balance_twd':money(balance*rate) if rate is not None else None,'unconverted':lost_own+lost_in,'unreconciled':unreconciled})
+    for a,percent,home in db.execute(q).all():
+        row=balance_row(db,a,as_of);part=lambda v:None if v is None else money(Decimal(str(v))*percent/100)
+        rows.append({**{k:row[k] for k in BALANCE_ONLY},'balance':part(row['balance']),'balance_twd':part(row['balance_twd']),'access':'share','percent':float(percent),'space_name':home})
     return rows
 
 
@@ -81,9 +117,10 @@ def last_close(db,instrument_id,on_or_before=None):
     return {'close':float(bar.close),'date':bar.date.isoformat(),'source':bar.source} if bar else None
 
 
-def holdings_value(db,as_of=None,*,space_id):
+def holdings_value(db,as_of=None,*,space_id,hidden=()):
     out=[]
     for h in db.scalars(select(Holding).where(Holding.space_id==space_id,Holding.quantity>0)):
+        if h.account_id in hidden:continue
         inst=db.get(Instrument,h.instrument_id)
         bar=last_close(db,h.instrument_id,as_of);bars=[bar] if bar else []
         price=Decimal(str(bars[-1]['close'])) if bars else None
@@ -95,10 +132,12 @@ def holdings_value(db,as_of=None,*,space_id):
     return out
 
 
-def net_worth(db,as_of=None,*,space_id):
-    as_of=as_of or today()
-    balances=[x for x in account_balances(db,as_of,space_id=space_id) if not x['archived']]
-    holdings=holdings_value(db,as_of,space_id=space_id)
+def net_worth(db,as_of=None,*,space_id,view=None):
+    """A person's worth counts their part of household accounts; a household's counts the accounts its
+    members show to it. Both start from the accounts themselves, so nothing is added up twice."""
+    as_of=as_of or today();view=view or View(space_id)
+    balances=[x for x in account_balances(db,as_of,space_id=space_id,view=view) if not x['archived']]+shares_of(db,space_id,as_of)
+    holdings=holdings_value(db,as_of,space_id=space_id,hidden=view.hidden)
     known=[x for x in balances if x['balance_twd'] is not None]
     cash=sum(Decimal(str(x['balance_twd'])) for x in known if x['kind'] in ('bank','cash','securities'))
     liabilities=sum(Decimal(str(x['balance_twd'])) for x in known if x['kind']=='credit_card')
@@ -111,20 +150,29 @@ def net_worth(db,as_of=None,*,space_id):
             'note':'淨值以新台幣計：現金與證券戶現金＋實盤持股市值－信用卡未繳餘額；外幣依台銀牌告中價換算，缺匯率的金額不計入並另外列出。模擬帳戶不計入。'}
 
 
-def save_snapshot(db,day=None,*,space_id):
-    day=day or today();value=net_worth(db,day,space_id=space_id)
+def save_snapshot(db,day=None,*,space_id,view=None):
+    """One per space and day. `view` must be the whole space: members who see less get theirs reduced when it is read."""
+    day=day or today();value=net_worth(db,day,space_id=space_id,view=view)
     row=db.scalar(select(NetWorthSnapshot).where(NetWorthSnapshot.space_id==space_id,NetWorthSnapshot.day==day))
     if not row:row=NetWorthSnapshot(space_id=space_id,day=day);db.add(row)
     row.cash,row.securities,row.liabilities,row.net_worth=(Decimal(str(value[k])) for k in ('cash','securities','liabilities','net_worth'))
-    row.detail={'accounts':[{k:x[k] for k in ('id','name','kind','currency','balance','balance_twd')} for x in value['accounts']],'holdings':[{k:x[k] for k in ('code','quantity','price','market_value')} for x in value['holdings']]}
+    row.detail={'accounts':[{k:x[k] for k in ('id','name','kind','currency','balance','balance_twd')} for x in value['accounts']],'holdings':[{k:x[k] for k in ('code','quantity','price','market_value','account_id')} for x in value['holdings']]}
     row.created_at=now();db.flush()
     return value
 
 
-def net_worth_series(db,days=180,*,space_id):
-    start=today()-timedelta(days=days)
-    rows=[{'date':x.day.isoformat(),'cash':money(x.cash),'securities':money(x.securities),'liabilities':money(x.liabilities),'net_worth':money(x.net_worth)} for x in db.scalars(select(NetWorthSnapshot).where(NetWorthSnapshot.space_id==space_id,NetWorthSnapshot.day>=start).order_by(NetWorthSnapshot.day))]
-    live=net_worth(db,None,space_id=space_id)
+def net_worth_series(db,days=180,*,space_id,view=None):
+    view=view or View(space_id);start=today()-timedelta(days=days);rows=[]
+    for x in db.scalars(select(NetWorthSnapshot).where(NetWorthSnapshot.space_id==space_id,NetWorthSnapshot.day>=start).order_by(NetWorthSnapshot.day)):
+        cash,liabilities,securities=Decimal(x.cash),Decimal(x.liabilities),Decimal(x.securities)
+        for h in (x.detail or {}).get('holdings',[]) if view.hidden else []:
+            if h.get('account_id') in view.hidden and h.get('market_value') is not None:securities-=Decimal(str(h['market_value']))
+        for a in (x.detail or {}).get('accounts',[]) if view.unseen else []:
+            if a['id'] in view.unseen and a.get('balance_twd') is not None:
+                if a['kind']=='credit_card':liabilities-=Decimal(str(a['balance_twd']))
+                else:cash-=Decimal(str(a['balance_twd']))
+        rows.append({'date':x.day.isoformat(),'cash':money(cash),'securities':money(securities),'liabilities':money(liabilities),'net_worth':money(cash+securities-liabilities)})
+    live=net_worth(db,None,space_id=space_id,view=view)
     point={'date':live['as_of'],**{k:live[k] for k in ('cash','securities','liabilities','net_worth')}}
     if rows and rows[-1]['date']==point['date']:rows[-1]=point
     else:rows.append(point)
@@ -162,18 +210,26 @@ def resolve_category(db,name_or_id,*,space_id):
     return sorted(ids)
 
 
-def unconverted_count(db,start,end,*,space_id):
+def unconverted_count(db,start,end,*,space_id,hidden=()):
     """Foreign-currency rows still without a rate; they are missing from every spending total."""
     lo,hi=bounds(start,end);T=LedgerTransaction
-    return db.scalar(select(func.count()).select_from(T).where(T.space_id==space_id,T.occurred_at>=lo,T.occurred_at<=hi,T.currency!=fx.BASE,T.amount_twd.is_(None)))
+    return db.scalar(select(func.count()).select_from(T).where(visible(space_id,hidden),T.occurred_at>=lo,T.occurred_at<=hi,T.currency!=fx.BASE,T.amount_twd.is_(None)))
 
 
-def spending_summary(db,start=None,end=None,group_by='category',category=None,direction='expense',*,space_id):
+def hidden_total(db,start,end,*,space_id,hidden=()):
+    """Spending from accounts this person may not look into: only the sum, so the budget still adds up."""
+    if not hidden:return None
+    lo,hi=bounds(start,end);T=LedgerTransaction
+    amount,count=db.execute(select(func.coalesce(func.sum(fx.twd()),0),func.count()).where(T.space_id==space_id,T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi,~visible(space_id,hidden))).one()
+    return {'amount':money(amount),'count':count}
+
+
+def spending_summary(db,start=None,end=None,group_by='category',category=None,direction='expense',*,space_id,hidden=()):
     end=parse_day(end,today());start=parse_day(start,end.replace(day=1))
     if start>end:raise ValueError('起始日不可晚於結束日')
     if (end-start).days>1100:raise ValueError('查詢區間最多三年')
     lo,hi=bounds(start,end);T=LedgerTransaction;amount=func.coalesce(func.sum(fx.twd()),0)
-    base=and_(T.space_id==space_id,T.direction==direction,T.occurred_at>=lo,T.occurred_at<=hi)
+    base=and_(visible(space_id,hidden),T.direction==direction,T.occurred_at>=lo,T.occurred_at<=hi)
     if category:
         ids=resolve_category(db,category,space_id=space_id)
         if not ids:raise ValueError(f'找不到分類：{category}')
@@ -198,16 +254,16 @@ def spending_summary(db,start=None,end=None,group_by='category',category=None,di
     raise ValueError('group_by 只支援 category、parent、merchant、day、month')
 
 
-def spending_total(db,start=None,end=None,category=None,*,space_id):
-    rows=spending_summary(db,start,end,'category',category,space_id=space_id)
+def spending_total(db,start=None,end=None,category=None,*,space_id,hidden=()):
+    rows=spending_summary(db,start,end,'category',category,space_id=space_id,hidden=hidden)
     end=parse_day(end,today());start=parse_day(start,end.replace(day=1))
     return {'start':start.isoformat(),'end':end.isoformat(),'category':category,'amount':money(sum(Decimal(str(x['amount'])) for x in rows)),'count':sum(x['count'] for x in rows),'by_category':rows}
 
 
-def budget_status(db,month=None,*,space_id):
+def budget_status(db,month=None,*,space_id,hidden=()):
     start,end=month_range(month);lo,hi=bounds(start,end);T=LedgerTransaction
     by_id,paths=category_tree(db,space_id)
-    spent=dict(db.execute(select(T.category_id,func.coalesce(func.sum(fx.twd()),0)).where(T.space_id==space_id,T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi).group_by(T.category_id)).all())
+    spent=dict(db.execute(select(T.category_id,func.coalesce(func.sum(fx.twd()),0)).where(visible(space_id,hidden),T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi).group_by(T.category_id)).all())
     elapsed=min((today()-start).days+1,(end-start).days+1) if start<=today() else 0
     days=(end-start).days+1
     out=[]
@@ -221,10 +277,10 @@ def budget_status(db,month=None,*,space_id):
     return out
 
 
-def list_transactions(db,start=None,end=None,category=None,merchant=None,status=None,limit=50,*,space_id):
+def list_transactions(db,start=None,end=None,category=None,merchant=None,status=None,limit=50,*,space_id,hidden=()):
     end=parse_day(end,today());start=parse_day(start,end-timedelta(days=30))
     lo,hi=bounds(start,end);T=LedgerTransaction
-    q=select(T).where(T.space_id==space_id,T.occurred_at>=lo,T.occurred_at<=hi)
+    q=select(T).where(visible(space_id,hidden),T.occurred_at>=lo,T.occurred_at<=hi)
     if category:q=q.where(T.category_id.in_(resolve_category(db,category,space_id=space_id) or ['-']))
     if merchant:q=q.where(or_(T.merchant_raw.ilike('%'+merchant+'%'),T.merchant_norm.ilike('%'+merchant.lower()+'%')))
     if status:q=q.where(T.status==status)
@@ -273,13 +329,13 @@ def affordability(db,amount,symbol,include_fee=True):
             'assumptions':'以最近收盤價、手續費 0.1425%（最低 20 元）估算，未含折扣；買進無證交稅。非投資建議。'}
 
 
-def what_if_cut(db,category,cut_pct=20,months=3,symbol='0050',*,space_id):
+def what_if_cut(db,category,cut_pct=20,months=3,symbol='0050',*,space_id,hidden=()):
     """'If I cut 外食 by 20%, how many 0050 shares could the saving buy each month?'"""
     months=max(1,min(int(months),24));cut=Decimal(str(cut_pct))/100
     if not 0<cut<=1:raise ValueError('刪減比例需介於 1% 到 100%')
     end=today().replace(day=1)-timedelta(days=1);start=end.replace(day=1)
     for _ in range(months-1):start=(start-timedelta(days=1)).replace(day=1)
-    total=spending_total(db,start,end,category,space_id=space_id)
+    total=spending_total(db,start,end,category,space_id=space_id,hidden=hidden)
     monthly=Decimal(str(total['amount']))/months;saving=(monthly*cut).quantize(Decimal('0.01'))
     result={'category':category,'period':{'start':start.isoformat(),'end':end.isoformat(),'months':months},'total':total['amount'],'monthly_average':money(monthly),'cut_pct':float(cut_pct),'monthly_saving':money(saving)}
     if saving>0:result['affordability']=affordability(db,saving,symbol)
@@ -287,5 +343,5 @@ def what_if_cut(db,category,cut_pct=20,months=3,symbol='0050',*,space_id):
     return result
 
 
-def portfolio(db,*,space_id,user_id):
-    return {'holdings':holdings_value(db,None,space_id=space_id),'paper_accounts':paper_portfolio(db,user_id)}
+def portfolio(db,*,space_id,user_id,hidden=()):
+    return {'holdings':holdings_value(db,None,space_id=space_id,hidden=hidden),'paper_accounts':paper_portfolio(db,user_id) if user_id==space_id else []}

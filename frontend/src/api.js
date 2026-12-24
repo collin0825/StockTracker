@@ -4,12 +4,18 @@ export function detailText(detail){
   if(detail&&typeof detail==='object')return detail.message||detail.code||'請求失敗'
   return detail||'請求失敗'
 }
+// The shared ledger this tab works on; empty = one's own. Requests about a ledger carry it, so no page can forget it.
+let space=''
+export function workOn(id){space=id||''}
+const NOT_ABOUT_A_LEDGER=/^\/(ledger\/(webhook-keys|settings|embeddings?)|wealth\/(questions|affordability|tools))/
+function placed(path){return !space||!/^\/(ledger|wealth)\//.test(path)||NOT_ABOUT_A_LEDGER.test(path)||/[?&]space=/.test(path)?path:path+(path.includes('?')?'&':'?')+'space='+encodeURIComponent(space)}
 export async function api(path, options={}) {
-  const response=await fetch('/api/v1'+path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json','X-Requested-With':'wos',...options.headers}})
+  const response=await fetch('/api/v1'+placed(path),{credentials:'same-origin',...options,headers:{'Content-Type':'application/json','X-Requested-With':'wos',...options.headers}})
   const data=await response.json().catch(()=>({detail:'伺服器回應無法解析'}))
   if(response.status===401&&!path.startsWith('/auth/login'))window.dispatchEvent(new Event('auth-required'))
   if(response.status===403&&data?.detail?.code==='password_change_required')window.dispatchEvent(new Event('password-change-required'))
-  if(!response.ok)throw new Error(detailText(data.detail))
+  if(response.status===404&&data?.detail==='找不到這個空間')window.dispatchEvent(new Event('space-gone'))   // removed, or the ledger was closed, while this page was open
+  if(!response.ok)throw Object.assign(new Error(detailText(data.detail)),{status:response.status})
   return data
 }
 export const post=(path,data={})=>api(path,{method:'POST',body:JSON.stringify(data)})

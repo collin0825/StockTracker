@@ -60,7 +60,7 @@ export function Account(props){
   {tab==='profile'&&<div className="two-columns"><Panel title="個人資料"><Profile me={me} act={props.act} onSaved={()=>setRefresh(x=>x+1)}/></Panel><Panel title="變更密碼" description="變更後，除了這個裝置以外的登入都會被登出。"><PasswordForm user={me} onDone={()=>setRefresh(x=>x+1)}/></Panel></div>}
   {tab==='profile'&&<InstallApp/>}
   {tab==='sessions'&&<Sessions act={props.act} refresh={props.refresh}/>}
-  {tab==='tokens'&&<Tokens act={props.act} refresh={props.refresh}/>}
+  {tab==='tokens'&&<Tokens act={props.act} refresh={props.refresh} spaces={(props.spaces||[]).filter(x=>!x.archived)}/>}
   {tab==='events'&&<Events path="/auth/me/events" refresh={props.refresh}/>}
  </>
 }
@@ -82,18 +82,18 @@ function Sessions({act,refresh}){
   <ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'裝置',render:x=><div className="source-name"><span className="source-icon"><Monitor size={16}/></span><div><strong>{device(x.user_agent)}</strong><small>{x.ip||'—'}{x.current?' · 目前裝置':''}</small></div></div>},{label:'登入時間',render:x=>dateTime(x.created_at)},{label:'最近使用',render:x=>dateTime(x.last_seen_at)},{label:'到期',render:x=><span>{dateTime(x.expires_at)}<small className="block muted">{x.remember?'保持登入':'一般登入'}</small></span>},{label:'',render:x=>x.current?<Badge status="ok">使用中</Badge>:<Button ghost onClick={()=>act(()=>del('/auth/me/sessions/'+x.id),'已撤銷').then(reload).catch(()=>{})}>撤銷</Button>}]}/></Panel>
 }
 
-function Tokens({act,refresh}){
- const [n,setN]=useState(0),[form,setForm]=useState({name:'',expires_days:90,scopes:null}),[created,setCreated]=useState(null)
+function Tokens({act,refresh,spaces}){
+ const [n,setN]=useState(0),[form,setForm]=useState({name:'',expires_days:90,scopes:null,spaces:[]}),[created,setCreated]=useState(null)
  const {data:available}=useLoad('/auth/me/tokens/scopes')
  // Read-only until the user ticks more.
  const chosen=form.scopes||(available||[]).filter(x=>x.read_only).map(x=>x.id)
  const toggle=(id,on)=>setForm({...form,scopes:on?[...chosen,id]:chosen.filter(x=>x!==id)})
  const {data,error}=useLoad('/auth/me/tokens',refresh+n)
- async function create(e){e.preventDefault();const r=await act(()=>post('/auth/me/tokens',{name:form.name,scopes:chosen,expires_days:form.expires_days?Number(form.expires_days):null}),'已建立存取權杖');setCreated(r);setForm({name:'',expires_days:90,scopes:null});setN(x=>x+1)}
+ async function create(e){e.preventDefault();const r=await act(()=>post('/auth/me/tokens',{name:form.name,scopes:chosen,space_ids:form.spaces,expires_days:form.expires_days?Number(form.expires_days):null}),'已建立存取權杖');setCreated(r);setForm({name:'',expires_days:90,scopes:null,spaces:[]});setN(x=>x+1)}
  return <><Notice>存取權杖讓你自己的腳本或工具以<strong>你的帳號</strong>存取資料，但只能做勾選的事：<code>Authorization: Bearer wpat_…</code>。權杖不能用來管理帳號、金鑰或其他權杖，而且只在建立時顯示一次；不用時請撤銷。</Notice>
-  <div className="two-columns"><Panel title="建立存取權杖"><form className="form-stack" onSubmit={create}><Field label="用途名稱"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="例如 每日備份腳本" required maxLength={100}/></Field><Field label="有效天數" hint="留空代表不過期（不建議）"><input type="number" min="1" max="730" value={form.expires_days} onChange={e=>setForm({...form,expires_days:e.target.value})}/></Field><Field label="權限" hint="預設唯讀。勾選「修改」會自動包含同一項的讀取。"/><div className="scope-list">{(available||[]).map(x=><Check key={x.id} checked={chosen.includes(x.id)} onChange={e=>toggle(x.id,e.target.checked)}><span title={x.description}>{SCOPE[x.id]||x.id}</span></Check>)}</div>{chosen.includes('admin')&&<Notice>這個權杖可以變更全站設定。除非腳本真的需要，否則不要勾選。</Notice>}<Button type="submit" disabled={!chosen.length}><KeyRound size={14}/>建立</Button></form>
+  <div className="two-columns"><Panel title="建立存取權杖"><form className="form-stack" onSubmit={create}><Field label="用途名稱"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="例如 每日備份腳本" required maxLength={100}/></Field><Field label="有效天數" hint="留空代表不過期（不建議）"><input type="number" min="1" max="730" value={form.expires_days} onChange={e=>setForm({...form,expires_days:e.target.value})}/></Field><Field label="權限" hint="預設唯讀。勾選「修改」會自動包含同一項的讀取。"/><div className="scope-list">{(available||[]).map(x=><Check key={x.id} checked={chosen.includes(x.id)} onChange={e=>toggle(x.id,e.target.checked)}><span title={x.description}>{SCOPE[x.id]||x.id}</span></Check>)}</div>{!!spaces.length&&<><Field label="可以使用的共用帳本" hint="個人帳本一定包含在內；沒勾的共用帳本，這個權杖完全看不到。"/><div className="scope-list">{spaces.map(x=><Check key={x.id} checked={form.spaces.includes(x.id)} onChange={e=>setForm({...form,spaces:e.target.checked?[...form.spaces,x.id]:form.spaces.filter(y=>y!==x.id)})}>{x.name}</Check>)}</div></>}{chosen.includes('admin')&&<Notice>這個權杖可以變更全站設定。除非腳本真的需要，否則不要勾選。</Notice>}<Button type="submit" disabled={!chosen.length}><KeyRound size={14}/>建立</Button></form>
    {created&&<div className="padded"><Notice><strong>請立即複製，關閉後無法再查看：</strong><br/><code className="secret">{created.token}</code></Notice><Button secondary onClick={()=>navigator.clipboard?.writeText(created.token)}><Copy size={14}/>複製</Button></div>}</Panel>
-   <Panel title="已建立的權杖"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'名稱',render:x=><span>{x.name}<small className="block muted">{x.prefix}…</small>{scopeSummary(x.scopes||[]).map(s=><small key={s} className="block nowrap">{s}</small>)}</span>},{label:'最近使用',render:x=>x.last_used_at?dateTime(x.last_used_at):'未使用'},{label:'到期',render:x=>x.expires_at?dateTime(x.expires_at):'不過期'},{label:'',render:x=>x.revoked?<Badge>已撤銷</Badge>:<Button ghost onClick={()=>act(()=>del('/auth/me/tokens/'+x.id),'已撤銷權杖').then(()=>setN(y=>y+1)).catch(()=>{})}>撤銷</Button>}]}/></Panel></div></>
+   <Panel title="已建立的權杖"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'名稱',render:x=><span>{x.name}<small className="block muted">{x.prefix}…</small>{scopeSummary(x.scopes||[]).map(s=><small key={s} className="block nowrap">{s}</small>)}{!!x.space_ids?.length&&<small className="block muted">共用帳本：{x.space_ids.map(id=>spaces.find(s=>s.id===id)?.name||'已離開').join('、')}</small>}</span>},{label:'最近使用',render:x=>x.last_used_at?dateTime(x.last_used_at):'未使用'},{label:'到期',render:x=>x.expires_at?dateTime(x.expires_at):'不過期'},{label:'',render:x=>x.revoked?<Badge>已撤銷</Badge>:<Button ghost onClick={()=>act(()=>del('/auth/me/tokens/'+x.id),'已撤銷權杖').then(()=>setN(y=>y+1)).catch(()=>{})}>撤銷</Button>}]}/></Panel></div></>
 }
 
 function Events({path,refresh,showUser}){

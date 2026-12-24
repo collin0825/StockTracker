@@ -72,15 +72,15 @@ class Answer(BaseModel):
     used_calls:list[int]=Field(max_length=8)
 
 
-def run_tool(db,call,space_id,user_id):
-    u={'space_id':space_id}
+def run_tool(db,call,view,user_id):
+    u=view.rows;whose={'space_id':view.space_id,'view':view}
     c=call if isinstance(call,ToolCall) else ToolCall.model_validate(call)
     if c.tool=='spending_total':return queries.spending_total(db,c.start,c.end,c.category,**u)
     if c.tool=='spending_by':return queries.spending_summary(db,c.start,c.end,c.group_by or 'category',c.category,**u)
     if c.tool=='budget_status':return queries.budget_status(db,c.month,**u)
     if c.tool=='net_worth':
-        v=queries.net_worth(db,**u);return {k:v[k] for k in ('as_of','cash','securities','liabilities','net_worth','unpriced_holdings','fx','unconverted_accounts','note')}
-    if c.tool=='net_worth_series':return queries.net_worth_series(db,max(7,min(c.days or 180,1100)),**u)
+        v=queries.net_worth(db,**whose);return {k:v[k] for k in ('as_of','cash','securities','liabilities','net_worth','unpriced_holdings','fx','unconverted_accounts','note')}
+    if c.tool=='net_worth_series':return queries.net_worth_series(db,max(7,min(c.days or 180,1100)),**whose)
     if c.tool=='list_transactions':return queries.list_transactions(db,c.start,c.end,c.category,c.merchant,None,c.limit or 30,**u)
     if c.tool=='quote':return queries.quote(db,c.symbol)
     if c.tool=='affordability':return queries.affordability(db,c.amount,c.symbol or '0050')
@@ -99,8 +99,8 @@ def run_external(tools,call,user_id):
     return arguments,{'source':f'外部服務「{server}」（未經本系統驗證）','text':external_mcp.call(server_id,tool['name'],arguments,user_id)}
 
 
-def ask(db,question,route,llm=None,*,space_id,user_id):
-    """Answer from one space; user_id is the person asking."""
+def ask(db,question,route,llm=None,*,view,user_id):
+    """Answer from one space as the person asking sees it (ledger/access.py)."""
     from ...llm_routing import analyze_routed
     call=llm or analyze_routed
     if not route:raise ValueError('尚未設定財務顧問的模型路由（記帳設定 → AI 財務顧問）')
@@ -109,7 +109,7 @@ def ask(db,question,route,llm=None,*,space_id,user_id):
     plan=(ExternalPlan if external else Plan).model_validate(plan_raw)
     results=[]
     for i,c in enumerate(plan.calls):
-        try:results.append({'id':i,'tool':c.tool,'args':c.model_dump(exclude_none=True,exclude={'tool'}),'result':run_tool(db,c,space_id,user_id)})
+        try:results.append({'id':i,'tool':c.tool,'args':c.model_dump(exclude_none=True,exclude={'tool'}),'result':run_tool(db,c,view,user_id)})
         except ValueError as exc:results.append({'id':i,'tool':c.tool,'args':c.model_dump(exclude_none=True,exclude={'tool'}),'error':str(exc)})
     for i,c in enumerate(getattr(plan,'external',[]),len(results)):
         try:arguments,value=run_external(external,c,user_id);results.append({'id':i,'tool':c.tool,'args':arguments,'result':value})

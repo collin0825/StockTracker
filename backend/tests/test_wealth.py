@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from app.modules.ledger.access import View
 from app.modules.ledger.models import OWNER
 from app.main import app
 from app.db import now
@@ -68,7 +69,7 @@ def test_advisor_runs_tools_and_returns_evidence(db):
         assert evidence['items'][0]['result']['monthly_saving']==600 and 'error' in evidence['items'][1]
         return {'answer':'過去三個月外食平均每月 3000 元，刪減兩成每月可省 600 元，約可買 3 股 0050。非投資建議。','used_calls':[0,7]},[{'location':'local'}]
     with db.begin():
-        out=advisor.ask(db,'我這三個月外食花了多少？如果下個月砍掉 20%，多出來的預算能買幾股 0050？',{'llm_mode':'local_only'},llm=llm,space_id=OWNER,user_id=OWNER)
+        out=advisor.ask(db,'我這三個月外食花了多少？如果下個月砍掉 20%，多出來的預算能買幾股 0050？',{'llm_mode':'local_only'},llm=llm,view=View(OWNER),user_id=OWNER)
     assert seen==['plan','answer'] and out['answer']['used_calls']==[0]
     assert out['results'][0]['result']['affordability']['shares']==3
 

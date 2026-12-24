@@ -52,7 +52,7 @@
 - 位址：`http://127.0.0.1:8090/mcp`，只綁本機。
 - 驗證與身分：每次呼叫都代表一位使用者，只看得到那個人的記帳、持股與自選股。
   - **建議**：在「帳號 → 帳號與登入 → 存取權杖」建立自己的 `wpat_…` 權杖，用 `Authorization: Bearer wpat_…` 連接，MCP 就會以你的帳號身分操作，而且**只看得到勾選範圍內的工具**。
-  - `MCP_TOKEN`（由 `scripts/configure.sh` 產生）或 `APP_TOKEN`：身分是系統擁有者，也就是最早建立的啟用中管理員。
+  - `MCP_TOKEN`（由 `scripts/configure.sh` 產生）或 `APP_TOKEN`：身分是系統擁有者，也就是最早建立的啟用中管理員。`MCP_TOKEN` 只能用個人帳本。
   - `.env` 設 `MCP_READ_ONLY=true` 會移除**所有連線**的寫入工具。
 - Host 標頭只接受 `127.0.0.1`、`localhost`、`mcp`，用來防 DNS rebinding。要用其他名稱連線（例如 `tailscale serve`），在 `.env` 的 `MCP_ALLOWED_HOSTS` 加上該主機名稱，以逗號分隔。
 
@@ -90,10 +90,13 @@ curl -s http://127.0.0.1:8090/mcp -H "Authorization: Bearer wpat_你的權杖" \
 
 ### 工具
 
+帳務工具預設使用你的**個人帳本**。要用共用帳本，先用 `spaces` 取得 id，再放進各工具可省略的 `space` 參數；建立權杖時沒有勾選的共用帳本，完全看不到。角色與帳戶限制和網頁相同。
+
 除 `set_category` 外皆為唯讀（`readOnlyHint`）。權杖沒有對應的權限時，該工具不會出現在清單，直接呼叫也會被拒絕。
 
 | 工具 | 用途 | 需要的權限 |
 | --- | --- | --- |
+| `spaces` | 可以使用的帳本：id、名稱、你的角色 | `ledger:read` |
 | `net_worth` | 目前淨資產：現金、證券市值、信用卡負債、各帳戶餘額 | `wealth:read` |
 | `net_worth_history` | 每日淨資產快照序列 | `wealth:read` |
 | `spending_total` | 指定期間（可限分類）的支出合計 | `ledger:read` |

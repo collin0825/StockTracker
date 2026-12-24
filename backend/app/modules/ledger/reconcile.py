@@ -91,7 +91,7 @@ def line_fingerprint(account_id,row,occurrence):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days=3,*,space_id):
+def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days=3,*,space_id,user_id):
     account=db.get(LedgerAccount,account_id)
     if not account or account.space_id!=space_id:raise ValueError('帳戶不存在')
     rows,errors,cols=read_rows(csv_text,mapping,account.currency)
@@ -129,7 +129,7 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
                 tx=LedgerTransaction(space_id=space_id,account_id=None if is_payment else account_id,counter_account_id=account_id if is_payment else None,
                     occurred_at=occurred,amount=row['amount'],direction=direction,currency=row['currency'],
                     amount_twd=None if row['currency']==fx.BASE else fx.convert(db,row['amount'],row['currency'],fx.BASE,row['date']),merchant_raw=row['description'][:500],merchant_norm=norm,
-                    source='import',status='pending',is_reconciled=True,dedupe_hash=fingerprint(space_id,row['amount'],norm,'',direction),raw_payload={'import_id':batch.id,'line':row['line']})
+                    source='import',status='pending',is_reconciled=True,created_by=user_id,dedupe_hash=fingerprint(space_id,row['amount'],norm,'',direction),raw_payload={'import_id':batch.id,'line':row['line']})
                 db.add(tx);db.flush();tx_id=tx.id
                 status='payment' if is_payment else 'created'
                 if not is_payment:created_ids.append(tx.id)

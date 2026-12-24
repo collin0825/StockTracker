@@ -65,10 +65,13 @@ def ingest(db,payload,source='applepay',*,space_id,user_id,enqueue_job=True,repe
     tx=LedgerTransaction(space_id=space_id,account_id=account_id,occurred_at=occurred,amount=amount,direction=direction,currency=currency,
         amount_twd=None if currency==fx.BASE else fx.convert(db,amount,currency,fx.BASE,fx.local_day(occurred)),
         merchant_raw=merchant_raw,merchant_norm=norm,card_label=card,note=str(payload.get('note') or '')[:500],source=source,status='pending',
-        category_id=payload.get('category_id'),dedupe_hash=digest,client_ref=client_ref,
+        category_id=payload.get('category_id'),dedupe_hash=digest,client_ref=client_ref,created_by=user_id,
         raw_payload={k:(v.isoformat() if isinstance(v,datetime) else str(v) if isinstance(v,Decimal) else v) for k,v in payload.items() if k in ('amount','merchant','name','card','occurred_at','client_id','note','direction','currency') and v is not None})
     if tx.category_id:tx.status='classified';tx.classify_source='user'
     db.add(tx);db.flush()
+    if space_id!=user_id:
+        from ...core.spaces import log
+        log(db,space_id,user_id,'tx_added',f'新增 {merchant_raw[:60]} '+f'{"+" if direction=="income" else ""}{"NT$" if currency==fx.BASE else currency+" "}{amount:,.2f}'.removesuffix('.00'),tx.id,(account_id,payload.get('counter_account_id')))
     if enqueue_job and tx.status=='pending':enqueue(db,'ledger_classify',{'transaction_id':tx.id,'user_id':user_id},queue='ledger',priority=20)
     return tx,False
 
@@ -100,5 +103,6 @@ def category_map(db,space_id):
     return {c.id:{'name':(by_id[c.parent_id].name+'／' if c.parent_id in by_id else '')+c.name,'kind':c.kind,'parent_id':c.parent_id} for c in rows}
 
 
-def review_counts(db,space_id):
-    return dict(db.execute(select(LedgerTransaction.status,func.count()).where(LedgerTransaction.space_id==space_id).group_by(LedgerTransaction.status)).all())
+def review_counts(db,space_id,hidden=()):
+    from ..wealth.queries import visible
+    return dict(db.execute(select(LedgerTransaction.status,func.count()).where(visible(space_id,hidden)).group_by(LedgerTransaction.status)).all())

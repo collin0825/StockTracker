@@ -13,10 +13,11 @@ from ...data import public,json_value
 from ...workflows import enqueue
 from ...core import api_keys,embeddings,metrics
 from ...core.auth import current_user,require_admin
+from ...core import spaces
 from ...core.spaces import current_space
-from .models import LedgerAccount,Category,LedgerTransaction,MerchantMemory,WebhookKey,StatementImport,StatementLine
+from .models import AccountGrant,AccountOwner,LedgerAccount,Category,LedgerTransaction,MerchantMemory,WebhookKey,StatementImport,StatementLine
 from .service import delete_transaction,embed_soon,ingest,tx_view,category_map,review_counts
-from . import settings as ledger_settings
+from . import access,settings as ledger_settings
 from .classify import correct,rebuild_memory_embeddings
 from .reconcile import import_statement
 from ..wealth import fx
@@ -29,21 +30,48 @@ webhooks=APIRouter(prefix='/api/v1/webhooks',tags=['webhooks'])
 class Strict(BaseModel):model_config=ConfigDict(extra='forbid')
 
 
-def owned(db,model,oid,space,message):
+def owned(db,model,oid,space,message,lock=False):
     """Fetch a row by id only if it is in the space; ids from elsewhere look like missing rows."""
-    row=db.get(model,oid) if oid else None
+    row=db.get(model,oid,with_for_update=lock) if oid else None
     if not row or row.space_id!=space.space_id:raise HTTPException(404,message)
     return row
 
 
 def check_refs(db,space,account_ids=(),category_id=None):
+    limited=access.view(db,space).limited
     for aid in account_ids:
         if aid:
             row=db.get(LedgerAccount,aid)
-            if not row or row.space_id!=space.space_id:raise ValueError('帳戶不存在')
+            if not row or row.space_id!=space.space_id or aid in limited:raise ValueError('帳戶不存在，或你不能把交易記到這個帳戶')
     if category_id:
         row=db.get(Category,category_id)
         if not row or row.space_id!=space.space_id:raise ValueError('分類不存在')
+
+
+def visible_tx(view,tx):return not {tx.account_id,tx.counter_account_id}&view.hidden
+
+
+def editable(space,view,tx):
+    """Contributors change what they recorded themselves; nobody changes an account they only look at."""
+    return (space.can('edit_any') or (space.can('edit_own') and tx.created_by==space.user_id)) and not {tx.account_id,tx.counter_account_id}&set(view.limited)
+
+
+def own_tx(db,space,tid,lock=True):
+    """A transaction this person may change. Invisible ones look missing; others are refused."""
+    tx=owned(db,LedgerTransaction,tid,space,'找不到交易',lock);view=access.view(db,space)
+    if not visible_tx(view,tx):raise HTTPException(404,'找不到交易')
+    if not editable(space,view,tx):raise HTTPException(403,'這筆是其他人記的，或屬於你只能查看的帳戶，不能修改')
+    return tx
+
+
+def fresh(space,row,version,view):
+    """Refuse to overwrite somebody else's newer change. In a personal ledger the version is optional."""
+    if version is None and not space.personal:raise ValueError('請重新整理後再修改（缺少目前版本）')
+    if version is not None and version!=row.version:raise HTTPException(409,{'code':'conflict','message':'剛剛已經有人改過這一筆，已載入最新內容，請確認後再改一次','current':view(row)})
+    row.version+=1
+
+
+def described(tx):return f'{tx.merchant_raw[:60]} {"+" if tx.direction=="income" else ""}{tx.currency+" " if tx.currency!=fx.BASE else "NT$"}{tx.amount:,.2f}'.removesuffix('.00')
 
 
 # ---------- Apple Pay webhook ----------
@@ -81,9 +109,22 @@ def webhook_key(db,x_api_key):
     return key
 
 
+def destination(db,key):
+    """(space, account) of a key. When its shared ledger is gone or closed to the person, the payment goes
+    to their own: a payment must never be lost."""
+    if not key.space_id:return key.user_id,None
+    from ...core.auth import principal_for
+    from ...core.models import User
+    space=spaces.resolve(db,principal_for(db.get(User,key.user_id),'webhook'),key.space_id)
+    if not space or not space.can('add'):return key.user_id,None
+    try:check_refs(db,space,(key.account_id,))
+    except ValueError:return space.space_id,None
+    return space.space_id,key.account_id
+
+
 def accept(db,key,item):
     try:
-        tx,duplicate=ingest(db,item.model_dump(),source='applepay',space_id=key.user_id,user_id=key.user_id)
+        home,account=destination(db,key);tx,duplicate=ingest(db,{**item.model_dump(),'account_id':account},source='applepay',space_id=home,user_id=key.user_id)
     except ValueError as exc:
         metrics.WEBHOOK.labels('invalid').inc();raise HTTPException(422,str(exc)) from None
     metrics.WEBHOOK.labels('duplicate' if duplicate else 'accepted').inc()
@@ -126,7 +167,10 @@ async def apple_pay_batch(request:Request,x_api_key:str=Header(default=''),db=De
 
 # ---------- Webhook keys ----------
 
-class KeyInput(Strict):name:str=Field(min_length=1,max_length=100)
+class KeyInput(Strict):
+    name:str=Field(min_length=1,max_length=100)
+    space_id:str|None=Field(None,max_length=36)
+    account_id:str|None=Field(None,max_length=36)
 
 
 @router.get('/webhook-keys')
@@ -136,8 +180,11 @@ def keys(user=Depends(current_user),db=Depends(get_db)):
 
 @router.post('/webhook-keys',status_code=201)
 def key_create(data:KeyInput,user=Depends(current_user),db=Depends(get_db)):
+    space=spaces.resolve(db,user,data.space_id)
+    if not space or not space.can('add'):raise ValueError('不能記到這本帳')
+    check_refs(db,space,(data.account_id,))
     raw,digest,prefix=api_keys.new_key()
-    row=WebhookKey(user_id=user.id,name=data.name,key_hash=digest,prefix=prefix)
+    row=WebhookKey(user_id=user.id,name=data.name,key_hash=digest,prefix=prefix,space_id=None if space.personal else space.space_id,account_id=data.account_id)
     db.add(row);db.commit()
     return {**json_value({k:v for k,v in public(row).items() if k!='key_hash'}),'api_key':raw,'notice':'金鑰只顯示這一次，請立即貼到 iOS 捷徑。'}
 
@@ -162,6 +209,7 @@ class AccountInput(Strict):
     statement_day:int|None=Field(None,ge=1,le=31)
     due_day:int|None=Field(None,ge=1,le=31)
     archived:bool=False
+    version:int|None=None
 
     @field_validator('currency')
     @classmethod
@@ -171,24 +219,96 @@ class AccountInput(Strict):
 @router.get('/accounts')
 def accounts(space=Depends(current_space),db=Depends(get_db)):
     from ..wealth.queries import account_balances
-    return account_balances(db,space_id=space.space_id)
+    rows=account_balances(db,space_id=space.space_id,view=access.view(db,space));shares={}
+    if not space.personal:
+        shares=dict(db.execute(select(AccountOwner.account_id,AccountOwner.percent).where(AccountOwner.user_id==space.user_id)).all())
+        for x in rows:
+            if not x.get('shared_by'):x['my_percent']=float(shares.get(x['id'],0))
+    if space.can('own'):   # who sees what is the owner's business only
+        given={}
+        for g in db.scalars(select(AccountGrant).where(AccountGrant.account_id.in_([x['id'] for x in rows if not x.get('shared_by')]))):given.setdefault(g.account_id,[]).append({'kind':g.grantee_kind,'id':g.grantee_id,'level':g.level})
+        for x in rows:x['grants']=given.get(x['id'],[])
+    return rows
 
 
 @router.post('/accounts',status_code=201)
 def account_create(data:AccountInput,space=Depends(current_space),db=Depends(get_db)):
-    row=LedgerAccount(space_id=space.space_id,**data.model_dump());db.add(row);db.flush()
+    row=LedgerAccount(space_id=space.space_id,**data.model_dump(exclude={'version'}));db.add(row);db.flush()
+    spaces.log(db,space.space_id,space.user_id,'account_created',f'新增帳戶「{row.name}」',row.id,(row.id,))
     if row.currency!=fx.BASE:fx.sync_soon(db,space.user_id)
     db.commit();return json_value(public(row))
 
 
 @router.put('/accounts/{aid}')
 def account_update(aid:str,data:AccountInput,space=Depends(current_space),db=Depends(get_db)):
-    row=owned(db,LedgerAccount,aid,space,'找不到帳戶')
+    row=changeable_account(db,space,aid);fresh(space,row,data.version,lambda x:json_value(public(x)))
     if data.currency!=row.currency and db.scalar(select(LedgerTransaction.id).where(or_(LedgerTransaction.account_id==aid,LedgerTransaction.counter_account_id==aid)).limit(1)):
         raise ValueError('帳戶已有交易，不能更改幣別；請另建帳戶')
-    for k,v in data.model_dump().items():setattr(row,k,v)
+    for k,v in data.model_dump(exclude={'version'}).items():setattr(row,k,v)
     if row.currency!=fx.BASE:fx.sync_soon(db,space.user_id)
+    spaces.log(db,space.space_id,space.user_id,'account_changed',f'修改帳戶「{row.name}」'+('（已封存）' if row.archived else ''),aid,(aid,))
     db.commit();return json_value(public(row))
+
+
+class GrantInput(Strict):
+    kind:Literal['space','user']
+    id:str=Field(min_length=1,max_length=36)
+    level:Literal['none','balance','read','full']
+
+
+@router.put('/accounts/{aid}/grants')
+def account_grant(aid:str,data:GrantInput,space=Depends(current_space),db=Depends(get_db)):
+    """Show an own account to a household (kind=space), or show a member less of a household account (kind=user)."""
+    row=owned(db,LedgerAccount,aid,space,'找不到帳戶',lock=True);clear='none' if data.kind=='space' else 'full'
+    if data.kind=='space':
+        if not space.personal:raise ValueError('只有自己的帳戶可以分享給共用帳本')
+        if data.level=='full':raise ValueError('分享給家人的帳戶只能看，不能讓別人修改')
+        home=membership_of(db,data.id,space.user_id)
+        if not home:raise ValueError('找不到這本共用帳本')
+        told,summary=data.id,f'{home.display_name} 分享帳戶「{row.name}」（{access.LEVELS[data.level]}）' if data.level!='none' else f'{home.display_name} 停止分享帳戶「{row.name}」'
+    else:
+        member=membership_of(db,space.space_id,data.id)
+        if space.personal or not member:raise ValueError('找不到這位成員')
+        if member.role=='owner':raise ValueError('擁有者一定看得到所有帳戶')
+        told,summary=space.space_id,f'{member.display_name} 對帳戶「{row.name}」：'+(access.LEVELS[data.level] if data.level!='full' else '依角色')
+    old=db.get(AccountGrant,(aid,data.kind,data.id))
+    if data.level==clear:
+        if old:db.delete(old)
+    elif old:old.level=data.level;old.granted_by=space.user_id
+    else:db.add(AccountGrant(account_id=aid,grantee_kind=data.kind,grantee_id=data.id,level=data.level,granted_by=space.user_id))
+    if old or data.level!=clear:spaces.log(db,told,space.user_id,'account_access',summary,aid,(aid,))
+    db.commit();return {'account_id':aid,**data.model_dump()}
+
+
+def membership_of(db,space_id,user_id):
+    from ...core.models import Space,SpaceMember
+    row=db.get(SpaceMember,(space_id,user_id));home=db.get(Space,space_id)
+    return row if row and not row.left_at and home and home.kind=='household' and not home.archived_at else None
+
+
+class ShareInput(Strict):percent:Decimal=Field(ge=0,le=100,decimal_places=2)
+
+
+@router.put('/accounts/{aid}/my-share')
+def account_share(aid:str,data:ShareInput,space=Depends(current_space),db=Depends(get_db)):
+    """How much of a household account counts in the caller's own net worth."""
+    row=owned(db,LedgerAccount,aid,space,'找不到帳戶',lock=True)   # the lock keeps two people from passing 100% together
+    if aid in access.view(db,space).unseen:raise HTTPException(404,'找不到帳戶')
+    if space.personal:raise ValueError('個人帳戶本來就全部算你的')
+    others=db.scalar(select(func.coalesce(func.sum(AccountOwner.percent),0)).where(AccountOwner.account_id==aid,AccountOwner.user_id!=space.user_id))
+    if others+data.percent>100:raise ValueError(f'其他成員已經設定 {others.normalize():f}%，合計不能超過 100%')
+    old=db.get(AccountOwner,(aid,space.user_id))
+    if old and not data.percent:db.delete(old)
+    elif old:old.percent=data.percent
+    elif data.percent:db.add(AccountOwner(account_id=aid,user_id=space.user_id,percent=data.percent))
+    db.commit();return {'account_id':aid,'percent':float(data.percent)}
+
+
+def changeable_account(db,space,aid):
+    row=owned(db,LedgerAccount,aid,space,'找不到帳戶',lock=True);view=access.view(db,space)
+    if aid in view.unseen:raise HTTPException(404,'找不到帳戶')
+    if aid in view.limited:raise HTTPException(403,'這個帳戶你只能查看')
+    return row
 
 
 # ---------- Categories ----------
@@ -201,6 +321,7 @@ class CategoryInput(Strict):
     description:str=Field('',max_length=200)
     sort:int=Field(100,ge=0,le=100000)
     archived:bool=False
+    version:int|None=None
 
 
 @router.get('/categories')
@@ -220,15 +341,19 @@ def check_parent(db,data,space,cid=None):
 def category_create(data:CategoryInput,space=Depends(current_space),db=Depends(get_db)):
     check_parent(db,data,space)
     if db.scalar(select(Category.id).where(Category.space_id==space.space_id,Category.name==data.name)):raise ValueError('分類名稱已存在')
-    row=Category(space_id=space.space_id,**data.model_dump());db.add(row);db.commit();return json_value(public(row))
+    row=Category(space_id=space.space_id,**data.model_dump(exclude={'version'}));db.add(row);db.flush()
+    spaces.log(db,space.space_id,space.user_id,'category_created',f'新增分類「{row.name}」',row.id);db.commit();return json_value(public(row))
 
 
 @router.put('/categories/{cid}')
 def category_update(cid:str,data:CategoryInput,space=Depends(current_space),db=Depends(get_db)):
-    row=owned(db,Category,cid,space,'找不到分類')
+    row=owned(db,Category,cid,space,'找不到分類',lock=True);fresh(space,row,data.version,lambda x:json_value(public(x)))
     check_parent(db,data,space,cid)
     if db.scalar(select(Category.id).where(Category.space_id==row.space_id,Category.name==data.name,Category.id!=cid)):raise ValueError('分類名稱已存在')
-    for k,v in data.model_dump().items():setattr(row,k,v)
+    before=row.monthly_budget
+    for k,v in data.model_dump(exclude={'version'}).items():setattr(row,k,v)
+    budget=lambda v:'不追蹤' if v is None else f'NT${v:,.0f}'
+    spaces.log(db,space.space_id,space.user_id,'category_changed',f'「{row.name}」預算 {budget(before)} → {budget(row.monthly_budget)}' if before!=row.monthly_budget else f'修改分類「{row.name}」',cid)
     db.commit();return json_value(public(row))
 
 
@@ -256,21 +381,28 @@ class TxPatch(Strict):
     note:str|None=Field(None,max_length=500)
     direction:Literal['expense','income','transfer']|None=None
     apply_to_same_merchant:bool=True
+    version:int|None=None
 
 
 @router.get('/transactions')
 def transactions(start:date|None=None,end:date|None=None,status:str|None=None,category_id:str|None=Query(None,max_length=8000),account_id:str|None=None,direction:Literal['expense','income','transfer']|None=None,q:str='',limit:int=Query(200,ge=1,le=2000),space=Depends(current_space),db=Depends(get_db)):
-    query=select(LedgerTransaction).where(LedgerTransaction.space_id==space.space_id)
+    from ..wealth.queries import visible
+    view=access.view(db,space);home=space.space_id;looking=account_id in view.shared
+    if account_id in view.hidden:raise HTTPException(404,'找不到帳戶')
+    if looking:   # an account another member shows to this household: its transactions, never to be changed
+        if view.shared[account_id]!='read':raise HTTPException(404,'找不到帳戶')
+        home=db.get(LedgerAccount,account_id).space_id
+    query=select(LedgerTransaction).where(visible(home,() if looking else view.hidden))
     if start:query=query.where(LedgerTransaction.occurred_at>=datetime.combine(start,time.min,TZ))
     if end:query=query.where(LedgerTransaction.occurred_at<=datetime.combine(end,time.max,TZ))
     if status:query=query.where(LedgerTransaction.status.in_(status.split(',')))
     if category_id:   # several, separated by commas; 'none' = without a category
         ids=category_id.split(',');query=query.where(or_(LedgerTransaction.category_id.in_([x for x in ids if x!='none']),*([LedgerTransaction.category_id.is_(None)] if 'none' in ids else [])))
     if direction:query=query.where(LedgerTransaction.direction==direction)
-    if account_id:query=query.where(LedgerTransaction.account_id==account_id)
+    if account_id:query=query.where(or_(LedgerTransaction.account_id==account_id,LedgerTransaction.counter_account_id==account_id))
     if q:query=query.where(or_(LedgerTransaction.merchant_raw.ilike('%'+q+'%'),LedgerTransaction.note.ilike('%'+q+'%')))
-    cats=category_map(db,space.space_id)
-    return [tx_view(db,x,cats) for x in db.scalars(query.order_by(LedgerTransaction.occurred_at.desc()).limit(limit))]
+    cats=category_map(db,home)
+    return [{**tx_view(db,x,cats),'editable':not looking and editable(space,view,x)} for x in db.scalars(query.order_by(LedgerTransaction.occurred_at.desc()).limit(limit))]
 
 
 @router.post('/transactions',status_code=201)
@@ -279,6 +411,7 @@ def transaction_create(data:ManualInput,space=Depends(current_space),db=Depends(
     check_refs(db,space,(data.account_id,data.counter_account_id),data.category_id)
     payload={**data.model_dump(),'amount':str(data.amount),'client_id':None}
     tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id)
+    if duplicate and not visible_tx(access.view(db,space),tx):tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=True)
     if data.counter_account_id:tx.counter_account_id=data.counter_account_id
     if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,space.user_id)
     db.commit()
@@ -287,32 +420,35 @@ def transaction_create(data:ManualInput,space=Depends(current_space),db=Depends(
 
 @router.patch('/transactions/{tid}')
 def transaction_patch(tid:str,data:TxPatch,space=Depends(current_space),db=Depends(get_db)):
-    tx=db.scalar(select(LedgerTransaction).where(LedgerTransaction.id==tid,LedgerTransaction.space_id==space.space_id).with_for_update())
-    if not tx:raise HTTPException(404,'找不到交易')
-    result={}
-    fields=data.model_dump(exclude_unset=True)
+    tx=own_tx(db,space,tid);cats=category_map(db,space.space_id);fresh(space,tx,data.version,lambda x:tx_view(db,x,cats))
+    result={};changes=[];name=lambda c:cats[c]['name'] if c in cats else '未分類'
+    fields=data.model_dump(exclude_unset=True);old_category=tx.category_id
     if 'account_id' in fields:
         check_refs(db,space,(data.account_id,))
+        if tx.account_id!=data.account_id:changes.append('改帳戶')
         tx.account_id=data.account_id
-    if data.note is not None:tx.note=data.note
-    if data.direction:tx.direction=data.direction
+    if data.note is not None and data.note!=tx.note:tx.note=data.note;changes.append('改備註')
+    if data.direction and data.direction!=tx.direction:tx.direction=data.direction;changes.append({'expense':'改成支出','income':'改成收入','transfer':'改成轉帳'}[data.direction])
     if 'category_id' in fields and data.category_id:
         check_refs(db,space,category_id=data.category_id)
-        result=correct(db,tx,data.category_id,data.apply_to_same_merchant)
+        view=access.view(db,space);result=correct(db,tx,data.category_id,data.apply_to_same_merchant,lambda x:editable(space,view,x))
         if result.get('embedding_pending'):embed_soon(db)
+        if old_category!=tx.category_id:changes.append(f'分類 {name(old_category)} → {name(tx.category_id)}')
+    if changes:spaces.log(db,space.space_id,space.user_id,'tx_changed',f'{described(tx)}：'+'、'.join(changes),tid,(tx.account_id,tx.counter_account_id))
     tx.updated_at=now();db.commit()
-    return {**tx_view(db,tx,category_map(db,space.space_id)),'learning':result}
+    return {**tx_view(db,tx,cats),'editable':True,'learning':result}
 
 
 @router.delete('/transactions/{tid}')
-def transaction_delete(tid:str,space=Depends(current_space),db=Depends(get_db)):
-    tx=owned(db,LedgerTransaction,tid,space,'找不到交易')
+def transaction_delete(tid:str,version:int|None=None,space=Depends(current_space),db=Depends(get_db)):
+    tx=own_tx(db,space,tid);fresh(space,tx,version,lambda x:tx_view(db,x,category_map(db,space.space_id)))
+    spaces.log(db,space.space_id,space.user_id,'tx_deleted',f'刪除 {described(tx)}',tid,(tx.account_id,tx.counter_account_id))
     delete_transaction(db,tx);db.commit();return {'id':tid,'deleted':True}
 
 
 @router.post('/transactions/{tid}/classify',status_code=202)
 def transaction_reclassify(tid:str,space=Depends(current_space),db=Depends(get_db)):
-    tx=owned(db,LedgerTransaction,tid,space,'找不到交易')
+    tx=own_tx(db,space,tid)
     if tx.classify_source=='user':raise ValueError('使用者已確認的分類不重新推論')
     tx.status='pending'
     job=enqueue(db,'ledger_classify',{'transaction_id':tid,'force':True,'user_id':space.user_id},queue='ledger',priority=20)
@@ -321,9 +457,10 @@ def transaction_reclassify(tid:str,space=Depends(current_space),db=Depends(get_d
 
 @router.get('/review')
 def review(space=Depends(current_space),db=Depends(get_db)):
-    cats=category_map(db,space.space_id)
-    rows=list(db.scalars(select(LedgerTransaction).where(LedgerTransaction.space_id==space.space_id,LedgerTransaction.status.in_(['needs_review','pending'])).order_by(LedgerTransaction.occurred_at.desc()).limit(300)))
-    return {'counts':review_counts(db,space.space_id),'items':[tx_view(db,x,cats) for x in rows]}
+    from ..wealth.queries import visible
+    cats=category_map(db,space.space_id);view=access.view(db,space)
+    rows=list(db.scalars(select(LedgerTransaction).where(visible(**view.rows),LedgerTransaction.status.in_(['needs_review','pending'])).order_by(LedgerTransaction.occurred_at.desc()).limit(300)))
+    return {'counts':review_counts(db,**view.rows),'items':[{**tx_view(db,x,cats),'editable':editable(space,view,x)} for x in rows]}
 
 
 class BulkConfirm(Strict):ids:list[str]=Field(min_length=1,max_length=200)
@@ -332,12 +469,13 @@ class BulkConfirm(Strict):ids:list[str]=Field(min_length=1,max_length=200)
 @router.post('/review/confirm-suggestions')
 def confirm_suggestions(data:BulkConfirm,space=Depends(current_space),db=Depends(get_db)):
     """Accept the shown suggestion for several review items at once."""
-    done=0
+    done=0;view=access.view(db,space)
     for tx in db.scalars(select(LedgerTransaction).where(LedgerTransaction.id.in_(data.ids),LedgerTransaction.space_id==space.space_id,LedgerTransaction.status=='needs_review').with_for_update()):
+        if not editable(space,view,tx):continue
         suggestion=(tx.classify_detail or {}).get('suggested_category_id')
         category=db.get(Category,suggestion) if suggestion else None
-        if category and category.space_id==space.space_id:correct(db,tx,suggestion,False);done+=1
-    if done:embed_soon(db)
+        if category and category.space_id==space.space_id:correct(db,tx,suggestion,False);tx.version+=1;done+=1
+    if done:embed_soon(db);spaces.log(db,space.space_id,space.user_id,'tx_changed',f'採用建議分類，共 {done} 筆')
     db.commit();return {'confirmed':done}
 
 
@@ -345,9 +483,10 @@ def confirm_suggestions(data:BulkConfirm,space=Depends(current_space),db=Depends
 
 @router.get('/summary')
 def summary(month:str|None=Query(None,pattern=r'^\d{4}-\d{2}$'),space=Depends(current_space),db=Depends(get_db)):
-    from ..wealth.queries import spending_summary,budget_status,month_range,unconverted_count
-    start,end=month_range(month);s=space.space_id
-    return {'month':start.strftime('%Y-%m'),'by_category':spending_summary(db,start,end,'category',space_id=s),'by_day':spending_summary(db,start,end,'day',space_id=s),'top_merchants':spending_summary(db,start,end,'merchant',space_id=s)[:10],'budgets':budget_status(db,start.strftime('%Y-%m'),space_id=s),'counts':review_counts(db,s),'unconverted':unconverted_count(db,start,end,space_id=s)}
+    from ..wealth.queries import spending_summary,budget_status,month_range,unconverted_count,hidden_total
+    start,end=month_range(month);rows=access.view(db,space).rows
+    return {'month':start.strftime('%Y-%m'),'by_category':spending_summary(db,start,end,'category',**rows),'by_day':spending_summary(db,start,end,'day',**rows),'top_merchants':spending_summary(db,start,end,'merchant',**rows)[:10],
+            'budgets':budget_status(db,start.strftime('%Y-%m'),**rows),'counts':review_counts(db,**rows),'unconverted':unconverted_count(db,start,end,**rows),'hidden':hidden_total(db,start,end,**rows)}
 
 
 # ---------- Statement import ----------
@@ -361,8 +500,9 @@ class ImportInput(Strict):
 
 @router.post('/imports',status_code=201)
 def statement_import(data:ImportInput,space=Depends(current_space),db=Depends(get_db)):
-    config=ledger_settings.load(db)
-    batch,results,created,errors=import_statement(db,data.account_id,data.csv_text,data.filename,{k:v for k,v in data.mapping.items() if k in ('date','description','amount') and v},config.match_window_days,space_id=space.space_id)
+    config=ledger_settings.load(db);changeable_account(db,space,data.account_id)
+    batch,results,created,errors=import_statement(db,data.account_id,data.csv_text,data.filename,{k:v for k,v in data.mapping.items() if k in ('date','description','amount') and v},config.match_window_days,space_id=space.space_id,user_id=space.user_id)
+    spaces.log(db,space.space_id,space.user_id,'imported',f'匯入帳單「{batch.filename or "CSV"}」：對到 {batch.matched}、新增 {batch.created}',batch.id,(data.account_id,))
     for tid in created:enqueue(db,'ledger_classify',{'transaction_id':tid,'user_id':space.user_id},queue='ledger',priority=40)
     db.commit()
     return {'import':json_value(public(batch)),'results':results,'errors':errors}
@@ -370,12 +510,13 @@ def statement_import(data:ImportInput,space=Depends(current_space),db=Depends(ge
 
 @router.get('/imports')
 def statement_imports(space=Depends(current_space),db=Depends(get_db)):
-    return json_value([public(x) for x in db.scalars(select(StatementImport).where(StatementImport.space_id==space.space_id).order_by(StatementImport.created_at.desc()).limit(50))])
+    return json_value([public(x) for x in db.scalars(select(StatementImport).where(StatementImport.space_id==space.space_id,StatementImport.account_id.not_in(access.view(db,space).hidden)).order_by(StatementImport.created_at.desc()).limit(50))])
 
 
 @router.get('/imports/{iid}')
 def statement_import_detail(iid:str,space=Depends(current_space),db=Depends(get_db)):
     batch=owned(db,StatementImport,iid,space,'找不到匯入紀錄')
+    if batch.account_id in access.view(db,space).hidden:raise HTTPException(404,'找不到匯入紀錄')
     return json_value({'import':public(batch),'lines':[public(x) for x in db.scalars(select(StatementLine).where(StatementLine.import_id==iid).order_by(StatementLine.occurred_on))]})
 
 
@@ -411,6 +552,10 @@ def memory(q:str='',limit:int=Query(200,ge=1,le=1000),space=Depends(current_spac
     cats=category_map(db,space.space_id)
     query=select(MerchantMemory).where(MerchantMemory.space_id==space.space_id).order_by(MerchantMemory.hits.desc(),MerchantMemory.updated_at.desc()).limit(limit)
     if q:query=query.where(MerchantMemory.merchant_norm.ilike('%'+q.lower()+'%'))
+    view=access.view(db,space)
+    if view.hidden:   # a merchant known only from an account this person may not look into gives it away
+        from ..wealth.queries import visible
+        query=query.where(select(LedgerTransaction.id).where(visible(**view.rows),LedgerTransaction.merchant_norm==MerchantMemory.merchant_norm).exists())
     return [{**json_value({k:v for k,v in public(x).items() if k!='embedding'}),'embedded':x.embedding is not None,'category_name':cats.get(x.category_id,{}).get('name')} for x in db.scalars(query)]
 
 

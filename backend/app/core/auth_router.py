@@ -9,7 +9,7 @@ from ..config import settings
 from ..db import get_db,now
 from ..data import json_value
 from . import auth as A,policy,quota
-from .models import User,UserSession,ApiToken,LoginEvent
+from .models import User,UserSession,ApiToken,LoginEvent,Space,SpaceMember
 
 Role=Literal['admin','member','viewer']
 
@@ -146,7 +146,7 @@ def my_events(limit:int=Query(50,ge=1,le=200),user=Depends(A.current_user),db=De
 def event_view(x):return {'id':x.id,'username':x.username,'event':x.event,'success':x.success,'reason':x.reason,'ip':x.ip,'user_agent':x.user_agent,'created_at':x.created_at}
 
 
-def token_view(x):return {'id':x.id,'name':x.name,'prefix':x.prefix,'scopes':x.scopes,'created_at':x.created_at,'last_used_at':x.last_used_at,'expires_at':x.expires_at,'revoked':x.revoked_at is not None}
+def token_view(x):return {'id':x.id,'name':x.name,'prefix':x.prefix,'scopes':x.scopes,'space_ids':x.space_ids,'created_at':x.created_at,'last_used_at':x.last_used_at,'expires_at':x.expires_at,'revoked':x.revoked_at is not None}
 
 
 @router.get('/me/tokens')
@@ -159,13 +159,14 @@ class TokenInput(Strict):
     expires_days:int|None=Field(None,ge=1,le=730)
     # Read-only unless the caller asks for more.
     scopes:list[str]|None=Field(None,max_length=20)
+    space_ids:list[str]=Field(default_factory=list,max_length=20)   # households, besides the personal ledger
 
 
 @router.post('/me/tokens',status_code=201)
 def token_create(data:TokenInput,user=Depends(A.current_user),db=Depends(get_db)):
     if user.via!='session':raise HTTPException(403,'請用瀏覽器登入後建立存取權杖')
-    raw,row=A.new_api_token(db,db.get(User,user.id),data.name,data.expires_days,[s for s in policy.READ_ONLY if user.has(s)] if data.scopes is None else data.scopes)
-    A.record(db,'token_created',True,user=db.get(User,user.id),detail={'token_id':row.id,'name':row.name,'scopes':row.scopes});db.commit()
+    raw,row=A.new_api_token(db,db.get(User,user.id),data.name,data.expires_days,[s for s in policy.READ_ONLY if user.has(s)] if data.scopes is None else data.scopes,data.space_ids)
+    A.record(db,'token_created',True,user=db.get(User,user.id),detail={'token_id':row.id,'name':row.name,'scopes':row.scopes,'spaces':len(row.space_ids)});db.commit()
     return {**json_value(token_view(row)),'token':raw,'notice':'權杖只顯示這一次；可用於 MCP（Authorization: Bearer）與腳本，只能做勾選的事。'}
 
 
@@ -187,7 +188,9 @@ def token_revoke(tid:str,user=Depends(A.current_user),db=Depends(get_db)):
 @router.get('/users')
 def users(admin=Depends(A.require_admin),db=Depends(get_db)):
     active=dict(db.execute(select(UserSession.user_id,func.count()).where(UserSession.revoked_at.is_(None),UserSession.expires_at>now()).group_by(UserSession.user_id)).all())
-    return json_value([{**A.user_view(x),'active_sessions':active.get(x.id,0),'ai_quota':quota.status(db,x)} for x in db.scalars(select(User).order_by(User.created_at))])
+    # How many households, never which ones: that is not an administrator's business.
+    shared=dict(db.execute(select(SpaceMember.user_id,func.count()).join(Space,Space.id==SpaceMember.space_id).where(Space.kind=='household',Space.archived_at.is_(None),SpaceMember.left_at.is_(None)).group_by(SpaceMember.user_id)).all())
+    return json_value([{**A.user_view(x),'active_sessions':active.get(x.id,0),'households':shared.get(x.id,0),'ai_quota':quota.status(db,x)} for x in db.scalars(select(User).order_by(User.created_at))])
 
 
 class UserCreate(Strict):

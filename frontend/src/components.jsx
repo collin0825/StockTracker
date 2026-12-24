@@ -11,6 +11,8 @@ export function useLoad(path,refresh=0){
 }
 // What the signed-in person may do. The API decides; hiding what would be refused is only a courtesy.
 export const Rights=createContext(()=>true)
+// The ledger being looked at: {id, personal, name, role, members}.
+export const Space=createContext({personal:true,members:[]})
 export function Can({needs,children,otherwise=null}){return useContext(Rights)(needs)?children:otherwise}
 export function Button({needs,...props}){const can=useContext(Rights);return !needs||can(needs)?<PlainButton {...props}/>:null}
 function PlainButton({children,secondary=false,ghost=false,busy=false,className='',...props}){return <button {...props} disabled={props.disabled||busy} className={`button ${secondary?'secondary':''} ${ghost?'ghost':''} ${className}`}>{busy&&<LoaderCircle size={15} className="spin"/>}{children}</button>}

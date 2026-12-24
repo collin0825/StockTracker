@@ -6,7 +6,7 @@ personal space has the id of its user, so existing rows, constraints and the pre
 from datetime import date,datetime
 from decimal import Decimal
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import String,Text,DateTime,Date,Numeric,Integer,Boolean,ForeignKey,UniqueConstraint,Index
+from sqlalchemy import String,Text,DateTime,Date,Numeric,Integer,Boolean,ForeignKey,UniqueConstraint,Index,text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped,mapped_column
 from ...db import Base,now
@@ -31,7 +31,29 @@ class LedgerAccount(Base):
     statement_day:Mapped[int|None]=mapped_column(Integer,nullable=True)
     due_day:Mapped[int|None]=mapped_column(Integer,nullable=True)
     archived:Mapped[bool]=mapped_column(Boolean,default=False)
+    version:Mapped[int]=mapped_column(Integer,default=1,server_default=text('1'))  # raised by every change a person makes
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class AccountGrant(Base):
+    """An exception to what a role allows for one account (access.py)."""
+    __tablename__='account_grants'
+    __table_args__={'schema':SCHEMA}
+    account_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.accounts.id',ondelete='CASCADE'),primary_key=True)
+    grantee_kind:Mapped[str]=mapped_column(String(10),primary_key=True)  # space: a personal account shown to a household | user: a member who sees less
+    grantee_id:Mapped[str]=mapped_column(String(36),primary_key=True,index=True)
+    level:Mapped[str]=mapped_column(String(10))  # none | balance | read
+    granted_by:Mapped[str]=mapped_column(String(36))
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class AccountOwner(Base):
+    """The part of a household account a member counts in their own net worth. Nothing by default."""
+    __tablename__='account_owners'
+    __table_args__={'schema':SCHEMA}
+    account_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.accounts.id',ondelete='CASCADE'),primary_key=True)
+    user_id:Mapped[str]=mapped_column(String(36),primary_key=True,index=True)
+    percent:Mapped[Decimal]=mapped_column(Numeric(5,2))
 
 
 class Category(Base):
@@ -46,6 +68,7 @@ class Category(Base):
     description:Mapped[str]=mapped_column(Text,default='')
     sort:Mapped[int]=mapped_column(Integer,default=100)
     archived:Mapped[bool]=mapped_column(Boolean,default=False)
+    version:Mapped[int]=mapped_column(Integer,default=1,server_default=text('1'))  # raised by every change a person makes
 
 
 class LedgerTransaction(Base):
@@ -81,6 +104,8 @@ class LedgerTransaction(Base):
     is_reconciled:Mapped[bool]=mapped_column(Boolean,default=False)
     statement_line_id:Mapped[str|None]=mapped_column(String(36),nullable=True)
     raw_payload:Mapped[dict]=mapped_column(JSONB,default=dict)
+    created_by:Mapped[str|None]=mapped_column(String(36),nullable=True)  # who recorded it; empty = the owner of a personal space
+    version:Mapped[int]=mapped_column(Integer,default=1,server_default=text('1'))  # raised by every change a person makes
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
     updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
 
@@ -111,6 +136,9 @@ class WebhookKey(Base):
     name:Mapped[str]=mapped_column(String(100))
     key_hash:Mapped[str]=mapped_column(String(64),unique=True)
     prefix:Mapped[str]=mapped_column(String(12))
+    # Where its payments go; empty = the owner's personal ledger, account by card name.
+    space_id:Mapped[str|None]=mapped_column(String(36),nullable=True)
+    account_id:Mapped[str|None]=mapped_column(String(36),nullable=True)
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
     last_used_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
     revoked_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
