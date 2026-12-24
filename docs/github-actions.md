@@ -4,12 +4,32 @@
 
 | 工作流程 | 觸發 | 用途 |
 | --- | --- | --- |
-| `Wealth OS checks` | main push、`v*` tag、PR、手動 | pgvector／PostgreSQL 18 遷移、獨立測試庫測試與覆蓋率（`pytest-cov`），Node 24 前端建置；`v*` tag 另外以 buildx 建 `linux/amd64,linux/arm64` 映像推到 GHCR |
+| `Wealth OS checks` | `main`／`dev` push、`v*` tag、指向 `main`／`dev` 的 PR、手動 | pgvector／PostgreSQL 18 遷移、獨立測試庫測試與覆蓋率（`pytest-cov`），Node 24 前端建置；push 另外以 buildx 建 `linux/amd64,linux/arm64` 映像推到 GHCR |
 | `Optional research batch` | 僅手動 | 透過持久化資料庫執行指定事件，預設不寄送 |
 
-映像發佈（`images` job）只在推送 `v*` tag、且 backend／frontend 都通過後執行，以 `GITHUB_TOKEN` 推到 `ghcr.io/<owner>/<repo>/{backend,web,webhook-gateway,prometheus,grafana}`，標籤為 `X.Y.Z` 與 `X.Y`。套件預設私有，需要的話到 GitHub Packages 調整可見度。本機 compose 仍然使用自己建置的 `localhost/twstock-*` 映像。
+映像發佈（`images` job）只在 push（不含 PR，避免 fork 程式取得寫入權限）且 backend／frontend 都通過後執行，以 `GITHUB_TOKEN` 推到 `ghcr.io/<owner>/<repo>/{backend,web,webhook-gateway,prometheus,grafana}`：
+
+| 來源 | 映像標籤 |
+| --- | --- |
+| push `dev` | `dev`、`sha-<短雜湊>` |
+| push `main` | `latest`、`main`、`sha-<短雜湊>` |
+| tag `vX.Y.Z` | `X.Y.Z`、`X.Y` |
+
+套件預設私有，需要的話到 GitHub Packages 調整可見度。本機 compose 仍然使用自己建置的 `localhost/twstock-*` 映像。
 
 標準GitHub-hosted runner可執行批次與CI，不負責常駐網站或保存正式PostgreSQL。正式網頁、API、資料庫與每日05:30／18:30交付仍由原本Podman服務及資料庫中的排程管理。
+
+## 分支流程
+
+```
+feature/*  ──PR──▶  dev  ──PR──▶  main  ──tag vX.Y.Z──▶  版本映像
+             checks      checks＋:dev    checks＋:latest
+```
+
+- 新功能從 `dev` 切 `feature/<名稱>`，完成後開 PR 到 `dev`；CI 通過再合併。
+- `dev` 累積到可上線時開 PR `dev → main`；需要固定版本時在 `main` 打 `vX.Y.Z` tag。
+- 建議在 GitHub → Settings → Branches（或 Rulesets）對 `main`、`dev` 開啟「Require a pull request」與必要檢查 `backend`、`frontend`，並禁止 force push。
+- PR 的 concurrency 會取消舊的執行；branch／tag push 不會被中斷，以免映像推送只做一半。
 
 ## 可選雲端批次
 
