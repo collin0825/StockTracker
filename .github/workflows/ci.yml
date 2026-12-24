@@ -91,7 +91,7 @@ jobs:
           curl -fsS http://127.0.0.1:8088/ | grep -q '<div id="root"'
           # Nothing private without a login.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/v1/wealth/overview)" = 401
-      - name: Two people share a ledger in a browser
+      - name: A shared ledger and a phone without a network, in a browser
         run: sh scripts/test-ui.sh
       - if: failure()
         uses: actions/upload-artifact@v4

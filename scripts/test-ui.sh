@@ -1,6 +1,7 @@
 #!/bin/sh
-# Two people use a shared ledger in a real browser (e2e/), against a copy of the application with an
-# empty database, its own network and a throwaway password. The running application is not touched.
+# Uses the application in a real browser (e2e/): two people with a shared ledger, and a phone without a
+# network. Against a copy with an empty database, its own network and a throwaway password; the running
+# application is not touched. Both run at the same time.
 # It tests the images as built: run `podman compose build api web` (or docker) first.
 #   sh scripts/test-ui.sh            screenshots of a failure go to e2e/shots
 #   KEEP=1 sh scripts/test-ui.sh     leaves the copy running to look at; the next run removes it
@@ -12,7 +13,7 @@ backend=${BACKEND_IMAGE:-localhost/twstock-backend:0.2}
 web=${WEB_IMAGE:-localhost/twstock-web:0.2}
 password=throwaway-$$
 
-clean() { "$engine" rm -f $name-browser $name-web $name-worker $name-api $name-db >/dev/null 2>&1 || true; "$engine" network rm $name >/dev/null 2>&1 || true; }
+clean() { "$engine" rm -f $name-household $name-offline $name-web $name-worker $name-api $name-db >/dev/null 2>&1 || true; "$engine" network rm $name >/dev/null 2>&1 || true; }
 finish() {
   status=$?; trap - EXIT
   if [ $status != 0 ]; then for x in api worker; do echo "--- $x"; "$engine" logs --tail 30 $name-$x 2>&1 || true; done; fi
@@ -33,6 +34,11 @@ app --rm "$backend" python -m app.bootstrap 2>&1 | tail -1
 app -d --name $name-api --network-alias api "$backend" uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null
 app -d --name $name-worker "$backend" python -m app.worker --queue ledger >/dev/null
 "$engine" run -d --name $name-web --network $name --network-alias web "$web" >/dev/null
+printf '%s\n' "$password" | app --rm -i "$backend" python -m app.core.users create-admin helper --password-stdin >/dev/null
 for _ in $(seq 60); do "$engine" exec $name-api python -c "import urllib.request;urllib.request.urlopen('http://web:8080/api/v1/auth/status')" 2>/dev/null && break; sleep 1; done
 mkdir -p e2e/shots; chmod 777 e2e/shots
-"$engine" run --name $name-browser --network $name -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/e2e/shots:/shots" localhost/twstock-e2e
+browser() { "$engine" run --name $name-$1 --network $name -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/e2e/shots:/shots" localhost/twstock-e2e node $1.js >e2e/shots/$1.log 2>&1; }
+browser household & one=$!; browser offline & two=$!
+failed=0; wait $one || failed=1; wait $two || failed=1
+cat e2e/shots/household.log e2e/shots/offline.log
+exit $failed

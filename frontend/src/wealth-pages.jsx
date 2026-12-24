@@ -4,13 +4,14 @@ import {Wallet,CreditCard,Landmark,PiggyBank,Check as CheckIcon,Upload,Sparkles,
 import {api,post,put,patch,waitJob,fmt,dateTime} from './api'
 import {Button,Can,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Stat,Modal,DataTable,Rights,Space,useLoad} from './components'
 import {AccountAccess} from './family-page'
-import {Balances,ShareDialog,SplitEditor,SplitFields,SplitNote,newSplit,splitBody} from './split-panel'
+import {Balances,ShareDialog,SplitEditor,SplitNote} from './split-panel'
+import {CURRENCIES} from './quick-entry'
+import {usable} from './offline'
 import {Heading} from './research-pages'
 import {SpendingCalendar,CategoryDonut,groupSpending} from './spending-charts'
 
 const money=v=>v==null?'—':'NT$'+fmt(v)
 const inCurrency=(v,code)=>v==null?'—':!code||code==='TWD'?money(v):code+' '+fmt(v,2)
-const CURRENCIES=['TWD','USD','JPY','EUR','CNY','HKD','GBP','AUD','CAD','CHF','SGD','KRW','THB','NZD','SEK','ZAR','MYR','IDR','PHP','VND']
 // Foreign amounts show the original value first and the converted TWD value under it.
 function Amount({value,currency,twd,sign=''}){return currency&&currency!=='TWD'?<>{sign}{inCurrency(value,currency)}<small className="block muted nowrap">{twd==null?'等待匯率':'≈ '+money(twd)}</small></>:<>{sign}{money(value)}</>}
 function Unconverted({accounts,count}){return accounts?.length||count?<Notice>{accounts?.length?'缺少匯率，未完整計入淨值的帳戶：'+accounts.join('、')+'。':''}{count?`本月有 ${count} 筆外幣交易等待匯率，尚未計入支出。`:''}系統每半小時會重試取得匯率。</Notice>:null}
@@ -42,7 +43,6 @@ function HiddenPart({hidden}){return hidden?.count?<Notice>另有 {hidden.count}
 const LEVEL={balance:'只看餘額',read:'可以看交易'}
 // Why an account is here when it is not simply one of this ledger's.
 function AccountNote({x}){const text=x.shared_by?`${x.shared_by_name} 分享 · ${LEVEL[x.access]}`:x.access==='share'?`${x.space_name} · 我的 ${fmt(x.percent,x.percent%1?2:0)}%`:LEVEL[x.access]?'你'+(x.access==='read'?'只能查看':'只看得到餘額'):'';return text?<small className="block muted">{text}</small>:null}
-const usable=a=>!a.archived&&a.access==='full'&&!a.shared_by   // accounts a new transaction can go to
 
 function SharedAccount({account,onClose}){
  const {data,error}=useLoad(`/ledger/transactions?account_id=${account.id}&limit=200`)
@@ -70,32 +70,7 @@ export function WealthOverview(props){
  </>
 }
 
-// datetime-local works in local time; toISOString() would show UTC (eight hours early in Taiwan).
-const localNow=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*60e3).toISOString().slice(0,16)}
-function TxForm({accounts,categories,onClose,act,ledgers,ledger,choose,me}){
- const together=ledger.members.filter(m=>!m.left).length>1,[split,setSplit]=useState(()=>newSplit(ledger.members,me))
- const [form,setForm]=useState({amount:'',merchant:'',direction:'expense',currency:'',occurred_at:localNow(),account_id:'',category_id:'',note:''}),[error,setError]=useState('')
- const set=(k,v)=>setForm(f=>({...f,[k]:v}))
- const own=accounts.find(a=>a.id===form.account_id)?.currency||'TWD'
- return <Modal title="新增交易" onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>post('/ledger/transactions?space='+ledger.id,{...form,amount:form.amount,occurred_at:new Date(form.occurred_at).toISOString(),currency:form.currency||null,account_id:form.account_id||null,category_id:form.category_id||null,split:together&&form.direction!=='transfer'?splitBody(split):null}),ledgers.length>1?`已記到「${ledger.name}」`:'已新增交易');onClose()}catch(x){setError(x.message)}}}>
-  <ErrorBox message={error}/>{ledgers.length>1&&<Field label="記到哪本帳" hint={ledger.id===ledgers[0].id?'':'這本帳的成員都看得到這筆'}><select value={ledger.id} onChange={e=>{choose(e.target.value);setSplit(newSplit(ledgers.find(x=>x.id===e.target.value).members,me));setForm(f=>({...f,account_id:'',category_id:''}))}}>{ledgers.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>}
-  <div className="form-grid"><Field label="金額"><input required inputMode="decimal" value={form.amount} onChange={e=>set('amount',e.target.value)}/></Field><Field label="類型"><select value={form.direction} onChange={e=>set('direction',e.target.value)}><option value="expense">支出</option><option value="income">收入</option><option value="transfer">轉帳</option></select></Field></div>
-  <Field label="幣別" hint={(form.currency||own)!=='TWD'?'支出統計會依當日匯率換算成新台幣':''}><select value={form.currency} onChange={e=>set('currency',e.target.value)}><option value="">跟隨帳戶（{own}）</option>{CURRENCIES.map(c=><option key={c} value={c}>{c}</option>)}</select></Field>
-  <Field label="商家／說明"><input required value={form.merchant} onChange={e=>set('merchant',e.target.value)}/></Field>
-  <div className="form-grid"><Field label="時間"><input type="datetime-local" value={form.occurred_at} onChange={e=>set('occurred_at',e.target.value)}/></Field><Field label="帳戶"><select value={form.account_id} onChange={e=>set('account_id',e.target.value)}><option value="">未指定</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></Field></div>
-  <Field label="分類" hint="留空會交給自動分類"><select value={form.category_id} onChange={e=>set('category_id',e.target.value)}><option value="">自動分類</option>{categories.map(c=><option key={c.id} value={c.id}>{c.path}</option>)}</select></Field>
-  {together&&form.direction!=='transfer'&&<><Check checked={split.on} onChange={e=>setSplit({...split,on:e.target.checked})}>要分帳（有人先付，大家分攤）</Check>{split.on&&<SplitFields value={split} onChange={setSplit} members={ledger.members} me={me} amount={form.amount} currency={form.currency||own}/>}</>}
-  <Field label="備註"><input value={form.note} onChange={e=>set('note',e.target.value)}/></Field><div className="modal-actions"><Button type="submit">保存</Button></div></form></Modal>
-}
-
 function CategorySelect({categories,value,onChange,kind}){return <select value={value||''} onChange={e=>onChange(e.target.value)} aria-label="分類"><option value="">選擇分類</option>{categories.filter(c=>!c.archived&&(!kind||kind==='transfer'||c.kind===kind)&&!categories.some(x=>x.parent_id===c.id)).map(c=><option key={c.id} value={c.id}>{c.path}</option>)}</select>}
-
-// Opened from anywhere: the + of the phone navigation, the ledger page, or the shortcut of the installed app.
-export function AddTransaction({refresh,act,onClose,ledgers,me}){
- const space=useContext(Space),[id,choose]=useState(space.id),ledger=ledgers.find(x=>x.id===id)||ledgers[0]
- const {data:accounts}=useLoad('/ledger/accounts?space='+ledger.id,refresh),{data:categories}=useLoad('/ledger/categories?space='+ledger.id,refresh)
- return <TxForm me={me} ledgers={ledgers} ledger={ledger} choose={choose} accounts={(accounts||[]).filter(usable)} categories={(categories||[]).filter(c=>!c.archived&&!(categories||[]).some(x=>x.parent_id===c.id))} onClose={onClose} act={act}/>
-}
 
 export function Ledger(props){
  const [month,choose]=useState(thisMonth()),[q,setQ]=useState(''),[status,setStatus]=useState(''),[day,setDay]=useState(''),[part,setPart]=useState(''),list=useRef(null),can=useContext(Rights),canWrite=can('edit_own'),space=useContext(Space),[splitting,setSplitting]=useState(null),[sharing,setSharing]=useState(null)

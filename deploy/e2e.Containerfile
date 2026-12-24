@@ -6,4 +6,3 @@ COPY e2e/package*.json ./
 RUN npm ci
 COPY e2e/ ./
 USER node
-CMD ["node", "household.js"]

@@ -375,6 +375,9 @@ class ManualInput(Strict):
     note:str=Field('',max_length=500)
     currency:str|None=None  # default: the account's currency
     split:SplitInput|None=None
+    # Made on the device that recorded it: sending the same one again returns the first instead of recording twice.
+    client_ref:str|None=Field(None,pattern=r'^[0-9a-f-]{36}$')
+    recorded_by:str|None=Field(None,max_length=36)   # refused when somebody else is signed in on that device by now
 
     @field_validator('currency')
     @classmethod
@@ -415,11 +418,15 @@ def transactions(start:date|None=None,end:date|None=None,status:str|None=None,ca
 
 @router.post('/transactions',status_code=201)
 def transaction_create(data:ManualInput,space=Depends(current_space),db=Depends(get_db)):
+    if data.recorded_by and data.recorded_by!=space.user_id:raise HTTPException(409,{'code':'other_account','message':'這筆是用另一個帳號記的，請用那個帳號登入後再送出'})
     if data.occurred_at.tzinfo is None:raise ValueError('交易時間必須帶時區')
+    sent=db.scalar(select(LedgerTransaction).where(LedgerTransaction.space_id==space.space_id,LedgerTransaction.client_ref=='web:'+data.client_ref)) if data.client_ref else None
+    if sent:return {**tx_view(db,sent,category_map(db,space.space_id)),'duplicate':True}   # before any check that may fail by now, e.g. an archived account
     check_refs(db,space,(data.account_id,data.counter_account_id),data.category_id)
-    payload={**data.model_dump(exclude={'split'}),'amount':str(data.amount),'client_id':None}
-    tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id)
-    if duplicate and not visible_tx(access.view(db,space),tx):tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=True)
+    payload={**data.model_dump(exclude={'split','client_ref','recorded_by'}),'amount':str(data.amount),'client_id':'web:'+data.client_ref if data.client_ref else None}
+    # With a reference two equal purchases in a row are two purchases; without one the second counts as a repeat.
+    tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=bool(data.client_ref))
+    if duplicate and not data.client_ref and not visible_tx(access.view(db,space),tx):tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=True)
     if data.counter_account_id:tx.counter_account_id=data.counter_account_id
     if data.split and not duplicate and (data.split.parts or data.split.paid_by):split.assign(db,space,tx,data.split.paid_by,data.split.method,data.split.pairs())
     if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,space.user_id)

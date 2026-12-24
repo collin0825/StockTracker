@@ -10,8 +10,9 @@ export function workOn(id){space=id||''}
 const NOT_ABOUT_A_LEDGER=/^\/(ledger\/(webhook-keys|settings|embeddings?)|wealth\/(questions|affordability|tools))/
 function placed(path){return !space||!/^\/(ledger|wealth)\//.test(path)||NOT_ABOUT_A_LEDGER.test(path)||/[?&]space=/.test(path)?path:path+(path.includes('?')?'&':'?')+'space='+encodeURIComponent(space)}
 export async function api(path, options={}) {
-  const response=await fetch('/api/v1'+placed(path),{credentials:'same-origin',...options,headers:{'Content-Type':'application/json','X-Requested-With':'wos',...options.headers}})
-  const data=await response.json().catch(()=>({detail:'伺服器回應無法解析'}))
+  const unreachable=()=>Object.assign(new Error('連不上主機，請確認網路後再試'),{code:'offline'})
+  const response=await fetch('/api/v1'+placed(path),{credentials:'same-origin',...options,headers:{'Content-Type':'application/json','X-Requested-With':'wos',...options.headers}}).catch(e=>{throw e.name==='AbortError'?e:unreachable()})
+  const data=await response.json().catch(()=>{if(response.ok||[502,503,504].includes(response.status))throw unreachable();return {detail:'伺服器回應無法解析'}})   // a page instead of an answer: the proxy, or the sign-in page of a hotel network
   if(response.status===401&&!path.startsWith('/auth/login'))window.dispatchEvent(new Event('auth-required'))
   if(response.status===403&&data?.detail?.code==='password_change_required')window.dispatchEvent(new Event('password-change-required'))
   if(response.status===404&&data?.detail==='找不到這個空間')window.dispatchEvent(new Event('space-gone'))   // removed, or the ledger was closed, while this page was open

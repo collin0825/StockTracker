@@ -211,3 +211,23 @@ table.tx-cards td[colspan]{grid-column:1/-1;grid-area:auto}
 .split-box{border:1px solid var(--border);border-radius:9px;padding:12px 14px;margin:0;display:grid;gap:11px;min-width:0}.split-box legend{padding:0 6px;color:var(--muted);font-size:12px}
 .split-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:38px}.split-value{display:flex;align-items:center;gap:6px}.split-value input{width:110px;text-align:right}.split-off{color:#ffd166}
 .split-note{color:#c4b5ff}.owe-list{list-style:none;margin:0 0 12px;padding:0}.owe-list li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)}.owe-list .gets{color:#70f5c6}.owe-list .owes{color:#ffd166}.suggestions{margin:0 0 12px}
+
+/* Recording by hand: the amount first, then one tap for the category */
+.entry-fields{padding:18px 22px;display:flex;flex-direction:column;gap:14px}.entry-foot{padding:0 22px 20px;display:flex;flex-direction:column;gap:10px}
+.entry .tabs button{min-height:36px;font-size:13px;border:1px solid var(--border)}.entry .tabs button.active{border-color:var(--accent)}
+.entry-amount{display:flex;align-items:center;gap:10px;padding:4px 14px;border:1px solid var(--border);border-radius:10px;background:var(--background)}.entry-amount:focus-within{border-color:var(--accent)}.entry-amount span{color:var(--muted);font-size:16px}
+.entry-amount input{flex:1;min-width:0;border:0!important;outline:0!important;box-shadow:none!important;background:none!important;padding:4px 0!important;text-align:right;font-size:32px!important;font-weight:650;font-variant-numeric:tabular-nums}
+.entry-categories{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.entry-categories button{min-height:42px;padding:4px 6px;border:1px solid var(--border);border-radius:8px;background:var(--surface-raised);color:var(--text);font-size:13px;line-height:1.25;overflow:hidden;text-overflow:ellipsis}.entry-categories button.active{border-color:var(--accent);background:var(--accent-dim);color:var(--accent);font-weight:600}.entry-categories small{grid-column:1/-1;color:var(--muted);font-size:11px;margin-bottom:-2px}.entry-categories select{min-height:42px;padding:4px 6px;font-size:13px}
+.entry-day{flex-wrap:nowrap}.entry-day button{flex:1;padding:6px 4px;white-space:nowrap}.entry summary{color:var(--muted);font-size:13px;cursor:pointer}.entry details[open] summary{margin-bottom:10px}
+.entry .whole{grid-column:1/-1}.entry-foot .notice{margin:0}.entry-saved{margin:0;color:#70f5c6;font-size:13px}
+.entry-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.entry-pad button{height:44px;display:grid;place-items:center;border:0;border-radius:8px;background:var(--surface-raised);color:var(--text);font-size:20px;font-variant-numeric:tabular-nums;touch-action:manipulation;user-select:none;-webkit-user-select:none}.entry-pad button:active{background:var(--accent-dim)}
+.waiting{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 18px;padding:8px 14px;border:1px solid #365477;border-radius:9px;background:#142535;color:#c6e5ff;font-size:13px}.waiting>span{flex:1;min-width:120px}.waiting.refused{border-color:#8a6d2f;background:#241f12;color:#ffe2a3}
+.notice:has(+.waiting-list){margin-bottom:0}.waiting-list{list-style:none;margin:0;padding:0}.waiting-list li{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)}.waiting-list li>div:first-child{flex:1;min-width:0;overflow-wrap:anywhere}.waiting-list b{white-space:nowrap}.waiting-list .refusal{color:#ffb2c0}
+.login-card .waiting{margin:16px 0;text-align:left}.login-card .modal{text-align:left}
+@media(max-width:720px){
+.modal>header:has(+.entry){padding:7px 10px 7px 16px}.entry-fields{padding:10px 16px 10px;gap:9px}.entry-type button{flex:1}.entry .field{gap:4px}
+.entry-ledger .field{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:2px 12px;font-size:13px}.entry-ledger small{grid-column:2}.entry-amount{padding:0 14px}.entry-categories select{font-size:13px!important}.entry-pad button{height:42px}
+.entry .form-grid{grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:9px}.entry .form-grid .form-grid{grid-template-columns:1fr}.entry-day button{padding:6px 2px}
+.entry-foot{position:sticky;bottom:0;padding:10px 16px calc(12px + env(safe-area-inset-bottom));background:var(--surface);border-top:1px solid var(--border)}.entry-foot .modal-actions .button{flex:1;justify-content:center}
+}
+@media(max-width:720px) and (max-height:700px){.entry-pad{gap:4px}.entry-pad button{height:36px}.entry-foot{padding-top:7px;gap:7px}}

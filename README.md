@@ -14,7 +14,7 @@
 - **淨資產**：現金＋持股市值－卡片負債，每日 23:50 快照；預算 80%／100% 時由你自己的 Telegram bot 提醒（21:00）。
 - **AI 顧問（A10）**：規劃 → 呼叫 11 個查詢工具 → 依證據回答，不用自由 SQL。另有 MOPS 重大訊息／新聞 RAG，引用必須出自檢索結果。
 - **外部 MCP**：系統管理員可接入其他服務的 MCP 工具，讓 AI 財務顧問查詢內建來源沒有的資料。見 [MCP](docs/mcp.md)。
-- **手機**：窄螢幕有底部導覽列，可以加到主畫面當 App 用（「帳號與登入 → 安裝到手機」有步驟）。記帳總覽有每日支出月曆和分類圓餅圖，點一下就列出那些交易。完整的 App 安裝與離線開啟需要 HTTPS，例如 `tailscale serve`。
+- **手機**：窄螢幕有底部導覽列，可以加到主畫面當 App 用（「帳號與登入 → 安裝到手機」有步驟）。記帳總覽有每日支出月曆和分類圓餅圖，點一下就列出那些交易。按 ＋ 用數字鍵盤記一筆；**沒有網路也能記**，連上後自動送出，不會重複。完整的 App 安裝與離線開啟需要 HTTPS，例如 `tailscale serve`。
 - **家庭共享**：建立共用帳本並用連結邀請家人，角色分成擁有者、編輯者、記帳者與檢視者；可以把某個個人帳戶分享給家人看，也可以對某位成員隱藏一個共用帳戶。可以記誰先付、誰分攤，算出誰該還誰，也能把一筆個人消費分享過去而不重複計算。個人帳本永遠只有自己看得到。見 [權限與家庭共享](docs/permissions-and-sharing.md)。
 - **Telegram**：每個人按一個按鈕就有自己的 bot：傳「午餐 120」就能記帳，也能查支出、預算與收盤價，並收自己的報告與預算提醒；系統告警由另一個專用 bot 送給系統管理員。見 [Telegram](docs/telegram.md)。
 - **監控**：Prometheus（9090）＋ Grafana（3000）三張儀表板，異常會送到系統管理員的手機。見 [監控](docs/observability.md)。
@@ -262,7 +262,7 @@ git log -1 --oneline
 sh scripts/test.sh                      # 全部：部署腳本＋後端
 sh scripts/test.sh tests/test_auth.py   # 只跑指定的後端測試，可加 --cov=app 看覆蓋率
 podman compose build web                # 前端建置檢查
-sh scripts/test-ui.sh                   # 用瀏覽器走一次兩人共用帳本；先 podman compose build api web
+sh scripts/test-ui.sh                   # 用瀏覽器走一次兩人共用帳本與離線記帳；先 podman compose build api web
 ```
 
 全部在容器裡執行，測的是目前的原始碼，不必先重建映像，電腦上也不用安裝 Python 或 Node。系統要先啟動，因為會借用它的 PostgreSQL。測試不連 embedding server，用假向量取代。瀏覽器測試另外啟動一份空的系統，不碰執行中的服務。

@@ -1,8 +1,9 @@
-import React,{useState} from 'react'
+import React,{useEffect,useState} from 'react'
 import {InstallApp} from './install-app'
 import {Leaf,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Unlock} from 'lucide-react'
 import {api,post,patch,del,dateTime} from './api'
 import {Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
+import {waitingForAnyone} from './offline'
 
 const ROLE={admin:'系統管理員',member:'一般使用者',viewer:'只能查看'}
 const MODULE=[['research','台股研究','行情、自選股、策略、報告'],['ledger','記帳','交易、分類、預算、對帳'],['wealth','淨值與持股','總資產、實盤持股']]
@@ -18,11 +19,12 @@ function strongEnough(p,u){return p.length>=10&&!(u&&u.length>=3&&p.toLowerCase(
 function randomPassword(){const a=new Uint8Array(12);crypto.getRandomValues(a);return Array.from(a,x=>'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x%55]).join('')+'-'+(10+a[0]%90)}
 
 export function LoginPage({status,onDone}){
- const [form,setForm]=useState({username:'',password:'',remember:false}),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+ const [form,setForm]=useState({username:'',password:'',remember:false}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unsent,setUnsent]=useState(0)
+ useEffect(()=>{waitingForAnyone().then(setUnsent).catch(()=>{})},[])
  async function submit(e){e.preventDefault();setError('');setBusy(true);try{await post('/auth/login',form);onDone()}catch(x){setError(x.message)}finally{setBusy(false)}}
  return <main className="login"><div className="login-card"><Leaf size={28}/><h1>Personal Wealth OS</h1>
   {status?.setup_required?<><p>尚未建立任何帳號。請先執行 <code>sh scripts/configure.sh</code> 產生 <code>INITIAL_ADMIN_PASSWORD</code>，重啟 API 後以 <code>admin</code> 登入；或在容器內執行：</p><pre className="login-code">podman compose exec api python -m app.core.users create-admin 你的帳號</pre></>:
-  <><p>請登入。每位使用者的自選股、策略、記帳與淨值彼此分開。</p><form onSubmit={submit}><ErrorBox message={error}/>
+  <><p>請登入。每位使用者的自選股、策略、記帳與淨值彼此分開。</p>{unsent>0&&<Notice>這台裝置有 {unsent} 筆交易還沒送出，用當時記帳的帳號登入後會自動送出。</Notice>}<form onSubmit={submit}><ErrorBox message={error}/>
    <Field label="帳號"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} autoComplete="username" autoCapitalize="none" required autoFocus/></Field>
    <Field label="密碼"><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete="current-password" required/></Field>
    <Check checked={form.remember} onChange={e=>setForm({...form,remember:e.target.checked})}>在這台裝置保持登入 30 天</Check>

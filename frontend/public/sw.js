@@ -1,5 +1,6 @@
 // Keeps only the program itself (page, scripts, styles, icons) so the app opens without a network.
-// Answers of /api are never read or stored here: after signing out, no financial data stays on the device.
+// Answers of /api are never read or stored here. What the page itself keeps for recording without a network
+// (src/offline.js) is removed at sign-out, except for entries that still have to be sent.
 const CACHE='wealth-os-shell'
 const PAGE='/'
 

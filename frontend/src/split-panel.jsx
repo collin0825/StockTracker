@@ -4,7 +4,7 @@ import {post,put,del,fmt} from './api'
 import {Button,DataTable,Empty,ErrorBox,Field,Modal,Notice,Panel,Rights,Space,useLoad} from './components'
 
 const money=v=>v==null?'—':'NT$'+fmt(v)
-const shown=(v,code)=>!code||code==='TWD'?money(v):code+' '+fmt(v,2)
+export const shown=(v,code)=>!code||code==='TWD'?money(v):code+' '+fmt(v,2)
 const today=()=>new Date(Date.now()+8*3600e3).toISOString().slice(0,10)
 const WHOLE=['TWD','JPY','KRW','VND','IDR']
 const METHOD={equal:'平均',percent:'比例',amount:'指定金額'}
@@ -15,6 +15,12 @@ export function splitBody(s){
  if(!s?.on)return null
  const parts=Object.entries(s.parts).filter(([,v])=>v.in).map(([user_id,v])=>({user_id,value:s.method==='equal'?null:String(v.value||0)}))
  return {paid_by:s.paid_by||null,method:s.method,parts}
+}
+/** Why these parts would be refused, or nothing. */
+export function splitProblem(s,amount,currency){
+ if(!s?.on||s.method==='equal')return ''
+ const sum=Object.values(s.parts).filter(v=>v.in).reduce((t,v)=>t+(Number(v.value)||0),0),goal=s.method==='percent'?100:Number(amount)||0,text=v=>s.method==='percent'?Math.round(v*100)/100+'%':shown(v,currency)
+ return Object.values(s.parts).some(v=>v.in)&&Math.abs(sum-goal)>.004?`目前合計 ${text(sum)}，要剛好 ${text(goal)}`:''
 }
 export function newSplit(members,me,tx){
  const here=members.filter(m=>!m.left),had=tx?.shares||[],on=!!(tx?.paid_by||had.length)
@@ -27,7 +33,7 @@ export function newSplit(members,me,tx){
 export function SplitFields({value,onChange,members,me,amount,currency,fixedPayer=false}){
  const set=x=>onChange({...value,...x}),part=(id,x)=>set({parts:{...value.parts,[id]:{...value.parts[id],...x}}})
  const people=members.filter(m=>value.parts[m.user_id]),chosen=people.filter(m=>value.parts[m.user_id].in),total=Number(amount)||0
- const sum=chosen.reduce((s,m)=>s+(Number(value.parts[m.user_id].value)||0),0),goal=value.method==='percent'?100:total,off=value.method!=='equal'&&Math.abs(sum-goal)>.004
+ const off=splitProblem({...value,on:true},amount,currency)
  // The same rounding as the server: whole dollars where nobody pays in cents, the rest is the payer's.
  const start=method=>{const all=method==='percent'?100:total,unit=method==='percent'?1:WHOLE.includes(currency||'TWD')&&Number.isInteger(total)?1:.01,each=chosen.length?Math.floor(all/chosen.length/unit+1e-9)*unit:0,rest=(chosen.find(m=>m.user_id===value.paid_by)||chosen[0])?.user_id
   set({method,parts:Object.fromEntries(Object.entries(value.parts).map(([id,v])=>!v.in||method==='equal'?[id,v]:[id,{...v,value:Math.round((id===rest?all-each*(chosen.length-1):each)*100)/100}]))})}
@@ -35,7 +41,7 @@ export function SplitFields({value,onChange,members,me,amount,currency,fixedPaye
   <Field label="誰先付的">{fixedPayer?<input disabled value={memberName(members,me,value.paid_by)}/>:<select value={value.paid_by||''} onChange={e=>set({paid_by:e.target.value})}><option value="">共用的錢（沒有人欠誰）</option>{people.map(m=><option key={m.user_id} value={m.user_id}>{m.user_id===me.id?'我':m.display_name}</option>)}</select>}</Field>
   <div className="tabs" role="group" aria-label="分攤方式">{Object.entries(METHOD).map(([k,l])=><button type="button" key={k} className={value.method===k?'active':''} aria-pressed={value.method===k} onClick={()=>start(k)}>{l}</button>)}</div>
   {people.map(m=>{const v=value.parts[m.user_id];return <div key={m.user_id} className="split-row"><label className="check"><input type="checkbox" checked={v.in} onChange={e=>part(m.user_id,{in:e.target.checked})}/><span>{m.user_id===me.id?'我':m.display_name}</span></label>{!v.in?<small className="muted">不分攤</small>:value.method==='equal'?<small>{total?'約 '+shown(total/chosen.length,currency):'平均'}</small>:<span className="split-value"><input type="number" min="0" step="0.01" aria-label={m.display_name+' 分攤'} value={v.value} onChange={e=>part(m.user_id,{value:e.target.value})}/>{value.method==='percent'?'%':''}</span>}</div>})}
-  {off&&<small className="split-off" role="status">目前合計 {value.method==='percent'?Math.round(sum*100)/100+'%':shown(sum,currency)}，要剛好 {value.method==='percent'?'100%':shown(total,currency)}</small>}
+  {off&&<small className="split-off" role="status">{off}</small>}
   {!chosen.length&&<small className="muted">沒有人分攤：算是付款人請客。</small>}</fieldset>
 }
 

@@ -290,7 +290,7 @@ RLS 只管「哪個空間」。角色與帳戶例外仍由程式判斷，放進�
 | 平台管理員、非成員 | 404 |
 | 邀請連結第二次使用、過期、已撤銷 | 拒絕，三者訊息相同 |
 
-以上都在 `tests/test_spaces.py`（每一條路由）、`tests/test_household.py`（完整流程）、`tests/test_split.py`（分帳）與 `tests/test_rls.py`（關掉程式的過濾，只留資料庫）。兩個人在瀏覽器裡的完整流程在 `e2e/`。
+以上都在 `tests/test_spaces.py`（每一條路由）、`tests/test_household.py`（完整流程）、`tests/test_split.py`（分帳）與 `tests/test_rls.py`（關掉程式的過濾，只留資料庫）。兩個人在瀏覽器裡的完整流程，以及同一支手機換人登入，在 `e2e/`。
 
 另外：
 
