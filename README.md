@@ -14,6 +14,7 @@
 - **淨資產**：現金＋持股市值－卡片負債，每日 23:50 快照；預算 80%／100% 時由你自己的 Telegram bot 提醒（21:00）。
 - **AI 顧問（A10）**：規劃 → 呼叫 11 個查詢工具 → 依證據回答，不用自由 SQL。另有 MOPS 重大訊息／新聞 RAG，引用必須出自檢索結果。
 - **外部 MCP**：系統管理員可接入其他服務的 MCP 工具，讓 AI 財務顧問查詢內建來源沒有的資料。見 [MCP](docs/mcp.md)。
+- **手機**：窄螢幕有底部導覽列，可以加到主畫面當 App 用（「帳號與登入 → 安裝到手機」有步驟）。記帳總覽有每日支出月曆和分類圓餅圖，點一下就列出那些交易。完整的 App 安裝與離線開啟需要 HTTPS，例如 `tailscale serve`。
 - **Telegram**：每個人按一個按鈕就有自己的 bot：傳「午餐 120」就能記帳，也能查支出、預算與收盤價，並收自己的報告與預算提醒；系統告警由另一個專用 bot 送給系統管理員。見 [Telegram](docs/telegram.md)。
 - **監控**：Prometheus（9090）＋ Grafana（3000）三張儀表板，異常會送到系統管理員的手機。見 [監控](docs/observability.md)。
 - Embedding 使用遠端 Ollama 上的 `bge-m3`（1024 維），本機不跑模型，見 [Embedding server](docs/embedding-server.md)。規劃與取捨見 [Wealth OS 規劃](docs/wealth-os-plan.md)。

@@ -1,9 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {createChart,AreaSeries,LineSeries} from 'lightweight-charts'
-import {Wallet,CreditCard,Landmark,PiggyBank,Check as CheckIcon,Upload,Sparkles,KeyRound,Trash2,RefreshCw,Plus,Search,Copy} from 'lucide-react'
+import {Wallet,CreditCard,Landmark,PiggyBank,Check as CheckIcon,Upload,Sparkles,KeyRound,Trash2,RefreshCw,Plus,Search,Copy,X} from 'lucide-react'
 import {api,post,put,patch,waitJob,fmt,dateTime} from './api'
 import {Button,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
 import {Heading} from './research-pages'
+import {SpendingCalendar,CategoryDonut,groupSpending} from './spending-charts'
 
 const money=v=>v==null?'—':'NT$'+fmt(v)
 const inCurrency=(v,code)=>v==null?'—':!code||code==='TWD'?money(v):code+' '+fmt(v,2)
@@ -46,8 +47,8 @@ export function WealthOverview(props){
   <div className="stats-row"><Stat label="總淨值" value={money(data?.net_worth)} detail={data?.as_of?'截至 '+data.as_of+Object.entries(data.fx||{}).filter(([,r])=>r.rate).map(([c,r])=>` · 1 ${c}＝${fmt(r.rate,r.rate<1?4:2)}${r.stale?'（'+r.date+'）':''}`).join(''):''}/><Stat label="現金與存款" value={money(data?.cash)} detail="銀行、現金、證券戶交割金"/><Stat label="持股市值" value={money(data?.securities)} detail={data?.unpriced_holdings?.length?'缺報價：'+data.unpriced_holdings.join('、'):'最近收盤價計價'}/><Stat label="信用卡未繳" value={money(data?.liabilities)} detail="消費 − 刷退 − 繳款"/></div>
   <div className="two-columns"><Panel title="淨值曲線" description="每日快照；最後一點為即時計算。"><NetWorthChart series={data?.series}/></Panel>
    <Panel title={'本月預算 · '+(data?.month?.start?.slice(0,7)||'')} description={`支出 ${money(data?.month?.spending)} · 收入 ${money(data?.month?.income)}`} action={data?.review?.needs_review?<button className="text-button" onClick={()=>props.go('review')}>{data.review.needs_review} 筆待審核</button>:null}><div className="padded"><BudgetBars rows={data?.budgets}/></div></Panel></div>
-  <div className="two-columns"><Panel title="帳戶"><DataTable rows={(data?.accounts||[]).filter(x=>!x.archived)} empty="尚未建立帳戶；到「記帳設定」新增銀行與信用卡。" columns={[{label:'帳戶',render:x=><span className="source-name">{x.kind==='credit_card'?<CreditCard size={15}/>:x.kind==='securities'?<Landmark size={15}/>:<Wallet size={15}/>}{x.name}</span>},{label:'類型',render:x=>kindLabel[x.kind]},{label:'餘額',render:x=><b className={x.kind==='credit_card'&&x.balance>0?'rise':''}><Amount value={x.balance} currency={x.currency} twd={x.balance_twd}/></b>},{label:'未對帳',render:x=>x.kind==='credit_card'?x.unreconciled:'—'}]}/></Panel>
-   <Panel title="實盤持股" description="手動維護；模擬帳戶不計入淨值。"><DataTable rows={data?.holdings||[]} empty="尚未登錄持股。" columns={[{label:'標的',render:x=>x.code+' '+x.name},{label:'股數',render:x=>fmt(x.quantity)},{label:'收盤',render:x=>x.price?fmt(x.price,2):'—'},{label:'市值',render:x=>money(x.market_value)},{label:'未實現',render:x=><b className={x.unrealized>0?'rise':x.unrealized<0?'fall':''}>{money(x.unrealized)}</b>}]}/></Panel></div>
+  <div className="two-columns"><Panel title="帳戶"><DataTable cards rows={(data?.accounts||[]).filter(x=>!x.archived)} empty="尚未建立帳戶；到「記帳設定」新增銀行與信用卡。" columns={[{label:'帳戶',render:x=><span className="source-name">{x.kind==='credit_card'?<CreditCard size={15}/>:x.kind==='securities'?<Landmark size={15}/>:<Wallet size={15}/>}{x.name}</span>},{label:'類型',render:x=>kindLabel[x.kind]},{label:'餘額',render:x=><b className={x.kind==='credit_card'&&x.balance>0?'rise':''}><Amount value={x.balance} currency={x.currency} twd={x.balance_twd}/></b>},{label:'未對帳',render:x=>x.kind==='credit_card'?x.unreconciled:'—'}]}/></Panel>
+   <Panel title="實盤持股" description="手動維護；模擬帳戶不計入淨值。"><DataTable cards rows={data?.holdings||[]} empty="尚未登錄持股。" columns={[{label:'標的',render:x=>x.code+' '+x.name},{label:'股數',render:x=>fmt(x.quantity)},{label:'收盤',render:x=>x.price?fmt(x.price,2):'—'},{label:'市值',render:x=>money(x.market_value)},{label:'未實現',render:x=><b className={x.unrealized>0?'rise':x.unrealized<0?'fall':''}>{money(x.unrealized)}</b>}]}/></Panel></div>
   <Panel title="本月支出結構"><DataTable rows={data?.month?.by_parent||[]} columns={[{label:'大類',key:'category'},{label:'金額',render:x=>money(x.amount)},{label:'筆數',key:'count'}]} empty="本月尚無支出。"/></Panel>
   {!!data?.paper_accounts?.length&&<Notice>模擬帳戶：{data.paper_accounts.map(x=>x.name+' '+money(x.equity)).join('、')}（不計入淨值）</Notice>}
  </>
@@ -70,24 +71,37 @@ function TxForm({accounts,categories,onClose,act}){
 
 function CategorySelect({categories,value,onChange,kind}){return <select value={value||''} onChange={e=>onChange(e.target.value)} aria-label="分類"><option value="">選擇分類</option>{categories.filter(c=>!c.archived&&(!kind||kind==='transfer'||c.kind===kind)&&!categories.some(x=>x.parent_id===c.id)).map(c=><option key={c.id} value={c.id}>{c.path}</option>)}</select>}
 
+// Opened from anywhere: the + of the phone navigation, the ledger page, or the shortcut of the installed app.
+export function AddTransaction({refresh,act,onClose}){
+ const {data:accounts}=useLoad('/ledger/accounts',refresh),{data:categories}=useLoad('/ledger/categories',refresh)
+ return <TxForm accounts={(accounts||[]).filter(a=>!a.archived)} categories={(categories||[]).filter(c=>!c.archived&&!(categories||[]).some(x=>x.parent_id===c.id))} onClose={onClose} act={act}/>
+}
+
 export function Ledger(props){
- const [month,setMonth]=useState(thisMonth()),[q,setQ]=useState(''),[status,setStatus]=useState(''),[adding,setAdding]=useState(false)
+ const [month,choose]=useState(thisMonth()),[q,setQ]=useState(''),[status,setStatus]=useState(''),[day,setDay]=useState(''),[part,setPart]=useState(''),list=useRef(null)
+ const setMonth=v=>{if(v){choose(v);setDay('');setPart('')}}
  const [y,m]=month.split('-').map(Number),end=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10)
  const {data:summary}=useLoad('/ledger/summary?month='+month,props.refresh)
- const {data:rows,error}=useLoad(`/ledger/transactions?start=${month}-01&end=${end}&limit=1000${status?'&status='+status:''}${q?'&q='+encodeURIComponent(q):''}`,props.refresh)
  const {data:categories}=useLoad('/ledger/categories',props.refresh)
+ const groups=groupSpending(summary?.by_category,categories),group=groups.find(g=>g.key===part)
+ // The charts count spending only, so a list opened from them does too: their sums must agree.
+ const chosen=group?'&category_id='+group.ids.join(','):'',only=day||group?'&direction=expense':''
+ const {data:rows,error}=useLoad(`/ledger/transactions?start=${day||month+'-01'}&end=${day||end}&limit=1000${only}${chosen}${status?'&status='+status:''}${q?'&q='+encodeURIComponent(q):''}`,props.refresh)
+ const show=()=>list.current?.scrollIntoView({behavior:'smooth',block:'start'}),sum=(rows||[]).reduce((s,x)=>s+(x.currency==='TWD'?Number(x.amount):Number(x.amount_twd||0)),0)
  const {data:accounts}=useLoad('/ledger/accounts',props.refresh)
  const spent=(summary?.by_category||[]).reduce((s,x)=>s+x.amount,0)
- return <><Heading eyebrow="AI LEDGER" title="記帳總覽" subtitle="Apple Pay 自動入帳、帳單匯入與手動交易；分類可隨時修正，系統會記住商家。"><input type="month" value={month} onChange={e=>setMonth(e.target.value)} aria-label="月份"/><Button onClick={()=>setAdding(true)}><Plus size={15}/>新增交易</Button></Heading>
+ return <><Heading eyebrow="AI LEDGER" title="記帳總覽" subtitle="Apple Pay 自動入帳、帳單匯入與手動交易；分類可隨時修正，系統會記住商家。"><input type="month" value={month} onChange={e=>setMonth(e.target.value)} aria-label="月份"/><Button className="desktop-only" onClick={props.add}><Plus size={15}/>新增交易</Button></Heading>
   <ErrorBox message={error}/><Unconverted count={summary?.unconverted}/>
   <div className="stats-row"><Stat label="本月支出" value={money(spent)} detail={(summary?.by_category||[]).reduce((s,x)=>s+x.count,0)+' 筆'}/><Stat label="待審核" value={summary?.counts?.needs_review||0} detail={(summary?.counts?.pending||0)+' 筆分類中'}/><Stat label="最高分類" value={summary?.by_category?.[0]?.category||'—'} detail={money(summary?.by_category?.[0]?.amount)}/><Stat label="最常消費" value={summary?.top_merchants?.[0]?.merchant||'—'} detail={summary?.top_merchants?.[0]?summary.top_merchants[0].count+' 次':''}/></div>
-  <div className="two-columns"><Panel title="分類支出"><DataTable rows={summary?.by_category||[]} columns={[{label:'分類',key:'category'},{label:'金額',render:x=>money(x.amount)},{label:'占比',render:x=>spent?Math.round(x.amount/spent*100)+'%':'—'},{label:'筆數',key:'count'}]} empty="本月尚無支出"/></Panel><Panel title="預算"><div className="padded"><BudgetBars rows={summary?.budgets}/></div></Panel></div>
-  <Panel title="交易明細"><div className="toolbar"><div className="tabs">{[['','全部'],['needs_review','待審核'],['pending','分類中'],['classified','已分類']].map(([k,l])=><button key={k} className={status===k?'active':''} onClick={()=>setStatus(k)}>{l}</button>)}</div><input placeholder="搜尋商家或備註" value={q} onChange={e=>setQ(e.target.value)}/></div>
-   <DataTable rows={rows||[]} empty="這個月份沒有交易。" columns={[{label:'時間',render:x=>dateTime(x.occurred_at).slice(0,-3)},{label:'商家',render:x=><div><strong>{x.merchant_raw}</strong><small className="block muted">{x.card_label||kindLabel[accounts?.find(a=>a.id===x.account_id)?.kind]||''}{x.is_reconciled?' · 已對帳':''}</small></div>},{label:'金額',render:x=><b className={x.direction==='income'?'fall':''}><Amount value={x.amount} currency={x.currency} twd={x.amount_twd} sign={x.direction==='income'?'+':x.direction==='transfer'?'⇄ ':''}/></b>},
+  <div className="two-columns"><Panel title="每天的支出"><SpendingCalendar month={month} days={summary?.by_day} selected={day} onSelect={setDay} onShow={show}/></Panel>
+   <Panel title="花在哪裡">{groups.length?<><CategoryDonut groups={groups} selected={part} onSelect={setPart}/>{group&&<div className="calendar-foot padded"><span>{group.count} 筆 · {money(group.amount)}</span><button type="button" className="text-button" onClick={show}>看交易</button></div>}
+    <details className="padded"><summary>全部分類的金額</summary><DataTable rows={summary?.by_category||[]} columns={[{label:'分類',key:'category'},{label:'金額',render:x=>money(x.amount)},{label:'占比',render:x=>spent?Math.round(x.amount/spent*100)+'%':'—'},{label:'筆數',key:'count'}]}/></details></>:<Empty title="這個月還沒有支出"/>}</Panel></div>
+  <Panel title="預算"><div className="padded"><BudgetBars rows={summary?.budgets}/></div></Panel>
+  <div ref={list} className="scroll-target"/><Panel title="交易明細">{(day||group)&&<div className="active-filters">{day&&<button type="button" onClick={()=>setDay('')}>{Number(day.slice(5,7))}/{Number(day.slice(8))}<X size={13} aria-label="取消日期"/></button>}{group&&<button type="button" onClick={()=>setPart('')}>{group.name}<X size={13} aria-label="取消分類"/></button>}<span>{rows?`${rows.length} 筆支出 · ${money(sum)}`:'讀取中…'}</span></div>}<div className="toolbar"><div className="tabs">{[['','全部'],['needs_review','待審核'],['pending','分類中'],['classified','已分類']].map(([k,l])=><button key={k} className={status===k?'active':''} onClick={()=>setStatus(k)}>{l}</button>)}</div><input placeholder="搜尋商家或備註" value={q} onChange={e=>setQ(e.target.value)}/></div>
+   <DataTable cards="tx-cards" rows={rows||[]} empty={day||group?'沒有符合的交易。':'這個月份沒有交易。'} columns={[{label:'時間',render:x=>dateTime(x.occurred_at).slice(0,-3)},{label:'商家',render:x=><div><strong>{x.merchant_raw}</strong><small className="block muted">{x.card_label||kindLabel[accounts?.find(a=>a.id===x.account_id)?.kind]||''}{x.is_reconciled?' · 已對帳':''}</small></div>},{label:'金額',render:x=><b className={x.direction==='income'?'fall':''}><Amount value={x.amount} currency={x.currency} twd={x.amount_twd} sign={x.direction==='income'?'+':x.direction==='transfer'?'⇄ ':''}/></b>},
     {label:'分類',render:x=><CategorySelect categories={categories||[]} kind={x.direction} value={x.category_id} onChange={v=>v&&props.act(()=>patch('/ledger/transactions/'+x.id,{category_id:v}),'已更新分類並記住此商家').catch(()=>{})}/>},
     {label:'來源',render:x=><Badge status={x.status==='classified'?'ok':x.status==='needs_review'?'pending':'running'}>{sourceLabel[x.classify_source]||(x.status==='pending'?'分類中':'—')}{x.ai_confidence!=null&&x.classify_source!=='memory_exact'?' '+Math.round(x.ai_confidence*100)+'%':''}</Badge>},
     {label:'',render:x=><button className="icon-button" aria-label="刪除交易" onClick={()=>confirm('刪除這筆交易？')&&props.act(()=>del('/ledger/transactions/'+x.id),'已刪除').catch(()=>{})}><Trash2 size={14}/></button>}]}/></Panel>
-  {adding&&<TxForm accounts={accounts||[]} categories={(categories||[]).filter(c=>!(categories||[]).some(x=>x.parent_id===c.id))} onClose={()=>setAdding(false)} act={props.act}/>}
  </>
 }
 
@@ -98,7 +112,7 @@ export function Review(props){
  return <><Heading eyebrow="REVIEW QUEUE" title="待審核清單" subtitle="AI 沒把握的交易在這裡確認；確認一次，同商家之後會直接命中商家記憶。">{!!suggested.length&&<Button onClick={()=>props.act(()=>post('/ledger/review/confirm-suggestions',{ids:suggested.map(x=>x.id)}),'已採用建議分類').catch(()=>{})}><CheckIcon size={15}/>全部採用建議（{suggested.length}）</Button>}<Button secondary onClick={()=>props.act(()=>post('/ledger/classify-pending'),'已重新排入分類').catch(()=>{})}><RefreshCw size={15}/>重跑分類中項目</Button></Heading>
   <ErrorBox message={error}/>
   <div className="stats-row compact"><Stat label="待審核" value={data?.counts?.needs_review||0}/><Stat label="分類中" value={data?.counts?.pending||0}/><Stat label="已分類" value={data?.counts?.classified||0}/><Stat label="自動化比例" value={data?.counts?.classified?Math.round(100*data.counts.classified/Object.values(data.counts).reduce((a,b)=>a+b,0))+'%':'—'}/></div>
-  <Panel><DataTable rows={items} empty="沒有待審核的交易。" columns={[{label:'時間',render:x=>dateTime(x.occurred_at).slice(0,-3)},{label:'商家',render:x=><div><strong>{x.merchant_raw}</strong><small className="block muted">正規化：{x.merchant_norm}</small></div>},{label:'金額',render:x=><Amount value={x.amount} currency={x.currency} twd={x.amount_twd}/>},
+  <Panel><DataTable cards rows={items} empty="沒有待審核的交易。" columns={[{label:'時間',render:x=>dateTime(x.occurred_at).slice(0,-3)},{label:'商家',render:x=><div><strong>{x.merchant_raw}</strong><small className="block muted">正規化：{x.merchant_norm}</small></div>},{label:'金額',render:x=><Amount value={x.amount} currency={x.currency} twd={x.amount_twd}/>},
    {label:'AI 建議',render:x=>x.status==='pending'?<Badge status="running">分類中</Badge>:x.suggested_category_name?<div><Button ghost onClick={()=>props.act(()=>patch('/ledger/transactions/'+x.id,{category_id:x.classify_detail.suggested_category_id}),'已採用建議').catch(()=>{})}><CheckIcon size={14}/>{x.suggested_category_name}</Button><small className="block muted">{x.ai_confidence!=null?'信心 '+Math.round(x.ai_confidence*100)+'% · ':''}{x.classify_detail?.reason||''}</small></div>:<small className="muted">{(x.classify_detail?.stages||[]).includes('llm:off')?'未啟用模型分類':'沒有建議'}</small>},
    {label:'改為',render:x=><CategorySelect categories={categories||[]} kind={x.direction} value="" onChange={v=>v&&props.act(()=>patch('/ledger/transactions/'+x.id,{category_id:v}),'已分類並記住此商家').catch(()=>{})}/>}]}/></Panel>
  </>

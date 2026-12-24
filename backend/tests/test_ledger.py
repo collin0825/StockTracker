@@ -213,3 +213,12 @@ def test_job_dispatch_classifies_from_queue(db):
         job=db.scalar(select(Job).where(Job.kind=='ledger_classify'))
         assert handle(db,job)['status']=='needs_review'
         assert handle(db,type('J',(),{'kind':'unrelated','payload':{}})()) is None
+
+
+def test_transactions_by_several_categories_and_direction(db):
+    ids={c.name:c.id for c in db.query(Category).filter_by(user_id='owner')};when=now()
+    for merchant,name,direction in (('便當','外食','expense'),('超市','生鮮雜貨','expense'),('捷運','大眾運輸','expense'),('薪水','薪資','income'),('不明',None,'expense')):
+        ingest(db,{'amount':'100','merchant':merchant,'occurred_at':when,'category_id':ids.get(name),'direction':direction},source='manual',user_id='owner',enqueue_job=False)
+    db.commit();client=TestClient(app);get=lambda **q:{x['merchant_raw'] for x in client.get('/api/v1/ledger/transactions',params=q).json()}
+    assert get(category_id=ids['外食'])=={'便當'} and get(category_id=ids['外食']+','+ids['生鮮雜貨'])=={'便當','超市'} and get(category_id='none')=={'不明'} and get(category_id='none,'+ids['大眾運輸'])=={'不明','捷運'}
+    assert get(direction='income')=={'薪水'} and '薪水' not in get(direction='expense') and client.get('/api/v1/ledger/transactions?direction=x').status_code==422

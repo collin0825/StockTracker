@@ -254,12 +254,14 @@ class TxPatch(Strict):
 
 
 @router.get('/transactions')
-def transactions(start:date|None=None,end:date|None=None,status:str|None=None,category_id:str|None=None,account_id:str|None=None,q:str='',limit:int=Query(200,ge=1,le=2000),user=Depends(current_user),db=Depends(get_db)):
+def transactions(start:date|None=None,end:date|None=None,status:str|None=None,category_id:str|None=Query(None,max_length=8000),account_id:str|None=None,direction:Literal['expense','income','transfer']|None=None,q:str='',limit:int=Query(200,ge=1,le=2000),user=Depends(current_user),db=Depends(get_db)):
     query=select(LedgerTransaction).where(LedgerTransaction.user_id==user.id)
     if start:query=query.where(LedgerTransaction.occurred_at>=datetime.combine(start,time.min,TZ))
     if end:query=query.where(LedgerTransaction.occurred_at<=datetime.combine(end,time.max,TZ))
     if status:query=query.where(LedgerTransaction.status.in_(status.split(',')))
-    if category_id:query=query.where(LedgerTransaction.category_id==category_id)
+    if category_id:   # several, separated by commas; 'none' = without a category
+        ids=category_id.split(',');query=query.where(or_(LedgerTransaction.category_id.in_([x for x in ids if x!='none']),*([LedgerTransaction.category_id.is_(None)] if 'none' in ids else [])))
+    if direction:query=query.where(LedgerTransaction.direction==direction)
     if account_id:query=query.where(LedgerTransaction.account_id==account_id)
     if q:query=query.where(or_(LedgerTransaction.merchant_raw.ilike('%'+q+'%'),LedgerTransaction.note.ilike('%'+q+'%')))
     cats=category_map(db,user.id)

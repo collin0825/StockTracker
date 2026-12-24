@@ -164,3 +164,42 @@ td .role-select{min-width:112px;padding-left:9px;padding-right:4px}
 .connect-steps{list-style:none;counter-reset:step;margin:0;padding:0;display:grid;gap:10px;font-size:14px;color:var(--muted)}.connect-steps li{counter-increment:step;display:flex;gap:10px;align-items:center}.connect-steps li::before{content:counter(step);flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--border);font-size:12px}.connect-steps .now{color:var(--text);font-weight:600}.connect-steps .now::before{border-color:currentColor}.connect-steps .done::before{content:"✓"}
 .advanced{margin-top:18px}.advanced>summary,.panel details>summary{cursor:pointer;color:var(--muted);font-size:13px;padding:6px 0}a.button{text-decoration:none;display:inline-flex;align-items:center;gap:6px}
 .chat-examples{list-style:none;margin:0;padding:22px;display:grid;gap:9px;font-size:13px;color:var(--muted);align-content:start}.chat-examples code{display:inline-block;min-width:170px;color:var(--text);font-size:13px}.chat-examples li{display:flex;gap:10px}.chat-examples code{flex:none}
+
+/* Spending charts: one cell per day, parts of the month */
+.spend-calendar{padding:0 22px 20px}.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-width:460px;margin:0 auto}
+.calendar-week{text-align:center;font-size:11px;color:var(--muted);padding-bottom:3px}
+.calendar-day{aspect-ratio:1;max-height:52px;width:100%;border:0;border-radius:6px;background:var(--surface-raised);color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;padding:0}
+.calendar-day:hover{filter:brightness(1.15)}.calendar-day.chosen{outline:2px solid var(--text);outline-offset:1px}
+.calendar-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;font-size:13px;color:var(--muted);max-width:460px;margin:8px auto 0}.calendar-foot strong{color:var(--text)}
+.calendar-scale{display:flex;flex-wrap:wrap;gap:6px 14px;max-width:460px;margin:2px auto 0;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}.calendar-scale span{display:inline-flex;align-items:center;gap:5px}.calendar-scale i{width:12px;height:12px;border-radius:3px}
+.donut{display:grid;grid-template-columns:minmax(130px,180px) minmax(0,1fr);gap:14px;align-items:center;padding:0 22px 8px}.donut svg{width:100%;height:auto}.donut path,.donut circle{cursor:pointer;transition:opacity .15s}
+.donut-value{fill:var(--text);font-size:19px;font-weight:650}.donut-label{fill:var(--muted);font-size:12px}
+.donut ul{list-style:none;margin:0;padding:0}.donut li button{display:grid;grid-template-columns:12px minmax(0,1fr) auto 40px;gap:9px;align-items:center;width:100%;min-height:36px;padding:4px 8px;border:0;border-radius:6px;background:none;text-align:left;font-size:13px}.donut li button:hover,.donut li button.chosen{background:var(--surface-raised)}
+.donut li i{width:12px;height:12px;border-radius:3px}.donut li span{overflow-wrap:anywhere;line-height:1.35}.donut li b,.donut li small{font-variant-numeric:tabular-nums;text-align:right}.donut li small{color:var(--muted)}
+.active-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 22px 14px;font-size:13px;color:var(--muted)}.active-filters button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--accent);background:var(--accent-dim);color:var(--text);border-radius:999px;padding:5px 11px;font-size:12px}
+.scroll-target{scroll-margin-top:12px}
+.install-app ul{list-style:none;margin:12px 0;padding:0;display:grid;gap:10px;font-size:13px;color:var(--muted)}.install-app li strong{display:block;color:var(--text)}
+
+/* Phone: bottom navigation, room for the notch and home bar, rows as cards */
+.bottom-nav,.drawer-shade{display:none}
+@media(max-width:720px){
+.bottom-nav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;inset:auto 0 0;z-index:15;background:#0b1017;border-top:1px solid var(--border);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.bottom-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:58px;border:0;background:none;color:var(--muted);font-size:11px}.bottom-nav button[aria-current]{color:var(--accent);font-weight:600}
+.bottom-nav .add{color:#071019}.bottom-nav .add svg{background:var(--accent);border-radius:14px;padding:8px;width:46px;height:42px}
+.drawer-shade{display:block;position:fixed;inset:0;background:#000000a0;z-index:18}
+.sidebar{padding-top:calc(20px + env(safe-area-inset-top));padding-bottom:calc(14px + env(safe-area-inset-bottom))}.nav-item{min-height:44px}
+.topbar{height:calc(52px + env(safe-area-inset-top));padding-top:env(safe-area-inset-top)}.topbar .icon-button{min-width:44px;min-height:44px}
+.content{padding:20px max(16px,env(safe-area-inset-right)) 20px max(16px,env(safe-area-inset-left))}.app-footer{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+.toast{bottom:calc(72px + env(safe-area-inset-bottom))}.desktop-only{display:none}
+/* Safari zooms into a field with smaller text and stays zoomed. */
+input:not([type=checkbox]),select,textarea{font-size:16px!important}
+.button{min-height:42px}.icon-button{min-width:40px;min-height:40px}.modal{width:100vw;max-width:100vw;max-height:100dvh;margin:auto 0 0;border-radius:16px 16px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+.spend-calendar{padding:0 14px 16px}.donut{grid-template-columns:1fr;padding:0 10px 8px;gap:8px}.donut svg{max-width:200px;margin:0 auto}.donut li button{min-height:44px}.active-filters{padding:0 16px 12px}.active-filters button{min-height:36px}
+table.cards,table.cards tbody{display:block}table.cards thead{display:none}
+table.cards tr{display:grid;gap:7px;padding:13px 16px;border-bottom:1px solid var(--border)}table.cards tbody tr:last-child{border-bottom:0}
+table.cards td{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:0;border:0;min-width:0;font-size:13px;text-align:right}table.cards td[data-label]::before{content:attr(data-label);color:var(--muted);font-size:12px;flex:none;text-align:left}
+table.cards td>*{min-width:0;overflow-wrap:anywhere}table.cards td>select{width:auto;max-width:70%}table.cards td .table-empty{width:100%}
+table.tx-cards tr{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"what amount" "when source" "category remove";gap:6px 12px;align-items:center}
+table.tx-cards td::before{content:none!important}table.tx-cards td{font-size:14px;text-align:left}table.tx-cards td:nth-child(1){grid-area:when;font-size:12px;color:var(--muted)}table.tx-cards td:nth-child(2){grid-area:what}table.tx-cards td:nth-child(3){grid-area:amount;justify-content:flex-end;text-align:right}table.tx-cards td:nth-child(4){grid-area:category}table.tx-cards td:nth-child(4)>select{width:100%;max-width:none}table.tx-cards td:nth-child(5){grid-area:source;justify-content:flex-end}table.tx-cards td:nth-child(6){grid-area:remove;justify-content:flex-end}
+table.tx-cards td[colspan]{grid-column:1/-1;grid-area:auto}
+}

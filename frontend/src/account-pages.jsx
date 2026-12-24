@@ -1,4 +1,5 @@
 import React,{useState} from 'react'
+import {InstallApp} from './install-app'
 import {Leaf,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Unlock} from 'lucide-react'
 import {api,post,patch,del,dateTime} from './api'
 import {Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
@@ -54,6 +55,7 @@ export function Account(props){
   <div className="stats-row"><Stat label="帳號" value={me?.username||'—'} detail={ROLE[me?.role]}/><Stat label="上次登入" value={me?.last_login_at?dateTime(me.last_login_at).split(' ')[0]:'—'} detail={me?.last_login_at?dateTime(me.last_login_at):''}/><Stat label="密碼更新" value={me?.password_changed_at?dateTime(me.password_changed_at).split(' ')[0]:'—'}/><Stat label="目前連線方式" value={me?.via==='session'?'瀏覽器登入':me?.via==='token'?'存取權杖':'系統權杖'}/></div>
   <Tabs tab={tab} setTab={setTab} items={[['profile','個人資料與密碼'],['sessions','登入裝置'],['tokens','存取權杖'],['events','登入紀錄']]}/>
   {tab==='profile'&&<div className="two-columns"><Panel title="個人資料"><Profile me={me} act={props.act} onSaved={()=>setRefresh(x=>x+1)}/></Panel><Panel title="變更密碼" description="變更後，除了這個裝置以外的登入都會被登出。"><PasswordForm user={me} onDone={()=>setRefresh(x=>x+1)}/></Panel></div>}
+  {tab==='profile'&&<InstallApp/>}
   {tab==='sessions'&&<Sessions act={props.act} refresh={props.refresh}/>}
   {tab==='tokens'&&<Tokens act={props.act} refresh={props.refresh}/>}
   {tab==='events'&&<Events path="/auth/me/events" refresh={props.refresh}/>}

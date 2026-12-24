@@ -24,7 +24,8 @@ export function Modal({title,onClose,children}){
  useEffect(()=>{ref.current.showModal();return()=>ref.current?.close()},[])
  return <dialog ref={ref} onCancel={onClose} className="modal"><header><h2>{title}</h2><button className="icon-button" aria-label="關閉" onClick={onClose}><X size={20}/></button></header>{children}</dialog>
 }
-export function DataTable({columns,rows,empty='尚無紀錄'}){return <div className="table-wrap"><table><thead><tr>{columns.map((c,i)=><th key={i}>{c.label}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={row.id||i}>{columns.map((c,j)=><td key={j}>{c.render?c.render(row):row[c.key]}</td>)}</tr>):<tr><td colSpan={columns.length}><div className="table-empty">{empty}</div></td></tr>}</tbody></table></div>}
+// cards: on a phone every row becomes a small card instead of a table that scrolls sideways.
+export function DataTable({columns,rows,empty='尚無紀錄',cards=false}){return <div className="table-wrap"><table className={cards?'cards '+(cards===true?'':cards):undefined}><thead><tr>{columns.map((c,i)=><th key={i}>{c.label}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={row.id||i}>{columns.map((c,j)=><td key={j} data-label={c.label||undefined}>{c.render?c.render(row):row[c.key]}</td>)}</tr>):<tr><td colSpan={columns.length}><div className="table-empty">{empty}</div></td></tr>}</tbody></table></div>}
 export function Chart({bars=[],indicators,curve,height=350,averages,hideVolume=false}){
  const ref=useRef(null)
  useEffect(()=>{
