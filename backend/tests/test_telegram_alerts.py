@@ -101,9 +101,9 @@ def test_budget_alerts_go_to_each_persons_own_bot_once(db,sent):
     user=make_user(db,'emil')
     for uid,chat in (('owner','1'),(user.id,'2')):
         bot(db,uid,chat)
-        account=LedgerAccount(user_id=uid,name='a',kind='cash');cat=db.scalar(select(Category).where(Category.user_id==uid,Category.parent_id.is_not(None),Category.kind=='expense').limit(1))
+        account=LedgerAccount(space_id=uid,name='a',kind='cash');cat=db.scalar(select(Category).where(Category.space_id==uid,Category.parent_id.is_not(None),Category.kind=='expense').limit(1))
         cat.monthly_budget=100;cat.name='分類'+chat;db.add(account);db.flush()
-        db.add(LedgerTransaction(user_id=uid,account_id=account.id,category_id=cat.id,amount=Decimal(150),direction='expense',occurred_at=now(),merchant_norm='m',status='classified'))
+        db.add(LedgerTransaction(space_id=uid,account_id=account.id,category_id=cat.id,amount=Decimal(150),direction='expense',occurred_at=now(),merchant_norm='m',status='classified'))
     db.commit()
     evening=datetime.now(ZoneInfo('Asia/Taipei')).replace(hour=21,minute=0)
     maintenance(db,evening);maintenance(db,evening);db.commit()

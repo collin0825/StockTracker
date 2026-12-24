@@ -9,6 +9,7 @@ from ...data import public,json_value
 from ...models import Instrument
 from ...workflows import enqueue
 from ...core.auth import current_user
+from ...core.spaces import current_space
 from ...core import quota
 from ..ledger import settings as ledger_settings
 from ..ledger.models import LedgerAccount
@@ -24,18 +25,18 @@ class Strict(BaseModel):model_config=ConfigDict(extra='forbid')
 
 
 @router.get('/overview')
-def overview(days:int=Query(180,ge=7,le=1100),user=Depends(current_user),db=Depends(get_db)):
+def overview(days:int=Query(180,ge=7,le=1100),space=Depends(current_space),db=Depends(get_db)):
     from ..ledger.service import review_counts
-    start,end=queries.month_range();u=user.id
-    worth=queries.net_worth(db,user_id=u)
-    return {**worth,'series':queries.net_worth_series(db,days,user_id=u),'month':{'start':start.isoformat(),'end':end.isoformat(),
-            'spending':queries.spending_total(db,start,end,user_id=u)['amount'],'income':sum(x['amount'] for x in queries.spending_summary(db,start,end,'category',direction='income',user_id=u)),
-            'by_parent':queries.spending_summary(db,start,end,'parent',user_id=u),'unconverted':queries.unconverted_count(db,start,end,user_id=u)},'budgets':queries.budget_status(db,user_id=u),'review':review_counts(db,u),'paper_accounts':queries.paper_portfolio(db,u)}
+    start,end=queries.month_range();s=space.space_id
+    worth=queries.net_worth(db,space_id=s)
+    return {**worth,'series':queries.net_worth_series(db,days,space_id=s),'month':{'start':start.isoformat(),'end':end.isoformat(),
+            'spending':queries.spending_total(db,start,end,space_id=s)['amount'],'income':sum(x['amount'] for x in queries.spending_summary(db,start,end,'category',direction='income',space_id=s)),
+            'by_parent':queries.spending_summary(db,start,end,'parent',space_id=s),'unconverted':queries.unconverted_count(db,start,end,space_id=s)},'budgets':queries.budget_status(db,space_id=s),'review':review_counts(db,s),'paper_accounts':queries.paper_portfolio(db,space.user_id) if space.personal else []}
 
 
 @router.post('/snapshots',status_code=201)
-def snapshot(user=Depends(current_user),db=Depends(get_db)):
-    value=queries.save_snapshot(db,user_id=user.id);db.commit();return value
+def snapshot(space=Depends(current_space),db=Depends(get_db)):
+    value=queries.save_snapshot(db,space_id=space.space_id);db.commit();return value
 
 
 class HoldingInput(Strict):
@@ -47,33 +48,33 @@ class HoldingInput(Strict):
 
 
 @router.get('/holdings')
-def holdings(user=Depends(current_user),db=Depends(get_db)):return queries.holdings_value(db,user_id=user.id)
+def holdings(space=Depends(current_space),db=Depends(get_db)):return queries.holdings_value(db,space_id=space.space_id)
 
 
 @router.put('/holdings')
-def holding_upsert(data:HoldingInput,user=Depends(current_user),db=Depends(get_db)):
+def holding_upsert(data:HoldingInput,space=Depends(current_space),db=Depends(get_db)):
     inst=db.get(Instrument,data.instrument_id) if ':' in data.instrument_id else None
     if not inst:
         try:inst=queries.find_instrument(db,data.instrument_id)
         except ValueError:raise ValueError('找不到商品，請輸入代號如 0050 或 TWSE:0050') from None
     account=db.get(LedgerAccount,data.account_id) if data.account_id else None
-    if data.account_id and (not account or account.user_id!=user.id):raise ValueError('帳戶不存在')
-    row=db.scalar(select(Holding).where(Holding.user_id==user.id,Holding.instrument_id==inst.id,Holding.account_id==data.account_id if data.account_id else Holding.account_id.is_(None)))
-    if not row:row=Holding(user_id=user.id,instrument_id=inst.id,account_id=data.account_id,quantity=0);db.add(row)
+    if data.account_id and (not account or account.space_id!=space.space_id):raise ValueError('帳戶不存在')
+    row=db.scalar(select(Holding).where(Holding.space_id==space.space_id,Holding.instrument_id==inst.id,Holding.account_id==data.account_id if data.account_id else Holding.account_id.is_(None)))
+    if not row:row=Holding(space_id=space.space_id,instrument_id=inst.id,account_id=data.account_id,quantity=0);db.add(row)
     row.quantity=data.quantity;row.avg_cost=data.avg_cost;row.note=data.note
     db.commit();return json_value(public(row))
 
 
 @router.delete('/holdings/{hid}')
-def holding_delete(hid:str,user=Depends(current_user),db=Depends(get_db)):
+def holding_delete(hid:str,space=Depends(current_space),db=Depends(get_db)):
     row=db.get(Holding,hid)
-    if not row or row.user_id!=user.id:raise HTTPException(404,'找不到持股')
+    if not row or row.space_id!=space.space_id:raise HTTPException(404,'找不到持股')
     db.delete(row);db.commit();return {'id':hid,'deleted':True}
 
 
 @router.get('/what-if')
-def what_if(category:str,cut_pct:float=Query(20,gt=0,le=100),months:int=Query(3,ge=1,le=24),symbol:str='0050',user=Depends(current_user),db=Depends(get_db)):
-    return queries.what_if_cut(db,category,cut_pct,months,symbol,user_id=user.id)
+def what_if(category:str,cut_pct:float=Query(20,gt=0,le=100),months:int=Query(3,ge=1,le=24),symbol:str='0050',space=Depends(current_space),db=Depends(get_db)):
+    return queries.what_if_cut(db,category,cut_pct,months,symbol,space_id=space.space_id)
 
 
 @router.get('/affordability')
@@ -85,11 +86,11 @@ class AskInput(Strict):question:str=Field(min_length=2,max_length=500)
 
 
 @router.post('/ask',status_code=202)
-def ask(data:AskInput,user=Depends(current_user),db=Depends(get_db)):
+def ask(data:AskInput,space=Depends(current_space),db=Depends(get_db)):
     if not ledger_settings.route_dict(ledger_settings.load(db).advisor_route):raise HTTPException(409,'系統管理員尚未設定 AI 財務顧問的模型')
-    quota.ensure(db,user.id)
-    row=AdvisorQuestion(user_id=user.id,question=data.question);db.add(row);db.flush()
-    job=enqueue(db,'wealth_ask',{'question_id':row.id,'user_id':user.id},queue='ledger',priority=30)
+    quota.ensure(db,space.user_id)
+    row=AdvisorQuestion(user_id=space.user_id,question=data.question);db.add(row);db.flush()
+    job=enqueue(db,'wealth_ask',{'question_id':row.id,'space_id':space.space_id,'user_id':space.user_id},queue='ledger',priority=30)
     db.commit();return {'question_id':row.id,'job_id':job.id,'status':job.status}
 
 

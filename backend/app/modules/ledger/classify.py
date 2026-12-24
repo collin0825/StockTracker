@@ -28,8 +28,8 @@ class ClassificationOutput(BaseModel):
     reason:str=Field(max_length=120)
 
 
-def category_paths(db,user_id):
-    rows=list(db.scalars(select(Category).where(Category.user_id==user_id,Category.archived.is_(False))))
+def category_paths(db,space_id):
+    rows=list(db.scalars(select(Category).where(Category.space_id==space_id,Category.archived.is_(False))))
     by_id={x.id:x for x in rows}
     parents={x.parent_id for x in rows if x.parent_id}
     def path(c):return (by_id[c.parent_id].name+'／' if c.parent_id in by_id else '')+c.name
@@ -37,19 +37,19 @@ def category_paths(db,user_id):
     return [{'id':c.id,'name':path(c),'kind':c.kind,'description':c.description} for c in sorted(rows,key=lambda x:(x.sort,x.name)) if c.id not in parents]
 
 
-def nearest_memories(db,user_id,vector,limit=3):
+def nearest_memories(db,space_id,vector,limit=3):
     distance=MerchantMemory.embedding.cosine_distance(vector)
-    rows=db.execute(select(MerchantMemory,distance.label('d')).where(MerchantMemory.user_id==user_id,MerchantMemory.embedding.is_not(None)).order_by(distance).limit(limit)).all()
+    rows=db.execute(select(MerchantMemory,distance.label('d')).where(MerchantMemory.space_id==space_id,MerchantMemory.embedding.is_not(None)).order_by(distance).limit(limit)).all()
     return [(m,1-float(d)) for m,d in rows]
 
 
 def remember(db,tx,category_id,source,vector=None):
     """Upsert the merchant → category memory. User corrections always win over LLM."""
     if not tx.merchant_norm:return None
-    mem=db.scalar(select(MerchantMemory).where(MerchantMemory.user_id==tx.user_id,MerchantMemory.merchant_norm==tx.merchant_norm).with_for_update())
+    mem=db.scalar(select(MerchantMemory).where(MerchantMemory.space_id==tx.space_id,MerchantMemory.merchant_norm==tx.merchant_norm).with_for_update())
     if mem and mem.source=='user' and source=='llm':return mem
     if not mem:
-        mem=MerchantMemory(user_id=tx.user_id,merchant_norm=tx.merchant_norm,sample_raw=tx.merchant_raw[:200],category_id=category_id,source=source,hits=0)
+        mem=MerchantMemory(space_id=tx.space_id,merchant_norm=tx.merchant_norm,sample_raw=tx.merchant_raw[:200],category_id=category_id,source=source,hits=0)
         db.add(mem)
     mem.category_id=category_id;mem.source=source;mem.updated_at=now()
     if vector is not None:mem.embedding=vector;mem.embedding_model=embeddings.model_name()
@@ -66,7 +66,7 @@ def apply(tx,category_id,source,confidence,detail,status='classified'):
 
 def classify_known(db,tx):
     """Stage 0: a merchant seen before under exactly this name. Costs nothing and asks nobody."""
-    mem=db.scalar(select(MerchantMemory).where(MerchantMemory.user_id==tx.user_id,MerchantMemory.merchant_norm==tx.merchant_norm)) if tx.merchant_norm else None
+    mem=db.scalar(select(MerchantMemory).where(MerchantMemory.space_id==tx.space_id,MerchantMemory.merchant_norm==tx.merchant_norm)) if tx.merchant_norm else None
     if not mem:return False
     mem.hits+=1
     apply(tx,mem.category_id,'memory_exact',1.0,{'stages':['memory_exact'],'memory_id':mem.id,'memory_source':mem.source})
@@ -91,7 +91,7 @@ def classify_transaction(db,tx_id,force=False,http=None,embed=None,llm=None):
     if tx.merchant_norm and embeddings.configured():
         try:
             vector=(embed or embeddings.embed_one)(tx.merchant_norm,purpose='ledger_classify',**({'http':http} if http is not None and embed is None else {}))
-            neighbours=nearest_memories(db,tx.user_id,vector)
+            neighbours=nearest_memories(db,tx.space_id,vector)
         except embeddings.EmbeddingUnavailable as exc:
             detail['embedding_error']=str(exc);detail['stages'].append('memory_vector:unavailable')
     if neighbours:
@@ -104,7 +104,7 @@ def classify_transaction(db,tx_id,force=False,http=None,embed=None,llm=None):
             return {'status':'classified','source':'memory_vector','similarity':score}
         detail['stages'].append(f'memory_vector:below_{config.similarity_threshold}')
     # Stage 2: LLM via the configured route.
-    categories=category_paths(db,tx.user_id)
+    categories=category_paths(db,tx.space_id)
     route=ledger_settings.route_dict(config.classify_route)
     if route and categories:
         from ...llm_routing import analyze_routed,RouteFailed
@@ -148,7 +148,7 @@ def correct(db,tx,category_id,apply_to_same_merchant=True):
     mem=remember(db,tx,category_id,'user')
     updated=0
     if apply_to_same_merchant and tx.merchant_norm:
-        for other in db.scalars(select(LedgerTransaction).where(LedgerTransaction.user_id==tx.user_id,LedgerTransaction.merchant_norm==tx.merchant_norm,LedgerTransaction.id!=tx.id,LedgerTransaction.status.in_(['pending','needs_review']))):
+        for other in db.scalars(select(LedgerTransaction).where(LedgerTransaction.space_id==tx.space_id,LedgerTransaction.merchant_norm==tx.merchant_norm,LedgerTransaction.id!=tx.id,LedgerTransaction.status.in_(['pending','needs_review']))):
             other.category_id=category_id;other.classify_source='memory_exact';other.status='classified';other.ai_confidence=Decimal('1');other.updated_at=now();updated+=1
     return {'memory_id':mem.id if mem else None,'embedding_pending':bool(mem and mem.embedding is None),'also_updated':updated,'overridden':previous_source if previous_category!=category_id and previous_source in ('memory_exact','memory_vector','llm_local','llm_cloud') else None}
 

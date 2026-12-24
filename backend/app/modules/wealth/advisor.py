@@ -72,8 +72,8 @@ class Answer(BaseModel):
     used_calls:list[int]=Field(max_length=8)
 
 
-def run_tool(db,call,user_id):
-    u={'user_id':user_id}
+def run_tool(db,call,space_id,user_id):
+    u={'space_id':space_id}
     c=call if isinstance(call,ToolCall) else ToolCall.model_validate(call)
     if c.tool=='spending_total':return queries.spending_total(db,c.start,c.end,c.category,**u)
     if c.tool=='spending_by':return queries.spending_summary(db,c.start,c.end,c.group_by or 'category',c.category,**u)
@@ -85,7 +85,7 @@ def run_tool(db,call,user_id):
     if c.tool=='quote':return queries.quote(db,c.symbol)
     if c.tool=='affordability':return queries.affordability(db,c.amount,c.symbol or '0050')
     if c.tool=='what_if_cut':return queries.what_if_cut(db,c.category,c.cut_pct or 20,c.months or 3,c.symbol or '0050',**u)
-    if c.tool=='portfolio':return queries.portfolio(db,user_id)
+    if c.tool=='portfolio':return queries.portfolio(db,**u,user_id=user_id)
     if c.tool=='search_filings':
         iid=queries.find_instrument(db,c.symbol).id if c.symbol else None
         return [{k:h[k] for k in ('id','title','published_at','source','url','content')} for h in rag.search(db,c.query or '',iid,limit=5)]
@@ -99,7 +99,8 @@ def run_external(tools,call,user_id):
     return arguments,{'source':f'外部服務「{server}」（未經本系統驗證）','text':external_mcp.call(server_id,tool['name'],arguments,user_id)}
 
 
-def ask(db,question,route,llm=None,*,user_id):
+def ask(db,question,route,llm=None,*,space_id,user_id):
+    """Answer from one space; user_id is the person asking."""
     from ...llm_routing import analyze_routed
     call=llm or analyze_routed
     if not route:raise ValueError('尚未設定財務顧問的模型路由（記帳設定 → AI 財務顧問）')
@@ -108,7 +109,7 @@ def ask(db,question,route,llm=None,*,user_id):
     plan=(ExternalPlan if external else Plan).model_validate(plan_raw)
     results=[]
     for i,c in enumerate(plan.calls):
-        try:results.append({'id':i,'tool':c.tool,'args':c.model_dump(exclude_none=True,exclude={'tool'}),'result':run_tool(db,c,user_id)})
+        try:results.append({'id':i,'tool':c.tool,'args':c.model_dump(exclude_none=True,exclude={'tool'}),'result':run_tool(db,c,space_id,user_id)})
         except ValueError as exc:results.append({'id':i,'tool':c.tool,'args':c.model_dump(exclude_none=True,exclude={'tool'}),'error':str(exc)})
     for i,c in enumerate(getattr(plan,'external',[]),len(results)):
         try:arguments,value=run_external(external,c,user_id);results.append({'id':i,'tool':c.tool,'args':arguments,'result':value})

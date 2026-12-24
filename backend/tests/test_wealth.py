@@ -24,18 +24,18 @@ TW=timezone(timedelta(hours=8))
 
 
 def setup_book(db):
-    bank=LedgerAccount(user_id=OWNER,name='台新 Richart',kind='bank',opening_balance=Decimal('100000'))
-    card=LedgerAccount(user_id=OWNER,name='玉山 Pi',kind='credit_card',card_aliases=['Pi'])
+    bank=LedgerAccount(space_id=OWNER,name='台新 Richart',kind='bank',opening_balance=Decimal('100000'))
+    card=LedgerAccount(space_id=OWNER,name='玉山 Pi',kind='credit_card',card_aliases=['Pi'])
     db.add_all([bank,card]);db.flush()
     iid=upsert_instrument(db,'0050','元大台灣50','TWSE')
     for i,px in enumerate([180,182,185]):save_bar(db,iid,date(2026,12,18)+timedelta(days=i),px,px,px,px,1000,'fixture')
-    db.add(Holding(user_id=OWNER,instrument_id=iid,quantity=1000,avg_cost=Decimal('150')))
+    db.add(Holding(space_id=OWNER,instrument_id=iid,quantity=1000,avg_cost=Decimal('150')))
     food=db.scalar(select(Category).where(Category.name=='外食'))
     month_start=queries.today().replace(day=1)
     for m in range(1,4):
         day=(month_start-timedelta(days=1)).replace(day=10)
         for _ in range(m-1):day=(day.replace(day=1)-timedelta(days=1)).replace(day=10)
-        tx,_=ingest(db,{'amount':'3000','merchant':f'餐廳{m}','card':'Pi','occurred_at':datetime.combine(day,datetime.min.time(),TW).replace(hour=12),'category_id':food.id},source='manual',user_id=OWNER,enqueue_job=False)
+        tx,_=ingest(db,{'amount':'3000','merchant':f'餐廳{m}','card':'Pi','occurred_at':datetime.combine(day,datetime.min.time(),TW).replace(hour=12),'category_id':food.id},source='manual',space_id=OWNER,user_id=OWNER,enqueue_job=False)
     db.flush()
     return bank,card,iid,food
 
@@ -43,16 +43,16 @@ def setup_book(db):
 def test_net_worth_and_what_if(db):
     with db.begin():
         bank,card,iid,food=setup_book(db)
-        worth=queries.net_worth(db,user_id=OWNER)
+        worth=queries.net_worth(db,space_id=OWNER)
         assert worth['cash']==100000 and worth['liabilities']==9000 and worth['securities']==185000
         assert worth['net_worth']==100000+185000-9000
-        r=queries.what_if_cut(db,'外食',20,3,'0050',user_id=OWNER)
+        r=queries.what_if_cut(db,'外食',20,3,'0050',space_id=OWNER)
         assert r['monthly_average']==3000 and r['monthly_saving']==600
         assert r['affordability']['shares']==3 and r['affordability']['price']==185.0   # 3×185 + 20 fee = 575 ≤ 600
         a=queries.affordability(db,100000,'0050')
         assert a['board_lots']==0 and a['shares']==539 and a['leftover']>=0
-        assert queries.spending_total(db,None,None,'餐飲',user_id=OWNER)['amount']==0  # nothing this month
-        assert queries.save_snapshot(db,user_id=OWNER)['net_worth']==276000
+        assert queries.spending_total(db,None,None,'餐飲',space_id=OWNER)['amount']==0  # nothing this month
+        assert queries.save_snapshot(db,space_id=OWNER)['net_worth']==276000
     r=client.get('/api/v1/wealth/overview')
     assert r.status_code==200 and r.json()['series'][-1]['net_worth']==276000
 
@@ -68,7 +68,7 @@ def test_advisor_runs_tools_and_returns_evidence(db):
         assert evidence['items'][0]['result']['monthly_saving']==600 and 'error' in evidence['items'][1]
         return {'answer':'過去三個月外食平均每月 3000 元，刪減兩成每月可省 600 元，約可買 3 股 0050。非投資建議。','used_calls':[0,7]},[{'location':'local'}]
     with db.begin():
-        out=advisor.ask(db,'我這三個月外食花了多少？如果下個月砍掉 20%，多出來的預算能買幾股 0050？',{'llm_mode':'local_only'},llm=llm,user_id=OWNER)
+        out=advisor.ask(db,'我這三個月外食花了多少？如果下個月砍掉 20%，多出來的預算能買幾股 0050？',{'llm_mode':'local_only'},llm=llm,space_id=OWNER,user_id=OWNER)
     assert seen==['plan','answer'] and out['answer']['used_calls']==[0]
     assert out['results'][0]['result']['affordability']['shares']==3
 

@@ -173,7 +173,7 @@ def test_admin_manages_users_and_deletion_purges_data(db):
     june=signed_in('june')
     june.post('/api/v1/auth/me/password',json={'current_password':PW,'new_password':'Fresh-pass-2026'},headers=H).raise_for_status()
     june.post('/api/v1/ledger/accounts',json={'name':'J','kind':'cash'},headers=H)
-    assert db.scalar(select(func.count()).select_from(LedgerAccount).where(LedgerAccount.user_id==uid))==1
+    assert db.scalar(select(func.count()).select_from(LedgerAccount).where(LedgerAccount.space_id==uid))==1
     me=db.scalar(select(User.id).where(User.username=='owner'))
     assert admin.patch('/api/v1/auth/users/'+me,json={'role':'member'},headers=H).status_code==422
     assert admin.delete('/api/v1/auth/users/'+me+'?confirm=owner',headers=H).status_code==422
@@ -185,7 +185,7 @@ def test_admin_manages_users_and_deletion_purges_data(db):
     r=admin.delete('/api/v1/auth/users/'+uid+'?confirm=june',headers=H)
     assert r.status_code==200
     db.expire_all()
-    for model in (LedgerAccount,Category,Strategy):assert db.scalar(select(func.count()).select_from(model).where(model.user_id==uid))==0
+    for owner in (LedgerAccount.space_id,Category.space_id,Strategy.user_id):assert db.scalar(select(func.count()).select_from(owner.class_).where(owner==uid))==0
     assert db.get(User,uid) is None
     assert any(e['event']=='user_deleted' for e in admin.get('/api/v1/auth/events').json())
 
@@ -198,7 +198,7 @@ def test_webhook_key_stops_when_owner_disabled(db):
     r=hook.post('/api/v1/webhooks/apple-pay',json={'amount':'85','merchant':'星巴克'},headers={'X-API-Key':key})
     assert r.status_code==202
     tx=db.get(LedgerTransaction,r.json()['id'])
-    assert tx.user_id==user.id
+    assert tx.space_id==user.id
     row=db.get(User,user.id);row.active=False;db.commit()
     assert hook.post('/api/v1/webhooks/apple-pay',json={'amount':'86','merchant':'星巴克'},headers={'X-API-Key':key}).status_code==401
 
@@ -206,7 +206,7 @@ def test_webhook_key_stops_when_owner_disabled(db):
 def test_claim_legacy_assigns_unowned_rows_and_watchlist(db):
     iid=upsert_instrument(db,'2317','鴻海','TWSE',watched=True)
     db.add(Note(instrument_id=iid,content='legacy note'))
-    db.add(LedgerAccount(user_id='owner',name='舊帳戶',kind='cash'))
+    db.add(LedgerAccount(space_id='owner',name='舊帳戶',kind='cash'))
     db.flush()
     claimed=A.claim_legacy(db,'new-admin-id')
     assert claimed['research_notes']==1 and claimed['ledger.accounts']>=1 and claimed['watchlist_items']>=1

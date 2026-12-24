@@ -105,10 +105,10 @@ def test_classification_stages_and_feedback_loop(db,monkeypatch):
     fake=lambda text,**kw:vectors[text]
     with db.begin():
         food=category(db,'生鮮雜貨');fuel=category(db,'油資停車')
-        t1,_=ingest(db,{'amount':'80','merchant':'全家便利商店 南京店'},user_id=OWNER,enqueue_job=False)
-        t2,_=ingest(db,{'amount':'45','merchant':'全家 FamilyMart'},user_id=OWNER,enqueue_job=False)
-        t3,_=ingest(db,{'amount':'1200','merchant':'中油'},user_id=OWNER,enqueue_job=False)
-        t4,_=ingest(db,{'amount':'60','merchant':'全家便利商店 民生店'},user_id=OWNER,enqueue_job=False)
+        t1,_=ingest(db,{'amount':'80','merchant':'全家便利商店 南京店'},space_id=OWNER,user_id=OWNER,enqueue_job=False)
+        t2,_=ingest(db,{'amount':'45','merchant':'全家 FamilyMart'},space_id=OWNER,user_id=OWNER,enqueue_job=False)
+        t3,_=ingest(db,{'amount':'1200','merchant':'中油'},space_id=OWNER,user_id=OWNER,enqueue_job=False)
+        t4,_=ingest(db,{'amount':'60','merchant':'全家便利商店 民生店'},space_id=OWNER,user_id=OWNER,enqueue_job=False)
     with db.begin():
         # LLM off and no memory ⇒ review queue, nothing guessed.
         assert classify_transaction(db,t1.id,embed=fake)['status']=='needs_review'
@@ -135,7 +135,7 @@ def test_classification_stages_and_feedback_loop(db,monkeypatch):
         assert {x['id'] for x in calls[0]['items']}>={food.id,fuel.id}
         assert not any(x['name']=='餐飲' for x in calls[0]['items'])   # parents are groups, not choices
     with db.begin():
-        t5,_=ingest(db,{'amount':'900','merchant':'中油'},user_id=OWNER,enqueue_job=False)
+        t5,_=ingest(db,{'amount':'900','merchant':'中油'},space_id=OWNER,user_id=OWNER,enqueue_job=False)
         assert classify_transaction(db,t5.id,embed=fake)['source']=='memory_exact'   # LLM answer was memorised
         out=correct(db,db.get(LedgerTransaction,t5.id),food.id)
         assert out['overridden']=='memory_exact'
@@ -149,7 +149,7 @@ def test_low_confidence_llm_goes_to_review_with_suggestion(db,monkeypatch):
         provider=db.scalar(select(Provider).where(Provider.kind=='ollama'))
         ledger_settings.save(db,ledger_settings.LedgerSettings(classify_route={'llm_mode':'local_only','local_provider_id':provider.id}))
         cat=category(db,'外食')
-        tx,_=ingest(db,{'amount':'150','merchant':'阿明小吃'},user_id=OWNER,enqueue_job=False)
+        tx,_=ingest(db,{'amount':'150','merchant':'阿明小吃'},space_id=OWNER,user_id=OWNER,enqueue_job=False)
         r=classify_transaction(db,tx.id,llm=lambda *a,**k:({'category_id':cat.id,'confidence':.4,'reason':'不確定'},[{'location':'local'}]))
         assert r['status']=='needs_review'
         assert db.get(LedgerTransaction,tx.id).classify_detail['suggested_category_id']==cat.id
@@ -162,7 +162,7 @@ def test_hallucinated_category_is_rejected(db,monkeypatch):
     with db.begin():
         provider=db.scalar(select(Provider).where(Provider.kind=='ollama'))
         ledger_settings.save(db,ledger_settings.LedgerSettings(classify_route={'llm_mode':'local_only','local_provider_id':provider.id}))
-        tx,_=ingest(db,{'amount':'150','merchant':'謎樣商店'},user_id=OWNER,enqueue_job=False)
+        tx,_=ingest(db,{'amount':'150','merchant':'謎樣商店'},space_id=OWNER,user_id=OWNER,enqueue_job=False)
         r=classify_transaction(db,tx.id,llm=lambda *a,**k:({'category_id':'not-a-category','confidence':.99,'reason':'x'},[{'location':'local'}]))
         assert r['status']=='needs_review'
 
@@ -171,7 +171,7 @@ def test_embedding_outage_degrades_without_losing_transactions(db,monkeypatch):
     monkeypatch.setattr(embeddings,'configured',lambda:True)
     def down(*a,**k):raise embeddings.EmbeddingUnavailable('無法連線 embedding server')
     with db.begin():
-        tx,_=ingest(db,{'amount':'30','merchant':'路易莎咖啡'},user_id=OWNER,enqueue_job=False)
+        tx,_=ingest(db,{'amount':'30','merchant':'路易莎咖啡'},space_id=OWNER,user_id=OWNER,enqueue_job=False)
         r=classify_transaction(db,tx.id,embed=down)
         assert r['status']=='needs_review' and 'memory_vector:unavailable' in r['stages']
 
@@ -189,36 +189,36 @@ def test_embedding_client_checks_dimensions(monkeypatch):
 
 def test_statement_reconciliation(db):
     with db.begin():
-        card=LedgerAccount(user_id=OWNER,name='玉山 Pi',kind='credit_card',card_aliases=['Pi']);db.add(card);db.flush()
+        card=LedgerAccount(space_id=OWNER,name='玉山 Pi',kind='credit_card',card_aliases=['Pi']);db.add(card);db.flush()
         tw=timezone(timedelta(hours=8))
-        a,_=ingest(db,{'amount':'120','merchant':'7-ELEVEN','card':'Pi','occurred_at':datetime(2026,12,3,8,0,tzinfo=tw)},user_id=OWNER,enqueue_job=False)
-        b,_=ingest(db,{'amount':'1490','merchant':'Uber Eats','card':'Pi','occurred_at':datetime(2026,12,5,20,0,tzinfo=tw)},user_id=OWNER,enqueue_job=False)
+        a,_=ingest(db,{'amount':'120','merchant':'7-ELEVEN','card':'Pi','occurred_at':datetime(2026,12,3,8,0,tzinfo=tw)},space_id=OWNER,user_id=OWNER,enqueue_job=False)
+        b,_=ingest(db,{'amount':'1490','merchant':'Uber Eats','card':'Pi','occurred_at':datetime(2026,12,5,20,0,tzinfo=tw)},space_id=OWNER,user_id=OWNER,enqueue_job=False)
         assert a.account_id==card.id
         csv_text='玉山銀行信用卡帳單\n消費日,入帳日,消費明細,新臺幣金額\n115/12/04,115/12/05,統一超商－台北市,120\n2026/12/06,2026/12/07,UBER EATS 台北,"1,490"\n2026/12/06,2026/12/07,誠品書店,350\n2026/12/10,2026/12/10,感謝您繳款,-5000\n'
-        batch,results,created,errors=import_statement(db,card.id,csv_text,'dec.csv',user_id=OWNER)
+        batch,results,created,errors=import_statement(db,card.id,csv_text,'dec.csv',space_id=OWNER)
         assert [r['status'] for r in results]==['matched','matched','created','payment'] and not errors
         assert db.get(LedgerTransaction,a.id).is_reconciled and db.get(LedgerTransaction,b.id).is_reconciled
         assert len(created)==1
-        again,results2,_,_=import_statement(db,card.id,csv_text,'dec.csv',user_id=OWNER)
+        again,results2,_,_=import_statement(db,card.id,csv_text,'dec.csv',space_id=OWNER)
         assert all(r['status']=='already_imported' for r in results2)
     from app.modules.wealth.queries import account_balances
     with db.begin():
-        balance=next(x for x in account_balances(db,user_id=OWNER) if x['id']==card.id)['balance']
+        balance=next(x for x in account_balances(db,space_id=OWNER) if x['id']==card.id)['balance']
         assert balance==120+1490+350-5000
 
 
 def test_job_dispatch_classifies_from_queue(db):
     with db.begin():
-        tx,_=ingest(db,{'amount':'99','merchant':'Netflix'},user_id=OWNER)
+        tx,_=ingest(db,{'amount':'99','merchant':'Netflix'},space_id=OWNER,user_id=OWNER)
         job=db.scalar(select(Job).where(Job.kind=='ledger_classify'))
         assert handle(db,job)['status']=='needs_review'
         assert handle(db,type('J',(),{'kind':'unrelated','payload':{}})()) is None
 
 
 def test_transactions_by_several_categories_and_direction(db):
-    ids={c.name:c.id for c in db.query(Category).filter_by(user_id='owner')};when=now()
+    ids={c.name:c.id for c in db.query(Category).filter_by(space_id='owner')};when=now()
     for merchant,name,direction in (('便當','外食','expense'),('超市','生鮮雜貨','expense'),('捷運','大眾運輸','expense'),('薪水','薪資','income'),('不明',None,'expense')):
-        ingest(db,{'amount':'100','merchant':merchant,'occurred_at':when,'category_id':ids.get(name),'direction':direction},source='manual',user_id='owner',enqueue_job=False)
+        ingest(db,{'amount':'100','merchant':merchant,'occurred_at':when,'category_id':ids.get(name),'direction':direction},source='manual',space_id='owner',user_id='owner',enqueue_job=False)
     db.commit();client=TestClient(app);get=lambda **q:{x['merchant_raw'] for x in client.get('/api/v1/ledger/transactions',params=q).json()}
     assert get(category_id=ids['外食'])=={'便當'} and get(category_id=ids['外食']+','+ids['生鮮雜貨'])=={'便當','超市'} and get(category_id='none')=={'不明'} and get(category_id='none,'+ids['大眾運輸'])=={'不明','捷運'}
     assert get(direction='income')=={'薪水'} and '薪水' not in get(direction='expense') and client.get('/api/v1/ledger/transactions?direction=x').status_code==422

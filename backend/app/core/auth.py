@@ -7,7 +7,7 @@
 * APP_TOKEN (legacy machine token) acts as the system owner, the earliest active admin.
 
 Two checks protect every request: `core/policy.py` decides which kind of action the caller
-may take, and each handler filters rows by `user_id`. Sources, models, schedules and the
+may take, and each handler filters rows by `user_id`, or by a verified space (core/spaces.py). Sources, models, schedules and the
 shared report are visible to admins only.
 """
 import base64
@@ -23,7 +23,7 @@ from starlette.requests import HTTPConnection
 from ..config import settings
 from ..db import Session,now
 from . import policy
-from .models import User,UserSession,ApiToken,LoginEvent,ROLES
+from .models import User,UserSession,ApiToken,LoginEvent,Space,SpaceMember,ROLES
 
 COOKIE='wos_session'
 CSRF_HEADER='x-requested-with'
@@ -104,6 +104,8 @@ class Principal:
     # None = everything the role allows; tokens carry an explicit, smaller set.
     scopes:frozenset|None=None
     disabled:frozenset=frozenset()
+    # Shared spaces a token may use; None = every space the person is a member of.
+    spaces:frozenset|None=None
 
     def has(self,*needs):
         held=policy.granted(self.role,self.disabled)
@@ -114,8 +116,8 @@ class Principal:
     def is_admin(self):return self.has('admin')
 
 
-def principal_for(user,via,session_id=None,scopes=None):
-    return Principal(id=user.id,username=user.username,role=user.role,via=via,display_name=user.display_name or user.username,session_id=session_id,must_change_password=user.must_change_password,scopes=scopes,disabled=frozenset(user.disabled_scopes or ()))
+def principal_for(user,via,session_id=None,scopes=None,spaces=None):
+    return Principal(id=user.id,username=user.username,role=user.role,via=via,display_name=user.display_name or user.username,session_id=session_id,must_change_password=user.must_change_password,scopes=scopes,disabled=frozenset(user.disabled_scopes or ()),spaces=spaces)
 
 
 def system_owner(db):
@@ -156,7 +158,7 @@ def token_principal(db,raw):
     if not user or not user.active:return None
     if not row.last_used_at or stamp-row.last_used_at>SEEN_EVERY:row.last_used_at=stamp;db.commit()
     # A token cannot be used to finish a forced password change; that needs a browser login.
-    return principal_for(user,'token',scopes=frozenset(row.scopes or ()))
+    return principal_for(user,'token',scopes=frozenset(row.scopes or ()),spaces=frozenset(row.space_ids or ()))
 
 
 def resolve(connection):
@@ -176,6 +178,8 @@ def enforce(principal,method,path,connection=None):
         raise HTTPException(403,{'code':'password_change_required','message':'請先變更密碼'})
     if method not in SAFE_METHODS and principal.via=='session' and connection is not None and connection.headers.get(CSRF_HEADER)!='wos':
         raise HTTPException(403,'缺少 X-Requested-With 標頭')
+    if connection is not None and connection.query_params.get('space') and policy.capability(method,path) is None:
+        raise HTTPException(400,'這個功能不屬於任何空間，不能指定 space')  # never act on the personal ledger instead without saying so
     needs=policy.required(method,path)
     if principal.has(*needs):return
     raise HTTPException(403,policy.refusal(principal,needs,method in SAFE_METHODS))
@@ -290,10 +294,11 @@ def create_user(db,username,password,role='member',display_name='',must_change=T
     if db.scalar(select(User.id).where(User.username==name)):raise ValueError('帳號已存在')
     first=not db.scalar(select(func.count()).select_from(User))
     if first:role='admin'
+    from .spaces import create_personal
     user=User(username=name,display_name=(display_name or name)[:80],role=role,password_hash=hash_password(password),must_change_password=must_change,disabled_scopes=policy.switched_off(disabled_scopes))
     db.add(user);db.flush()
     if first:claim_legacy(db,user.id)
-    seed_user(db,user.id)
+    seed_user(db,user.id);create_personal(db,user)
     record(db,'user_created',True,user=user,detail={'by':actor.username if actor else 'system','role':role})
     return user
 
@@ -367,6 +372,7 @@ def delete_user(db,user):
     # Cost records stay for the site budget, without saying whose they were.
     db.execute(text('UPDATE llm_usage SET user_id=NULL WHERE user_id=:u'),p)
     db.execute(text('UPDATE core.mcp_calls SET user_id=NULL WHERE user_id=:u'),p)
+    db.execute(delete(Space).where(Space.id==uid));db.execute(update(SpaceMember).where(SpaceMember.user_id==uid,SpaceMember.left_at.is_(None)).values(left_at=now()))
     db.execute(delete(UserSession).where(UserSession.user_id==uid));db.execute(delete(ApiToken).where(ApiToken.user_id==uid))
     db.delete(user);db.flush()
     return removed

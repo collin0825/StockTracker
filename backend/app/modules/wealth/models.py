@@ -1,4 +1,4 @@
-"""`wealth` schema: real holdings, daily net-worth snapshots and advisor history."""
+"""`wealth` schema: real holdings and daily net-worth snapshots of a space, advisor history of a person."""
 from datetime import date,datetime
 from decimal import Decimal
 from sqlalchemy import String,Text,DateTime,Date,Numeric,Integer,ForeignKey,UniqueConstraint
@@ -16,7 +16,7 @@ class Holding(Base):
     __tablename__='holdings'
     __table_args__=(UniqueConstraint('user_id','account_id','instrument_id'),{'schema':SCHEMA})
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
-    user_id:Mapped[str]=mapped_column(String(36))
+    space_id:Mapped[str]=mapped_column('user_id',String(36))
     account_id:Mapped[str|None]=mapped_column(ForeignKey('ledger.accounts.id'),nullable=True)
     instrument_id:Mapped[str]=mapped_column(ForeignKey('instruments.id'))
     quantity:Mapped[int]=mapped_column(Integer)
@@ -29,7 +29,7 @@ class NetWorthSnapshot(Base):
     __tablename__='net_worth_snapshots'
     __table_args__=(UniqueConstraint('user_id','day'),{'schema':SCHEMA})
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
-    user_id:Mapped[str]=mapped_column(String(36))
+    space_id:Mapped[str]=mapped_column('user_id',String(36))
     day:Mapped[date]=mapped_column(Date,index=True)
     cash:Mapped[Decimal]=mapped_column(Numeric(16,2))
     securities:Mapped[Decimal]=mapped_column(Numeric(16,2))

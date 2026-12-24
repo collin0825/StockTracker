@@ -1,4 +1,4 @@
-"""Ledger API. Webhooks authenticate with X-API-Key (bound to one user); every other route is scoped to the signed-in user."""
+"""Ledger API. Webhooks authenticate with X-API-Key (bound to one user); every other route works in one space (core/spaces.py)."""
 import json
 from datetime import date,datetime,time,timedelta
 from decimal import Decimal
@@ -13,6 +13,7 @@ from ...data import public,json_value
 from ...workflows import enqueue
 from ...core import api_keys,embeddings,metrics
 from ...core.auth import current_user,require_admin
+from ...core.spaces import current_space
 from .models import LedgerAccount,Category,LedgerTransaction,MerchantMemory,WebhookKey,StatementImport,StatementLine
 from .service import delete_transaction,embed_soon,ingest,tx_view,category_map,review_counts
 from . import settings as ledger_settings
@@ -28,21 +29,21 @@ webhooks=APIRouter(prefix='/api/v1/webhooks',tags=['webhooks'])
 class Strict(BaseModel):model_config=ConfigDict(extra='forbid')
 
 
-def owned(db,model,oid,user,message):
-    """Fetch a row by id only if it belongs to the caller; other users' ids look like missing rows."""
+def owned(db,model,oid,space,message):
+    """Fetch a row by id only if it is in the space; ids from elsewhere look like missing rows."""
     row=db.get(model,oid) if oid else None
-    if not row or row.user_id!=user.id:raise HTTPException(404,message)
+    if not row or row.space_id!=space.space_id:raise HTTPException(404,message)
     return row
 
 
-def check_refs(db,user,account_ids=(),category_id=None):
+def check_refs(db,space,account_ids=(),category_id=None):
     for aid in account_ids:
         if aid:
             row=db.get(LedgerAccount,aid)
-            if not row or row.user_id!=user.id:raise ValueError('帳戶不存在')
+            if not row or row.space_id!=space.space_id:raise ValueError('帳戶不存在')
     if category_id:
         row=db.get(Category,category_id)
-        if not row or row.user_id!=user.id:raise ValueError('分類不存在')
+        if not row or row.space_id!=space.space_id:raise ValueError('分類不存在')
 
 
 # ---------- Apple Pay webhook ----------
@@ -82,7 +83,7 @@ def webhook_key(db,x_api_key):
 
 def accept(db,key,item):
     try:
-        tx,duplicate=ingest(db,item.model_dump(),source='applepay',user_id=key.user_id)
+        tx,duplicate=ingest(db,item.model_dump(),source='applepay',space_id=key.user_id,user_id=key.user_id)
     except ValueError as exc:
         metrics.WEBHOOK.labels('invalid').inc();raise HTTPException(422,str(exc)) from None
     metrics.WEBHOOK.labels('duplicate' if duplicate else 'accepted').inc()
@@ -143,7 +144,8 @@ def key_create(data:KeyInput,user=Depends(current_user),db=Depends(get_db)):
 
 @router.delete('/webhook-keys/{kid}')
 def key_revoke(kid:str,user=Depends(current_user),db=Depends(get_db)):
-    row=owned(db,WebhookKey,kid,user,'找不到金鑰')
+    row=db.get(WebhookKey,kid)
+    if not row or row.user_id!=user.id:raise HTTPException(404,'找不到金鑰')
     row.revoked_at=row.revoked_at or now();db.commit()
     return {'id':kid,'revoked':True}
 
@@ -167,25 +169,25 @@ class AccountInput(Strict):
 
 
 @router.get('/accounts')
-def accounts(user=Depends(current_user),db=Depends(get_db)):
+def accounts(space=Depends(current_space),db=Depends(get_db)):
     from ..wealth.queries import account_balances
-    return account_balances(db,user_id=user.id)
+    return account_balances(db,space_id=space.space_id)
 
 
 @router.post('/accounts',status_code=201)
-def account_create(data:AccountInput,user=Depends(current_user),db=Depends(get_db)):
-    row=LedgerAccount(user_id=user.id,**data.model_dump());db.add(row);db.flush()
-    if row.currency!=fx.BASE:fx.sync_soon(db,user.id)
+def account_create(data:AccountInput,space=Depends(current_space),db=Depends(get_db)):
+    row=LedgerAccount(space_id=space.space_id,**data.model_dump());db.add(row);db.flush()
+    if row.currency!=fx.BASE:fx.sync_soon(db,space.user_id)
     db.commit();return json_value(public(row))
 
 
 @router.put('/accounts/{aid}')
-def account_update(aid:str,data:AccountInput,user=Depends(current_user),db=Depends(get_db)):
-    row=owned(db,LedgerAccount,aid,user,'找不到帳戶')
+def account_update(aid:str,data:AccountInput,space=Depends(current_space),db=Depends(get_db)):
+    row=owned(db,LedgerAccount,aid,space,'找不到帳戶')
     if data.currency!=row.currency and db.scalar(select(LedgerTransaction.id).where(or_(LedgerTransaction.account_id==aid,LedgerTransaction.counter_account_id==aid)).limit(1)):
         raise ValueError('帳戶已有交易，不能更改幣別；請另建帳戶')
     for k,v in data.model_dump().items():setattr(row,k,v)
-    if row.currency!=fx.BASE:fx.sync_soon(db,user.id)
+    if row.currency!=fx.BASE:fx.sync_soon(db,space.user_id)
     db.commit();return json_value(public(row))
 
 
@@ -202,30 +204,30 @@ class CategoryInput(Strict):
 
 
 @router.get('/categories')
-def categories(user=Depends(current_user),db=Depends(get_db)):
-    paths=category_map(db,user.id)
-    return json_value([{**public(x),'path':paths[x.id]['name']} for x in db.scalars(select(Category).where(Category.user_id==user.id).order_by(Category.sort,Category.name))])
+def categories(space=Depends(current_space),db=Depends(get_db)):
+    paths=category_map(db,space.space_id)
+    return json_value([{**public(x),'path':paths[x.id]['name']} for x in db.scalars(select(Category).where(Category.space_id==space.space_id).order_by(Category.sort,Category.name))])
 
 
-def check_parent(db,data,user,cid=None):
+def check_parent(db,data,space,cid=None):
     if not data.parent_id:return
     parent=db.get(Category,data.parent_id)
-    if not parent or parent.user_id!=user.id or parent.id==cid:raise ValueError('上層分類不存在')
+    if not parent or parent.space_id!=space.space_id or parent.id==cid:raise ValueError('上層分類不存在')
     if parent.parent_id:raise ValueError('分類只支援兩層')
 
 
 @router.post('/categories',status_code=201)
-def category_create(data:CategoryInput,user=Depends(current_user),db=Depends(get_db)):
-    check_parent(db,data,user)
-    if db.scalar(select(Category.id).where(Category.user_id==user.id,Category.name==data.name)):raise ValueError('分類名稱已存在')
-    row=Category(user_id=user.id,**data.model_dump());db.add(row);db.commit();return json_value(public(row))
+def category_create(data:CategoryInput,space=Depends(current_space),db=Depends(get_db)):
+    check_parent(db,data,space)
+    if db.scalar(select(Category.id).where(Category.space_id==space.space_id,Category.name==data.name)):raise ValueError('分類名稱已存在')
+    row=Category(space_id=space.space_id,**data.model_dump());db.add(row);db.commit();return json_value(public(row))
 
 
 @router.put('/categories/{cid}')
-def category_update(cid:str,data:CategoryInput,user=Depends(current_user),db=Depends(get_db)):
-    row=owned(db,Category,cid,user,'找不到分類')
-    check_parent(db,data,user,cid)
-    if db.scalar(select(Category.id).where(Category.user_id==row.user_id,Category.name==data.name,Category.id!=cid)):raise ValueError('分類名稱已存在')
+def category_update(cid:str,data:CategoryInput,space=Depends(current_space),db=Depends(get_db)):
+    row=owned(db,Category,cid,space,'找不到分類')
+    check_parent(db,data,space,cid)
+    if db.scalar(select(Category.id).where(Category.space_id==row.space_id,Category.name==data.name,Category.id!=cid)):raise ValueError('分類名稱已存在')
     for k,v in data.model_dump().items():setattr(row,k,v)
     db.commit();return json_value(public(row))
 
@@ -257,8 +259,8 @@ class TxPatch(Strict):
 
 
 @router.get('/transactions')
-def transactions(start:date|None=None,end:date|None=None,status:str|None=None,category_id:str|None=Query(None,max_length=8000),account_id:str|None=None,direction:Literal['expense','income','transfer']|None=None,q:str='',limit:int=Query(200,ge=1,le=2000),user=Depends(current_user),db=Depends(get_db)):
-    query=select(LedgerTransaction).where(LedgerTransaction.user_id==user.id)
+def transactions(start:date|None=None,end:date|None=None,status:str|None=None,category_id:str|None=Query(None,max_length=8000),account_id:str|None=None,direction:Literal['expense','income','transfer']|None=None,q:str='',limit:int=Query(200,ge=1,le=2000),space=Depends(current_space),db=Depends(get_db)):
+    query=select(LedgerTransaction).where(LedgerTransaction.space_id==space.space_id)
     if start:query=query.where(LedgerTransaction.occurred_at>=datetime.combine(start,time.min,TZ))
     if end:query=query.where(LedgerTransaction.occurred_at<=datetime.combine(end,time.max,TZ))
     if status:query=query.where(LedgerTransaction.status.in_(status.split(',')))
@@ -267,74 +269,74 @@ def transactions(start:date|None=None,end:date|None=None,status:str|None=None,ca
     if direction:query=query.where(LedgerTransaction.direction==direction)
     if account_id:query=query.where(LedgerTransaction.account_id==account_id)
     if q:query=query.where(or_(LedgerTransaction.merchant_raw.ilike('%'+q+'%'),LedgerTransaction.note.ilike('%'+q+'%')))
-    cats=category_map(db,user.id)
+    cats=category_map(db,space.space_id)
     return [tx_view(db,x,cats) for x in db.scalars(query.order_by(LedgerTransaction.occurred_at.desc()).limit(limit))]
 
 
 @router.post('/transactions',status_code=201)
-def transaction_create(data:ManualInput,user=Depends(current_user),db=Depends(get_db)):
+def transaction_create(data:ManualInput,space=Depends(current_space),db=Depends(get_db)):
     if data.occurred_at.tzinfo is None:raise ValueError('交易時間必須帶時區')
-    check_refs(db,user,(data.account_id,data.counter_account_id),data.category_id)
+    check_refs(db,space,(data.account_id,data.counter_account_id),data.category_id)
     payload={**data.model_dump(),'amount':str(data.amount),'client_id':None}
-    tx,duplicate=ingest(db,payload,source='manual',user_id=user.id)
+    tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id)
     if data.counter_account_id:tx.counter_account_id=data.counter_account_id
-    if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,user.id)
+    if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,space.user_id)
     db.commit()
-    return {**tx_view(db,tx,category_map(db,user.id)),'duplicate':duplicate}
+    return {**tx_view(db,tx,category_map(db,space.space_id)),'duplicate':duplicate}
 
 
 @router.patch('/transactions/{tid}')
-def transaction_patch(tid:str,data:TxPatch,user=Depends(current_user),db=Depends(get_db)):
-    tx=db.scalar(select(LedgerTransaction).where(LedgerTransaction.id==tid,LedgerTransaction.user_id==user.id).with_for_update())
+def transaction_patch(tid:str,data:TxPatch,space=Depends(current_space),db=Depends(get_db)):
+    tx=db.scalar(select(LedgerTransaction).where(LedgerTransaction.id==tid,LedgerTransaction.space_id==space.space_id).with_for_update())
     if not tx:raise HTTPException(404,'找不到交易')
     result={}
     fields=data.model_dump(exclude_unset=True)
     if 'account_id' in fields:
-        check_refs(db,user,(data.account_id,))
+        check_refs(db,space,(data.account_id,))
         tx.account_id=data.account_id
     if data.note is not None:tx.note=data.note
     if data.direction:tx.direction=data.direction
     if 'category_id' in fields and data.category_id:
-        check_refs(db,user,category_id=data.category_id)
+        check_refs(db,space,category_id=data.category_id)
         result=correct(db,tx,data.category_id,data.apply_to_same_merchant)
         if result.get('embedding_pending'):embed_soon(db)
     tx.updated_at=now();db.commit()
-    return {**tx_view(db,tx,category_map(db,user.id)),'learning':result}
+    return {**tx_view(db,tx,category_map(db,space.space_id)),'learning':result}
 
 
 @router.delete('/transactions/{tid}')
-def transaction_delete(tid:str,user=Depends(current_user),db=Depends(get_db)):
-    tx=owned(db,LedgerTransaction,tid,user,'找不到交易')
+def transaction_delete(tid:str,space=Depends(current_space),db=Depends(get_db)):
+    tx=owned(db,LedgerTransaction,tid,space,'找不到交易')
     delete_transaction(db,tx);db.commit();return {'id':tid,'deleted':True}
 
 
 @router.post('/transactions/{tid}/classify',status_code=202)
-def transaction_reclassify(tid:str,user=Depends(current_user),db=Depends(get_db)):
-    tx=owned(db,LedgerTransaction,tid,user,'找不到交易')
+def transaction_reclassify(tid:str,space=Depends(current_space),db=Depends(get_db)):
+    tx=owned(db,LedgerTransaction,tid,space,'找不到交易')
     if tx.classify_source=='user':raise ValueError('使用者已確認的分類不重新推論')
     tx.status='pending'
-    job=enqueue(db,'ledger_classify',{'transaction_id':tid,'force':True,'user_id':user.id},queue='ledger',priority=20)
+    job=enqueue(db,'ledger_classify',{'transaction_id':tid,'force':True,'user_id':space.user_id},queue='ledger',priority=20)
     db.commit();return public(job)
 
 
 @router.get('/review')
-def review(user=Depends(current_user),db=Depends(get_db)):
-    cats=category_map(db,user.id)
-    rows=list(db.scalars(select(LedgerTransaction).where(LedgerTransaction.user_id==user.id,LedgerTransaction.status.in_(['needs_review','pending'])).order_by(LedgerTransaction.occurred_at.desc()).limit(300)))
-    return {'counts':review_counts(db,user.id),'items':[tx_view(db,x,cats) for x in rows]}
+def review(space=Depends(current_space),db=Depends(get_db)):
+    cats=category_map(db,space.space_id)
+    rows=list(db.scalars(select(LedgerTransaction).where(LedgerTransaction.space_id==space.space_id,LedgerTransaction.status.in_(['needs_review','pending'])).order_by(LedgerTransaction.occurred_at.desc()).limit(300)))
+    return {'counts':review_counts(db,space.space_id),'items':[tx_view(db,x,cats) for x in rows]}
 
 
 class BulkConfirm(Strict):ids:list[str]=Field(min_length=1,max_length=200)
 
 
 @router.post('/review/confirm-suggestions')
-def confirm_suggestions(data:BulkConfirm,user=Depends(current_user),db=Depends(get_db)):
+def confirm_suggestions(data:BulkConfirm,space=Depends(current_space),db=Depends(get_db)):
     """Accept the shown suggestion for several review items at once."""
     done=0
-    for tx in db.scalars(select(LedgerTransaction).where(LedgerTransaction.id.in_(data.ids),LedgerTransaction.user_id==user.id,LedgerTransaction.status=='needs_review').with_for_update()):
+    for tx in db.scalars(select(LedgerTransaction).where(LedgerTransaction.id.in_(data.ids),LedgerTransaction.space_id==space.space_id,LedgerTransaction.status=='needs_review').with_for_update()):
         suggestion=(tx.classify_detail or {}).get('suggested_category_id')
         category=db.get(Category,suggestion) if suggestion else None
-        if category and category.user_id==user.id:correct(db,tx,suggestion,False);done+=1
+        if category and category.space_id==space.space_id:correct(db,tx,suggestion,False);done+=1
     if done:embed_soon(db)
     db.commit();return {'confirmed':done}
 
@@ -342,10 +344,10 @@ def confirm_suggestions(data:BulkConfirm,user=Depends(current_user),db=Depends(g
 # ---------- Summary ----------
 
 @router.get('/summary')
-def summary(month:str|None=Query(None,pattern=r'^\d{4}-\d{2}$'),user=Depends(current_user),db=Depends(get_db)):
+def summary(month:str|None=Query(None,pattern=r'^\d{4}-\d{2}$'),space=Depends(current_space),db=Depends(get_db)):
     from ..wealth.queries import spending_summary,budget_status,month_range,unconverted_count
-    start,end=month_range(month);u=user.id
-    return {'month':start.strftime('%Y-%m'),'by_category':spending_summary(db,start,end,'category',user_id=u),'by_day':spending_summary(db,start,end,'day',user_id=u),'top_merchants':spending_summary(db,start,end,'merchant',user_id=u)[:10],'budgets':budget_status(db,start.strftime('%Y-%m'),user_id=u),'counts':review_counts(db,u),'unconverted':unconverted_count(db,start,end,user_id=u)}
+    start,end=month_range(month);s=space.space_id
+    return {'month':start.strftime('%Y-%m'),'by_category':spending_summary(db,start,end,'category',space_id=s),'by_day':spending_summary(db,start,end,'day',space_id=s),'top_merchants':spending_summary(db,start,end,'merchant',space_id=s)[:10],'budgets':budget_status(db,start.strftime('%Y-%m'),space_id=s),'counts':review_counts(db,s),'unconverted':unconverted_count(db,start,end,space_id=s)}
 
 
 # ---------- Statement import ----------
@@ -358,22 +360,22 @@ class ImportInput(Strict):
 
 
 @router.post('/imports',status_code=201)
-def statement_import(data:ImportInput,user=Depends(current_user),db=Depends(get_db)):
+def statement_import(data:ImportInput,space=Depends(current_space),db=Depends(get_db)):
     config=ledger_settings.load(db)
-    batch,results,created,errors=import_statement(db,data.account_id,data.csv_text,data.filename,{k:v for k,v in data.mapping.items() if k in ('date','description','amount') and v},config.match_window_days,user_id=user.id)
-    for tid in created:enqueue(db,'ledger_classify',{'transaction_id':tid,'user_id':user.id},queue='ledger',priority=40)
+    batch,results,created,errors=import_statement(db,data.account_id,data.csv_text,data.filename,{k:v for k,v in data.mapping.items() if k in ('date','description','amount') and v},config.match_window_days,space_id=space.space_id)
+    for tid in created:enqueue(db,'ledger_classify',{'transaction_id':tid,'user_id':space.user_id},queue='ledger',priority=40)
     db.commit()
     return {'import':json_value(public(batch)),'results':results,'errors':errors}
 
 
 @router.get('/imports')
-def statement_imports(user=Depends(current_user),db=Depends(get_db)):
-    return json_value([public(x) for x in db.scalars(select(StatementImport).where(StatementImport.user_id==user.id).order_by(StatementImport.created_at.desc()).limit(50))])
+def statement_imports(space=Depends(current_space),db=Depends(get_db)):
+    return json_value([public(x) for x in db.scalars(select(StatementImport).where(StatementImport.space_id==space.space_id).order_by(StatementImport.created_at.desc()).limit(50))])
 
 
 @router.get('/imports/{iid}')
-def statement_import_detail(iid:str,user=Depends(current_user),db=Depends(get_db)):
-    batch=owned(db,StatementImport,iid,user,'找不到匯入紀錄')
+def statement_import_detail(iid:str,space=Depends(current_space),db=Depends(get_db)):
+    batch=owned(db,StatementImport,iid,space,'找不到匯入紀錄')
     return json_value({'import':public(batch),'lines':[public(x) for x in db.scalars(select(StatementLine).where(StatementLine.import_id==iid).order_by(StatementLine.occurred_on))]})
 
 
@@ -391,7 +393,7 @@ def settings_put(data:ledger_settings.LedgerSettings,admin=Depends(require_admin
 @router.get('/embedding/status')
 def embedding_status(user=Depends(current_user),db=Depends(get_db)):
     from ..market.models import DocumentChunk
-    memory=dict(db.execute(select(MerchantMemory.embedding.is_not(None),func.count()).where(MerchantMemory.user_id==user.id).group_by(MerchantMemory.embedding.is_not(None))).all())
+    memory=dict(db.execute(select(MerchantMemory.embedding.is_not(None),func.count()).where(MerchantMemory.space_id==user.id).group_by(MerchantMemory.embedding.is_not(None))).all())
     chunks=dict(db.execute(select(DocumentChunk.embedding.is_not(None),func.count()).group_by(DocumentChunk.embedding.is_not(None))).all())
     return {**embeddings.probe(),'memory':{'embedded':memory.get(True,0),'missing':memory.get(False,0)},'document_chunks':{'embedded':chunks.get(True,0),'missing':chunks.get(False,0)}}
 
@@ -405,21 +407,21 @@ def embedding_rebuild(admin=Depends(require_admin),db=Depends(get_db)):
 
 
 @router.get('/memory')
-def memory(q:str='',limit:int=Query(200,ge=1,le=1000),user=Depends(current_user),db=Depends(get_db)):
-    cats=category_map(db,user.id)
-    query=select(MerchantMemory).where(MerchantMemory.user_id==user.id).order_by(MerchantMemory.hits.desc(),MerchantMemory.updated_at.desc()).limit(limit)
+def memory(q:str='',limit:int=Query(200,ge=1,le=1000),space=Depends(current_space),db=Depends(get_db)):
+    cats=category_map(db,space.space_id)
+    query=select(MerchantMemory).where(MerchantMemory.space_id==space.space_id).order_by(MerchantMemory.hits.desc(),MerchantMemory.updated_at.desc()).limit(limit)
     if q:query=query.where(MerchantMemory.merchant_norm.ilike('%'+q.lower()+'%'))
     return [{**json_value({k:v for k,v in public(x).items() if k!='embedding'}),'embedded':x.embedding is not None,'category_name':cats.get(x.category_id,{}).get('name')} for x in db.scalars(query)]
 
 
 @router.delete('/memory/{mid}')
-def memory_delete(mid:str,user=Depends(current_user),db=Depends(get_db)):
-    row=owned(db,MerchantMemory,mid,user,'找不到商家記憶')
+def memory_delete(mid:str,space=Depends(current_space),db=Depends(get_db)):
+    row=owned(db,MerchantMemory,mid,space,'找不到商家記憶')
     db.delete(row);db.commit();return {'id':mid,'deleted':True}
 
 
 @router.post('/classify-pending',status_code=202)
-def classify_pending(user=Depends(current_user),db=Depends(get_db)):
-    ids=[x for x in db.scalars(select(LedgerTransaction.id).where(LedgerTransaction.user_id==user.id,LedgerTransaction.status=='pending').limit(500))]
-    for tid in ids:enqueue(db,'ledger_classify',{'transaction_id':tid,'user_id':user.id},queue='ledger',priority=40)
+def classify_pending(space=Depends(current_space),db=Depends(get_db)):
+    ids=[x for x in db.scalars(select(LedgerTransaction.id).where(LedgerTransaction.space_id==space.space_id,LedgerTransaction.status=='pending').limit(500))]
+    for tid in ids:enqueue(db,'ledger_classify',{'transaction_id':tid,'user_id':space.user_id},queue='ledger',priority=40)
     db.commit();return {'queued':len(ids)}

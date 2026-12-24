@@ -46,12 +46,12 @@ def parse_day(value,default):
 
 # ---------- Accounts and net worth ----------
 
-def account_balances(db,as_of=None,*,user_id):
+def account_balances(db,as_of=None,*,space_id):
     as_of=as_of or today();cutoff=datetime.combine(as_of,time.max,TZ)
     T=LedgerTransaction
     def sums(column,account):
         """Totals per direction in the account's own currency, plus how many rows had no exchange rate."""
-        q=select(T.direction).where(T.user_id==user_id,column==account.id,T.occurred_at<=cutoff)
+        q=select(T.direction).where(T.space_id==space_id,column==account.id,T.occurred_at<=cutoff)
         if account.opening_date:q=q.where(T.occurred_at>=datetime.combine(account.opening_date,time.min,TZ))
         same=q.add_columns(func.coalesce(func.sum(T.amount),0)).where(T.currency==account.currency).group_by(T.direction)
         total={k:Decimal(v) for k,v in db.execute(same)};missing=0
@@ -61,7 +61,7 @@ def account_balances(db,as_of=None,*,user_id):
             else:total[tx.direction]=total.get(tx.direction,D0)+value
         return total,missing
     rows=[]
-    for a in db.scalars(select(LedgerAccount).where(LedgerAccount.user_id==user_id).order_by(LedgerAccount.archived,LedgerAccount.kind,LedgerAccount.name)):
+    for a in db.scalars(select(LedgerAccount).where(LedgerAccount.space_id==space_id).order_by(LedgerAccount.archived,LedgerAccount.kind,LedgerAccount.name)):
         (own,lost_own),(incoming,lost_in)=sums(T.account_id,a),sums(T.counter_account_id,a)
         expense,income,transfer_out,transfer_in=own.get('expense',D0),own.get('income',D0),own.get('transfer',D0),incoming.get('transfer',D0)
         if a.kind=='credit_card':
@@ -81,9 +81,9 @@ def last_close(db,instrument_id,on_or_before=None):
     return {'close':float(bar.close),'date':bar.date.isoformat(),'source':bar.source} if bar else None
 
 
-def holdings_value(db,as_of=None,*,user_id):
+def holdings_value(db,as_of=None,*,space_id):
     out=[]
-    for h in db.scalars(select(Holding).where(Holding.user_id==user_id,Holding.quantity>0)):
+    for h in db.scalars(select(Holding).where(Holding.space_id==space_id,Holding.quantity>0)):
         inst=db.get(Instrument,h.instrument_id)
         bar=last_close(db,h.instrument_id,as_of);bars=[bar] if bar else []
         price=Decimal(str(bars[-1]['close'])) if bars else None
@@ -95,10 +95,10 @@ def holdings_value(db,as_of=None,*,user_id):
     return out
 
 
-def net_worth(db,as_of=None,*,user_id):
+def net_worth(db,as_of=None,*,space_id):
     as_of=as_of or today()
-    balances=[x for x in account_balances(db,as_of,user_id=user_id) if not x['archived']]
-    holdings=holdings_value(db,as_of,user_id=user_id)
+    balances=[x for x in account_balances(db,as_of,space_id=space_id) if not x['archived']]
+    holdings=holdings_value(db,as_of,space_id=space_id)
     known=[x for x in balances if x['balance_twd'] is not None]
     cash=sum(Decimal(str(x['balance_twd'])) for x in known if x['kind'] in ('bank','cash','securities'))
     liabilities=sum(Decimal(str(x['balance_twd'])) for x in known if x['kind']=='credit_card')
@@ -111,20 +111,20 @@ def net_worth(db,as_of=None,*,user_id):
             'note':'淨值以新台幣計：現金與證券戶現金＋實盤持股市值－信用卡未繳餘額；外幣依台銀牌告中價換算，缺匯率的金額不計入並另外列出。模擬帳戶不計入。'}
 
 
-def save_snapshot(db,day=None,*,user_id):
-    day=day or today();value=net_worth(db,day,user_id=user_id)
-    row=db.scalar(select(NetWorthSnapshot).where(NetWorthSnapshot.user_id==user_id,NetWorthSnapshot.day==day))
-    if not row:row=NetWorthSnapshot(user_id=user_id,day=day);db.add(row)
+def save_snapshot(db,day=None,*,space_id):
+    day=day or today();value=net_worth(db,day,space_id=space_id)
+    row=db.scalar(select(NetWorthSnapshot).where(NetWorthSnapshot.space_id==space_id,NetWorthSnapshot.day==day))
+    if not row:row=NetWorthSnapshot(space_id=space_id,day=day);db.add(row)
     row.cash,row.securities,row.liabilities,row.net_worth=(Decimal(str(value[k])) for k in ('cash','securities','liabilities','net_worth'))
     row.detail={'accounts':[{k:x[k] for k in ('id','name','kind','currency','balance','balance_twd')} for x in value['accounts']],'holdings':[{k:x[k] for k in ('code','quantity','price','market_value')} for x in value['holdings']]}
     row.created_at=now();db.flush()
     return value
 
 
-def net_worth_series(db,days=180,*,user_id):
+def net_worth_series(db,days=180,*,space_id):
     start=today()-timedelta(days=days)
-    rows=[{'date':x.day.isoformat(),'cash':money(x.cash),'securities':money(x.securities),'liabilities':money(x.liabilities),'net_worth':money(x.net_worth)} for x in db.scalars(select(NetWorthSnapshot).where(NetWorthSnapshot.user_id==user_id,NetWorthSnapshot.day>=start).order_by(NetWorthSnapshot.day))]
-    live=net_worth(db,None,user_id=user_id)
+    rows=[{'date':x.day.isoformat(),'cash':money(x.cash),'securities':money(x.securities),'liabilities':money(x.liabilities),'net_worth':money(x.net_worth)} for x in db.scalars(select(NetWorthSnapshot).where(NetWorthSnapshot.space_id==space_id,NetWorthSnapshot.day>=start).order_by(NetWorthSnapshot.day))]
+    live=net_worth(db,None,space_id=space_id)
     point={'date':live['as_of'],**{k:live[k] for k in ('cash','securities','liabilities','net_worth')}}
     if rows and rows[-1]['date']==point['date']:rows[-1]=point
     else:rows.append(point)
@@ -144,16 +144,16 @@ def paper_portfolio(db,user_id):
 
 # ---------- Spending ----------
 
-def category_tree(db,user_id):
-    rows=list(db.scalars(select(Category).where(Category.user_id==user_id)))
+def category_tree(db,space_id):
+    rows=list(db.scalars(select(Category).where(Category.space_id==space_id)))
     by_id={x.id:x for x in rows}
     return by_id,{x.id:(by_id[x.parent_id].name+'／' if x.parent_id in by_id else '')+x.name for x in rows}
 
 
-def resolve_category(db,name_or_id,*,user_id):
+def resolve_category(db,name_or_id,*,space_id):
     """Accept an id, a leaf name (外食) or a path (餐飲／外食); returns the id plus children."""
     if not name_or_id:return []
-    by_id,paths=category_tree(db,user_id)
+    by_id,paths=category_tree(db,space_id)
     text=str(name_or_id).strip().replace('/','／')
     match=[c for c in by_id.values() if c.id==text or c.name==text or paths[c.id]==text]
     if not match:match=[c for c in by_id.values() if text in paths[c.id]]
@@ -162,28 +162,28 @@ def resolve_category(db,name_or_id,*,user_id):
     return sorted(ids)
 
 
-def unconverted_count(db,start,end,*,user_id):
+def unconverted_count(db,start,end,*,space_id):
     """Foreign-currency rows still without a rate; they are missing from every spending total."""
     lo,hi=bounds(start,end);T=LedgerTransaction
-    return db.scalar(select(func.count()).select_from(T).where(T.user_id==user_id,T.occurred_at>=lo,T.occurred_at<=hi,T.currency!=fx.BASE,T.amount_twd.is_(None)))
+    return db.scalar(select(func.count()).select_from(T).where(T.space_id==space_id,T.occurred_at>=lo,T.occurred_at<=hi,T.currency!=fx.BASE,T.amount_twd.is_(None)))
 
 
-def spending_summary(db,start=None,end=None,group_by='category',category=None,direction='expense',*,user_id):
+def spending_summary(db,start=None,end=None,group_by='category',category=None,direction='expense',*,space_id):
     end=parse_day(end,today());start=parse_day(start,end.replace(day=1))
     if start>end:raise ValueError('起始日不可晚於結束日')
     if (end-start).days>1100:raise ValueError('查詢區間最多三年')
     lo,hi=bounds(start,end);T=LedgerTransaction;amount=func.coalesce(func.sum(fx.twd()),0)
-    base=and_(T.user_id==user_id,T.direction==direction,T.occurred_at>=lo,T.occurred_at<=hi)
+    base=and_(T.space_id==space_id,T.direction==direction,T.occurred_at>=lo,T.occurred_at<=hi)
     if category:
-        ids=resolve_category(db,category,user_id=user_id)
+        ids=resolve_category(db,category,space_id=space_id)
         if not ids:raise ValueError(f'找不到分類：{category}')
         base=and_(base,T.category_id.in_(ids))
-    _,paths=category_tree(db,user_id)
+    _,paths=category_tree(db,space_id)
     if group_by=='category':
         rows=db.execute(select(T.category_id,amount,func.count()).where(base).group_by(T.category_id).order_by(amount.desc())).all()
         return [{'category_id':cid,'category':paths.get(cid,'未分類'),'amount':money(total),'count':n} for cid,total,n in rows]
     if group_by=='parent':
-        by_id,_=category_tree(db,user_id);acc={}
+        by_id,_=category_tree(db,space_id);acc={}
         for cid,total,n in db.execute(select(T.category_id,amount,func.count()).where(base).group_by(T.category_id)).all():
             c=by_id.get(cid);key=(by_id[c.parent_id].name if c and c.parent_id in by_id else c.name if c else '未分類')
             a=acc.setdefault(key,[D0,0]);a[0]+=Decimal(total);a[1]+=n
@@ -198,16 +198,16 @@ def spending_summary(db,start=None,end=None,group_by='category',category=None,di
     raise ValueError('group_by 只支援 category、parent、merchant、day、month')
 
 
-def spending_total(db,start=None,end=None,category=None,*,user_id):
-    rows=spending_summary(db,start,end,'category',category,user_id=user_id)
+def spending_total(db,start=None,end=None,category=None,*,space_id):
+    rows=spending_summary(db,start,end,'category',category,space_id=space_id)
     end=parse_day(end,today());start=parse_day(start,end.replace(day=1))
     return {'start':start.isoformat(),'end':end.isoformat(),'category':category,'amount':money(sum(Decimal(str(x['amount'])) for x in rows)),'count':sum(x['count'] for x in rows),'by_category':rows}
 
 
-def budget_status(db,month=None,*,user_id):
+def budget_status(db,month=None,*,space_id):
     start,end=month_range(month);lo,hi=bounds(start,end);T=LedgerTransaction
-    by_id,paths=category_tree(db,user_id)
-    spent=dict(db.execute(select(T.category_id,func.coalesce(func.sum(fx.twd()),0)).where(T.user_id==user_id,T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi).group_by(T.category_id)).all())
+    by_id,paths=category_tree(db,space_id)
+    spent=dict(db.execute(select(T.category_id,func.coalesce(func.sum(fx.twd()),0)).where(T.space_id==space_id,T.direction=='expense',T.occurred_at>=lo,T.occurred_at<=hi).group_by(T.category_id)).all())
     elapsed=min((today()-start).days+1,(end-start).days+1) if start<=today() else 0
     days=(end-start).days+1
     out=[]
@@ -221,14 +221,14 @@ def budget_status(db,month=None,*,user_id):
     return out
 
 
-def list_transactions(db,start=None,end=None,category=None,merchant=None,status=None,limit=50,*,user_id):
+def list_transactions(db,start=None,end=None,category=None,merchant=None,status=None,limit=50,*,space_id):
     end=parse_day(end,today());start=parse_day(start,end-timedelta(days=30))
     lo,hi=bounds(start,end);T=LedgerTransaction
-    q=select(T).where(T.user_id==user_id,T.occurred_at>=lo,T.occurred_at<=hi)
-    if category:q=q.where(T.category_id.in_(resolve_category(db,category,user_id=user_id) or ['-']))
+    q=select(T).where(T.space_id==space_id,T.occurred_at>=lo,T.occurred_at<=hi)
+    if category:q=q.where(T.category_id.in_(resolve_category(db,category,space_id=space_id) or ['-']))
     if merchant:q=q.where(or_(T.merchant_raw.ilike('%'+merchant+'%'),T.merchant_norm.ilike('%'+merchant.lower()+'%')))
     if status:q=q.where(T.status==status)
-    _,paths=category_tree(db,user_id)
+    _,paths=category_tree(db,space_id)
     return [{'id':x.id,'time':x.occurred_at.astimezone(TZ).strftime('%Y-%m-%d %H:%M'),'merchant':x.merchant_raw,'amount':money(x.amount),'currency':x.currency,'amount_twd':money(x.amount) if x.currency==fx.BASE else money(x.amount_twd) if x.amount_twd is not None else None,'direction':x.direction,'category':paths.get(x.category_id),'status':x.status,'source':x.source}
             for x in db.scalars(q.order_by(T.occurred_at.desc()).limit(max(1,min(int(limit),500))))]
 
@@ -273,13 +273,13 @@ def affordability(db,amount,symbol,include_fee=True):
             'assumptions':'以最近收盤價、手續費 0.1425%（最低 20 元）估算，未含折扣；買進無證交稅。非投資建議。'}
 
 
-def what_if_cut(db,category,cut_pct=20,months=3,symbol='0050',*,user_id):
+def what_if_cut(db,category,cut_pct=20,months=3,symbol='0050',*,space_id):
     """'If I cut 外食 by 20%, how many 0050 shares could the saving buy each month?'"""
     months=max(1,min(int(months),24));cut=Decimal(str(cut_pct))/100
     if not 0<cut<=1:raise ValueError('刪減比例需介於 1% 到 100%')
     end=today().replace(day=1)-timedelta(days=1);start=end.replace(day=1)
     for _ in range(months-1):start=(start-timedelta(days=1)).replace(day=1)
-    total=spending_total(db,start,end,category,user_id=user_id)
+    total=spending_total(db,start,end,category,space_id=space_id)
     monthly=Decimal(str(total['amount']))/months;saving=(monthly*cut).quantize(Decimal('0.01'))
     result={'category':category,'period':{'start':start.isoformat(),'end':end.isoformat(),'months':months},'total':total['amount'],'monthly_average':money(monthly),'cut_pct':float(cut_pct),'monthly_saving':money(saving)}
     if saving>0:result['affordability']=affordability(db,saving,symbol)
@@ -287,5 +287,5 @@ def what_if_cut(db,category,cut_pct=20,months=3,symbol='0050',*,user_id):
     return result
 
 
-def portfolio(db,user_id):
-    return {'holdings':holdings_value(db,None,user_id=user_id),'paper_accounts':paper_portfolio(db,user_id)}
+def portfolio(db,*,space_id,user_id):
+    return {'holdings':holdings_value(db,None,space_id=space_id),'paper_accounts':paper_portfolio(db,user_id)}

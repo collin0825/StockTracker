@@ -46,8 +46,8 @@ def phone(db,tg,monkeypatch):return Phone(monkeypatch,db)  # noqa: F811
 
 
 def booked(db,user_id='owner'):
-    db.expire_all();return db.query(LedgerTransaction).filter_by(user_id=user_id).order_by(LedgerTransaction.created_at).all()
-def category(db,name,user_id='owner'):return db.query(Category).filter_by(user_id=user_id,name=name).one()
+    db.expire_all();return db.query(LedgerTransaction).filter_by(space_id=user_id).order_by(LedgerTransaction.created_at).all()
+def category(db,name,user_id='owner'):return db.query(Category).filter_by(space_id=user_id,name=name).one()
 def classify(db):
     while worker.run_one('ledger'):pass
     db.expire_all()
@@ -90,7 +90,7 @@ def test_unclear_messages_are_asked_not_recorded(db,phone):
 
 
 def test_accounts_dates_income_currency_and_several_lines(db,phone):
-    db.add(LedgerAccount(user_id='owner',name='現金',kind='cash'));db.commit()
+    db.add(LedgerAccount(space_id='owner',name='現金',kind='cash'));db.commit()
     phone.send('昨天 計程車 250 現金\n+50000 薪水\n拉麵 1200日圓');cab,pay,ramen=booked(db)
     assert cab.account_id and (now()-cab.occurred_at)>timedelta(hours=11) and (pay.direction,pay.amount)==('income',50000) and (ramen.currency,ramen.amount,ramen.amount_twd)==('JPY',1200,None)
     assert '現金' in phone.messages[min(phone.messages)][0] and '已記收入 50,000 元' in str(phone.messages) and 'JPY 1,200' in phone.last
@@ -99,7 +99,7 @@ def test_accounts_dates_income_currency_and_several_lines(db,phone):
 
 
 def test_apple_pay_already_has_it(db,phone):
-    ingest(db,{'amount':'120','merchant':'全家便利商店'},user_id='owner',enqueue_job=False);db.commit()
+    ingest(db,{'amount':'120','merchant':'全家便利商店'},space_id='owner',user_id='owner',enqueue_job=False);db.commit()
     assert '可能重複' in phone.send('午餐 120') and 'Apple Pay「全家便利商店」' in phone.last and '可能重複' not in phone.send('午餐 121')
     imported=booked(db)[0];phone.messages={1:('x',{'inline_keyboard':[[{'text':'復原','callback_data':'u:'+chat.short(imported.id)}]]})}
     assert '到網站處理' in phone.press('復原') and len(booked(db))==3  # only what was typed here can be taken back here
@@ -109,7 +109,7 @@ def test_only_the_connected_person_in_private(db,phone):
     assert not phone.send('午餐 120',sender=666) and not phone.send('午餐 120',kind='group') and not booked(db)
     phone.send('午餐 120');number=max(phone.messages);before=phone.messages[number]
     phone.press('復原',sender=666);assert phone.messages[number]==before and len(booked(db))==1
-    other=make_user(db,'rita');ingest(db,{'amount':'50','merchant':'祕密'},user_id=other.id,enqueue_job=False);db.commit();theirs=booked(db,other.id)[0]
+    other=make_user(db,'rita');ingest(db,{'amount':'50','merchant':'祕密'},space_id=other.id,user_id=other.id,enqueue_job=False);db.commit();theirs=booked(db,other.id)[0]
     for kind in 'cuvd':
         phone.messages[number]=('x',{'inline_keyboard':[[{'text':'go','callback_data':f'{kind}:{chat.short(theirs.id)}'}]]});assert '不在帳上' in phone.press('go',number)
     phone.messages[number]=('x',{'inline_keyboard':[[{'text':'go','callback_data':f's:{chat.short(booked(db)[0].id)}:{chat.short(category(db,"外食",other.id).id)}'}]]});phone.press('go',number)
@@ -120,7 +120,7 @@ def test_only_the_connected_person_in_private(db,phone):
 
 def test_look_ups_and_hidden_balances(db,phone):
     assert '還沒有支出' in phone.send('/today') and '還沒有設定預算' in phone.send('預算') and '還沒有報告' in phone.send('/report') and '沒有這個指令' in phone.send('/drop')
-    food=category(db,'外食');food.monthly_budget=1000;db.add(LedgerAccount(user_id='owner',name='活存',kind='bank',opening_balance=98765));db.add(Report(user_id='owner',title='盤後',content='大盤\n'*1200));db.commit()
+    food=category(db,'外食');food.monthly_budget=1000;db.add(LedgerAccount(space_id='owner',name='活存',kind='bank',opening_balance=98765));db.add(Report(user_id='owner',title='盤後',content='大盤\n'*1200));db.commit()
     phone.send('午餐 1200');phone.press('選分類');assert '餐飲／外食本月 1,200／1,000 元，已超支' in phone.press('外食')
     assert '今天支出 1,200 元，共 1 筆' in phone.send('今天') and '餐飲 1,200 元' in phone.send('/month') and '超支 200 元' in phone.send('/budget') and '午餐 1,200 元｜餐飲／外食' in phone.send('/recent')
     count=len(phone.messages);phone.send('報告');assert len(phone.messages)==count+2

@@ -37,7 +37,7 @@ def handle(db,job):
         row=db.get(AdvisorQuestion,p['question_id'])
         if not row:raise ValueError('問題不存在')
         try:
-            result=ask(db,row.question,ledger_settings.route_dict(ledger_settings.load(db).advisor_route),user_id=row.user_id)
+            result=ask(db,row.question,ledger_settings.route_dict(ledger_settings.load(db).advisor_route),space_id=p.get('space_id') or row.user_id,user_id=row.user_id)
             row.plan=result['plan'];row.results=result['results'];row.answer=result['answer'];row.status='answered'
             return {'question_id':row.id,'status':'answered'}
         except ValueError as exc:
@@ -51,11 +51,11 @@ def handle(db,job):
 
 
 def snapshot_all(db):
-    """Daily net-worth snapshot for every active account."""
+    """Daily net-worth snapshot of every active person's own space."""
     from .wealth.queries import save_snapshot
     from ..core.models import User
     done=0
-    for uid in list(db.scalars(select(User.id).where(User.active.is_(True)))):save_snapshot(db,user_id=uid);done+=1
+    for uid in list(db.scalars(select(User.id).where(User.active.is_(True)))):save_snapshot(db,space_id=uid);done+=1
     return {'snapshots':done}  # a count only: job results are visible to administrators
 
 
@@ -75,7 +75,7 @@ def budget_alert(db,user_id):
     state=db.get(AppSetting,state_key)
     sent=set((state.value if state else {}).get(month,[]))
     lines=[];keys=[]
-    for row in budget_status(db,month,user_id=user_id):
+    for row in budget_status(db,month,space_id=user_id):
         if row['ratio'] is None:continue
         level=max((x for x in config.budget_alert_levels if row['ratio']>=x),default=None)
         if level is None:continue

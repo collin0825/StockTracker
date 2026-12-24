@@ -66,7 +66,7 @@ class Refused(ValueError):"""The text is an answer for the person."""
 class Chat:
     """One incoming message or button press of one person."""
     def __init__(self,user_id,token,update):
-        self.user_id=user_id;self.token=token;self.update=update;self.query=update.get('callback_query')
+        self.user_id=self.space_id=user_id;self.token=token;self.update=update;self.query=update.get('callback_query')
         self.message=(self.query or update).get('message') or {};self.chat_id=str(self.message['chat']['id'])
 
     # ---------- talking ----------
@@ -128,13 +128,13 @@ class Chat:
         else:self.book(entries[0],ref,sent)
 
     def entries(self,db,line,sent):
-        names=[n for a in db.scalars(select(LedgerAccount).where(LedgerAccount.user_id==self.user_id,LedgerAccount.archived.is_(False))) for n in (a.name,*(a.card_aliases or []))]
+        names=[n for a in db.scalars(select(LedgerAccount).where(LedgerAccount.space_id==self.space_id,LedgerAccount.archived.is_(False))) for n in (a.name,*(a.card_aliases or []))]
         return quick_entry.parse(line,sent.date(),names)
 
     def follows(self,db,entry,instrument):
         """`台積電 1000` may be meant as a share when they follow it and never bought anything there."""
         if entry.item.upper()==instrument.code:return True
-        known=db.scalar(select(MerchantMemory.id).where(MerchantMemory.user_id==self.user_id,MerchantMemory.merchant_norm==normalize_merchant(entry.item)))
+        known=db.scalar(select(MerchantMemory.id).where(MerchantMemory.space_id==self.space_id,MerchantMemory.merchant_norm==normalize_merchant(entry.item)))
         return not known and bool(db.scalar(select(WatchItem.instrument_id).where(WatchItem.user_id==self.user_id,WatchItem.instrument_id==instrument.id)))
 
     def question(self,entries,stocks,ref):
@@ -155,7 +155,7 @@ class Chat:
         with transaction() as db:
             user=self.person(db,'ledger:write')
             payload={**self.target(user),'amount':entry.amount,'currency':entry.currency,'merchant':entry.item or NO_ITEM,'direction':entry.direction,'card':entry.card,'occurred_at':min(occurred,now().astimezone(TZ)),'client_id':client_id}
-            user_id=payload.pop('user_id');tx,duplicate=ingest(db,payload,source='telegram',user_id=user_id,enqueue_job=False,repeat=again)
+            space_id=payload.pop('space_id');tx,duplicate=ingest(db,payload,source='telegram',space_id=space_id,user_id=user.id,enqueue_job=False,repeat=again)
             if duplicate and tx.client_ref!=client_id:
                 keep(db,self.user_id,ref,self.text,sent)
                 answer=(f'剛剛已經記過「{tx.merchant_raw}」{amount_text(tx.amount,tx.currency)}，這次沒有再記。',[[button('是另一筆，再記一次',f'a:{ref}:{self.choice}')]]);tx_id=None
@@ -164,7 +164,7 @@ class Chat:
                 from .modules.ledger.classify import classify_known
                 if not entry.item:tx.merchant_norm='';tx.status='needs_review';tx.classify_source='review'   # nothing to learn from or to guess with
                 elif tx.status=='pending':classify_known(db,tx)
-                if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,user_id)
+                if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,user.id)
                 db.flush();answer=confirmation(db,tx) if entry.item else picker(db,tx);tx_id=tx.id
         number=tell(*answer)
         if not tx_id:return
@@ -174,14 +174,14 @@ class Chat:
             tx.raw_payload={**(tx.raw_payload or {}),'telegram_message':number}
             if tx.status=='pending':
                 from .workflows import enqueue
-                enqueue(db,'ledger_classify',{'transaction_id':tx.id,'user_id':tx.user_id},queue='ledger',priority=10)
+                enqueue(db,'ledger_classify',{'transaction_id':tx.id,'user_id':self.user_id},queue='ledger',priority=10)
 
     choice,text=0,''
 
     @staticmethod
     def target(user):
         """Whose ledger an entry goes to. The only place that decides it (shared ledgers later)."""
-        return {'user_id':user.id}
+        return {'space_id':user.id}
 
     # ---------- buttons ----------
     def press(self,data):
@@ -198,7 +198,7 @@ class Chat:
             self.person(db,'ledger:write');parts=rest.split(':')
             try:ids=[full(x) for x in parts]
             except ValueError:return
-            tx=db.scalar(select(LedgerTransaction).where(LedgerTransaction.id==ids[0],LedgerTransaction.user_id==self.user_id).with_for_update())
+            tx=db.scalar(select(LedgerTransaction).where(LedgerTransaction.id==ids[0],LedgerTransaction.space_id==self.space_id).with_for_update())
             if not tx:answer=('這筆已經不在帳上了。',None)
             elif kind=='u':answer=self.undo(db,tx)
             elif kind=='c':answer=picker(db,tx)
@@ -208,7 +208,7 @@ class Chat:
                 if kind=='s':
                     from .modules.ledger.classify import correct
                     category=db.get(Category,ids[1]) if len(ids)>1 else None
-                    if not category or category.user_id!=self.user_id:raise Refused('找不到這個分類。')
+                    if not category or category.space_id!=self.space_id:raise Refused('找不到這個分類。')
                     if correct(db,tx,category.id,True).get('embedding_pending'):embed_soon(db)
                     db.flush()
                 answer=confirmation(db,tx)
@@ -230,7 +230,7 @@ class Chat:
         with transaction() as db:
             self.person(db,'wealth:read' if name in ('budget','assets') else 'ledger:read')
             if name=='assets' and not configuration(db,self.user_id)['show_balances']:raise Refused('為了隱私，總資產和帳戶餘額預設不在 Telegram 顯示。\n\n可以到網站的「我的 Telegram」開啟。')
-            text=view(db,self.user_id)
+            text=view(db,self.space_id)
         self.say(text)
 
     def quote(self,symbol,hint=False):
@@ -254,7 +254,7 @@ class Chat:
 
 def confirmation(db,tx):
     """(text, buttons) for a recorded transaction, as it is now."""
-    names=category_map(db,tx.user_id);local=tx.occurred_at.astimezone(TZ);account=db.get(LedgerAccount,tx.account_id) if tx.account_id else None
+    names=category_map(db,tx.space_id);local=tx.occurred_at.astimezone(TZ);account=db.get(LedgerAccount,tx.account_id) if tx.account_id else None
     suggested=(tx.classify_detail or {}).get('suggested_category_id') if tx.status=='needs_review' else None
     category=names[tx.category_id]['name'] if tx.category_id in names else '分類中…' if tx.status=='pending' else '還沒有分類'
     lines=[f'已記{"收入" if tx.direction=="income" else "支出"} {amount_text(tx.amount,tx.currency)}',f'{tx.merchant_raw}｜{category}',local.strftime('%m/%d %H:%M')+(f'｜{account.name}' if account else '')]
@@ -269,7 +269,7 @@ def confirmation(db,tx):
 
 def picker(db,tx):
     from .modules.ledger.classify import category_paths
-    key=short(tx.id);choices=[c for c in category_paths(db,tx.user_id) if c['kind']==tx.direction][:90];leaf=[c['name'].split('／')[-1] for c in choices]
+    key=short(tx.id);choices=[c for c in category_paths(db,tx.space_id) if c['kind']==tx.direction][:90];leaf=[c['name'].split('／')[-1] for c in choices]
     buttons=[button(leaf[i] if leaf.count(leaf[i])==1 else c['name'],f's:{key}:{short(c["id"])}') for i,c in enumerate(choices)]
     return f'「{tx.merchant_raw}」{amount_text(tx.amount,tx.currency)} 是哪一類？'+('\n之後同樣的品項會自動用這個分類。' if tx.merchant_norm else ''),rows(buttons,3)+[[button('改成支出' if tx.direction=='income' else '改成收入','d:'+key),button('返回','v:'+key)]]
 
@@ -277,7 +277,7 @@ def picker(db,tx):
 def budget_line(db,tx):
     category=db.get(Category,tx.category_id) if tx.category_id and tx.direction=='expense' else None
     if not category:return []
-    status={b['category_id']:b for b in queries.budget_status(db,tx.occurred_at.astimezone(TZ).strftime('%Y-%m'),user_id=tx.user_id)}
+    status={b['category_id']:b for b in queries.budget_status(db,tx.occurred_at.astimezone(TZ).strftime('%Y-%m'),space_id=tx.space_id)}
     b=status.get(category.id) or status.get(category.parent_id)
     return [f'{b["category"]}本月 {b["spent"]:,.0f}／{b["budget"]:,.0f} 元'+('，已超支' if b['remaining']<0 else '')] if b and b['budget'] else []
 
@@ -285,40 +285,40 @@ def budget_line(db,tx):
 def recorded_elsewhere(db,tx):
     """The same amount on the same day, already recorded by Apple Pay or a statement."""
     T=LedgerTransaction;lo,hi=queries.bounds(*[tx.occurred_at.astimezone(TZ).date()]*2)
-    return db.scalar(select(T).where(T.user_id==tx.user_id,T.id!=tx.id,T.source.in_(list(SOURCES)),T.amount==tx.amount,T.currency==tx.currency,T.direction==tx.direction,T.occurred_at>=lo,T.occurred_at<=hi).order_by(T.occurred_at.desc()).limit(1))
+    return db.scalar(select(T).where(T.space_id==tx.space_id,T.id!=tx.id,T.source.in_(list(SOURCES)),T.amount==tx.amount,T.currency==tx.currency,T.direction==tx.direction,T.occurred_at>=lo,T.occurred_at<=hi).order_by(T.occurred_at.desc()).limit(1))
 
 
-def left_out(db,start,end,user_id):
-    n=queries.unconverted_count(db,start,end,user_id=user_id);return [f'另有 {n} 筆外幣還沒有匯率，未計入。'] if n else []
+def left_out(db,start,end,space_id):
+    n=queries.unconverted_count(db,start,end,space_id=space_id);return [f'另有 {n} 筆外幣還沒有匯率，未計入。'] if n else []
 
 
-def today_view(db,user_id):
-    day=queries.today();total=queries.spending_total(db,day,day,user_id=user_id)
+def today_view(db,space_id):
+    day=queries.today();total=queries.spending_total(db,day,day,space_id=space_id)
     if not total['count']:return '今天還沒有支出。'
-    return '\n'.join([f'今天支出 {amount_text(total["amount"])}，共 {total["count"]} 筆']+[f'・{c["category"]} {amount_text(c["amount"])}' for c in total['by_category'][:8]]+left_out(db,day,day,user_id))
+    return '\n'.join([f'今天支出 {amount_text(total["amount"])}，共 {total["count"]} 筆']+[f'・{c["category"]} {amount_text(c["amount"])}' for c in total['by_category'][:8]]+left_out(db,day,day,space_id))
 
 
-def month_view(db,user_id):
-    start,end=queries.month_range();total=queries.spending_total(db,start,end,user_id=user_id);income=queries.spending_summary(db,start,end,'category',direction='income',user_id=user_id)
-    lines=[f'{start.month} 月支出 {amount_text(total["amount"])}，共 {total["count"]} 筆']+[f'・{c["category"]} {amount_text(c["amount"])}' for c in queries.spending_summary(db,start,end,'parent',user_id=user_id)[:8]]
+def month_view(db,space_id):
+    start,end=queries.month_range();total=queries.spending_total(db,start,end,space_id=space_id);income=queries.spending_summary(db,start,end,'category',direction='income',space_id=space_id)
+    lines=[f'{start.month} 月支出 {amount_text(total["amount"])}，共 {total["count"]} 筆']+[f'・{c["category"]} {amount_text(c["amount"])}' for c in queries.spending_summary(db,start,end,'parent',space_id=space_id)[:8]]
     if income:lines.append(f'收入 {amount_text(sum(c["amount"] for c in income))}')
-    return '\n'.join(lines+left_out(db,start,end,user_id))
+    return '\n'.join(lines+left_out(db,start,end,space_id))
 
 
-def budget_view(db,user_id):
-    found=[b for b in queries.budget_status(db,user_id=user_id) if b['budget']]
+def budget_view(db,space_id):
+    found=[b for b in queries.budget_status(db,space_id=space_id) if b['budget']]
     if not found:return '還沒有設定預算。可以到網站的「記帳設定」設定每個分類的每月預算。'
     return '\n'.join(['本月預算']+[f'・{b["category"]} 還剩 {amount_text(b["remaining"])}（{b["spent"]:,.0f}／{b["budget"]:,.0f}）' if b['remaining']>=0 else f'・{b["category"]} 超支 {amount_text(-b["remaining"])}（{b["spent"]:,.0f}／{b["budget"]:,.0f}）' for b in found])
 
 
-def recent_view(db,user_id):
-    found=queries.list_transactions(db,limit=8,user_id=user_id)
+def recent_view(db,space_id):
+    found=queries.list_transactions(db,limit=8,space_id=space_id)
     if not found:return '最近 30 天沒有交易。'
     return '\n'.join(['最近的交易']+[f'・{t["time"][5:].replace("-","/")} {t["merchant"][:20]} {"+" if t["direction"]=="income" else ""}{amount_text(t["amount"],t["currency"])}｜{t["category"] or "未分類"}' for t in found])
 
 
-def assets_view(db,user_id):
-    v=queries.net_worth(db,user_id=user_id);live=[a for a in v['accounts'] if a['balance']]
+def assets_view(db,space_id):
+    v=queries.net_worth(db,space_id=space_id);live=[a for a in v['accounts'] if a['balance']]
     lines=[f'淨資產 {amount_text(v["net_worth"])}',f'現金 {amount_text(v["cash"])}・股票 {amount_text(v["securities"])}・卡費 {amount_text(v["liabilities"])}']
     lines+=['']+[f'・{a["name"]} {amount_text(a["balance"],a["currency"])}'+('（待繳）' if a['kind']=='credit_card' else '') for a in live] if live else []
     if v['unpriced_holdings'] or v['unconverted_accounts']:lines.append('部分持股或外幣沒有價格，未計入。')
@@ -332,21 +332,21 @@ def exact_instrument(db,text):
 
 # ---------- questions waiting for an answer ----------
 
-def _asked(user_id):return 'tg_ask:'+user_id
+def _asked(space_id):return 'tg_ask:'+space_id
 
 
-def keep(db,user_id,ref,line,sent):
+def keep(db,space_id,ref,line,sent):
     """The text a question is about; for a short time and only the newest twenty."""
-    row=db.get(AppSetting,_asked(user_id),with_for_update=True);limit=(now()-timedelta(hours=ASK_HOURS)).isoformat()
+    row=db.get(AppSetting,_asked(space_id),with_for_update=True);limit=(now()-timedelta(hours=ASK_HOURS)).isoformat()
     items={k:v for k,v in (row.value if row else {}).items() if v['at']>limit}
     items[ref]={'line':line or '','sent':sent.isoformat(),'at':now().isoformat()};items=dict(sorted(items.items(),key=lambda x:x[1]['at'])[-MAX_LINES:])
     if row:row.value=items
-    else:db.add(AppSetting(key=_asked(user_id),value=items))
+    else:db.add(AppSetting(key=_asked(space_id),value=items))
     db.flush()
 
 
-def kept(db,user_id,ref):
-    row=db.get(AppSetting,_asked(user_id));item=(row.value if row else {}).get(ref)
+def kept(db,space_id,ref):
+    row=db.get(AppSetting,_asked(space_id));item=(row.value if row else {}).get(ref)
     return (item['line'],datetime.fromisoformat(item['sent']).astimezone(TZ)) if item else ('',now().astimezone(TZ))
 
 
@@ -363,7 +363,7 @@ def classified(tx_id):
     with transaction() as db:
         tx=db.get(LedgerTransaction,tx_id);number=(tx.raw_payload or {}).get('telegram_message') if tx and tx.source=='telegram' else None
         if not number:return False
-        config=configuration(db,tx.user_id);answer=confirmation(db,tx)
+        config=configuration(db,tx.space_id);answer=confirmation(db,tx)
         if not config['chat'] or config['token'].split(':')[0]!=(tx.client_ref or '').split(':')[1]:return False   # they changed to another bot
     edit(config['token'],config['chat_id'],number,*answer);return True
 

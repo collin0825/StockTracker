@@ -26,11 +26,11 @@ def rates(db,**values):
 
 
 def account(db,name,currency='TWD',kind='bank',opening=0):
-    row=LedgerAccount(user_id=OWNER,name=name,kind=kind,currency=currency,opening_balance=Decimal(opening));db.add(row);db.flush();return row
+    row=LedgerAccount(space_id=OWNER,name=name,kind=kind,currency=currency,opening_balance=Decimal(opening));db.add(row);db.flush();return row
 
 
 def spend(db,amount,merchant,acct=None,**extra):
-    return ingest(db,{'amount':amount,'merchant':merchant,'account_id':acct.id if acct else None,'occurred_at':now()-timedelta(minutes=5),**extra},source='manual',user_id=OWNER,enqueue_job=False)[0]
+    return ingest(db,{'amount':amount,'merchant':merchant,'account_id':acct.id if acct else None,'occurred_at':now()-timedelta(minutes=5),**extra},source='manual',space_id=OWNER,user_id=OWNER,enqueue_job=False)[0]
 
 
 def test_net_worth_converts_every_account_to_twd(db):
@@ -38,37 +38,37 @@ def test_net_worth_converts_every_account_to_twd(db):
         rates(db,USD='32',JPY='0.2')
         account(db,'台幣',opening=10000);account(db,'美金','USD',opening=1000)
         card=account(db,'日幣卡','JPY','credit_card');spend(db,'5000','LAWSON',card)
-        worth=queries.net_worth(db,user_id=OWNER)
+        worth=queries.net_worth(db,space_id=OWNER)
         assert worth['cash']==10000+32000 and worth['liabilities']==1000 and worth['net_worth']==41000
         usd=next(x for x in worth['accounts'] if x['name']=='美金')
         assert usd['balance']==1000 and usd['balance_twd']==32000 and worth['fx']['USD']['rate']==32 and not worth['unconverted_accounts']
-        saved=queries.save_snapshot(db,user_id=OWNER);assert saved['net_worth']==41000
+        saved=queries.save_snapshot(db,space_id=OWNER);assert saved['net_worth']==41000
 
 
 def test_missing_rate_is_reported_and_never_counted_one_to_one(db):
     with db.begin():
         account(db,'台幣',opening=10000);eur=account(db,'歐元','EUR',opening=500);spend(db,'20','Café',eur)
-        worth=queries.net_worth(db,user_id=OWNER)
+        worth=queries.net_worth(db,space_id=OWNER)
         assert worth['net_worth']==10000 and worth['unconverted_accounts']==['歐元'] and worth['accounts'][-1]['balance_twd'] is None or worth['cash']==10000
-        assert queries.spending_total(db,user_id=OWNER)['amount']==0
-        start,end=queries.month_range();assert queries.unconverted_count(db,start,end,user_id=OWNER)==1
+        assert queries.spending_total(db,space_id=OWNER)['amount']==0
+        start,end=queries.month_range();assert queries.unconverted_count(db,start,end,space_id=OWNER)==1
         rates(db,EUR='35');assert fx.fill_missing(db)==1
-        assert queries.spending_total(db,user_id=OWNER)['amount']==700 and queries.unconverted_count(db,start,end,user_id=OWNER)==0
-        assert queries.net_worth(db,user_id=OWNER)['net_worth']==10000+480*35
+        assert queries.spending_total(db,space_id=OWNER)['amount']==700 and queries.unconverted_count(db,start,end,space_id=OWNER)==0
+        assert queries.net_worth(db,space_id=OWNER)['net_worth']==10000+480*35
 
 
 def test_transaction_currency_follows_account_and_spending_is_in_twd(db):
     with db.begin():
         rates(db,USD='32',JPY='0.2')
-        food=db.scalar(select(Category).where(Category.name=='外食',Category.user_id==OWNER));food.monthly_budget=Decimal(1000)
+        food=db.scalar(select(Category).where(Category.name=='外食',Category.space_id==OWNER));food.monthly_budget=Decimal(1000)
         usd=account(db,'美金','USD',opening=100);card=account(db,'台幣卡',kind='credit_card')
         a=spend(db,'10','Diner',usd,category_id=food.id);b=spend(db,'US$5','Steam',card,category_id=food.id);c=spend(db,'100','便當',card,category_id=food.id)
         assert (a.currency,a.amount_twd)==('USD',Decimal('320.00')) and (b.currency,b.amount_twd)==('USD',Decimal('160.00')) and (c.currency,c.amount_twd)==('TWD',None)
-        balance={x['name']:x['balance'] for x in queries.account_balances(db,user_id=OWNER)}
+        balance={x['name']:x['balance'] for x in queries.account_balances(db,space_id=OWNER)}
         assert balance=={'美金':90.0,'台幣卡':260.0}
-        assert queries.spending_total(db,None,None,'外食',user_id=OWNER)['amount']==580
-        assert queries.budget_status(db,user_id=OWNER)[0]['spent']==580
-        listed={x['merchant']:(x['amount'],x['currency'],x['amount_twd']) for x in queries.list_transactions(db,user_id=OWNER)}
+        assert queries.spending_total(db,None,None,'外食',space_id=OWNER)['amount']==580
+        assert queries.budget_status(db,space_id=OWNER)[0]['spent']==580
+        listed={x['merchant']:(x['amount'],x['currency'],x['amount_twd']) for x in queries.list_transactions(db,space_id=OWNER)}
         assert listed['Diner']==(10.0,'USD',320.0) and listed['便當']==(100.0,'TWD',100.0)
 
 
@@ -76,7 +76,7 @@ def test_transfer_between_currencies_uses_the_days_rate(db):
     with db.begin():
         rates(db,USD='32');twd=account(db,'台幣',opening=50000);usd=account(db,'美金','USD')
         tx=spend(db,'32000','換匯',twd,direction='transfer');tx.counter_account_id=usd.id;db.flush()
-        assert {x['name']:x['balance'] for x in queries.account_balances(db,user_id=OWNER)}=={'台幣':18000.0,'美金':1000.0}
+        assert {x['name']:x['balance'] for x in queries.account_balances(db,space_id=OWNER)}=={'台幣':18000.0,'美金':1000.0}
 
 
 def test_rate_lookup_prefers_latest_earlier_day(db):
@@ -115,7 +115,7 @@ def test_statement_import_uses_account_currency_and_does_not_match_other_currenc
         rates(db,USD='32');usd=account(db,'美金卡','USD','credit_card')
         spend(db,'NT$30','STARBUCKS',usd)
         day=now().astimezone(TW).strftime('%Y/%m/%d')
-        _,results,_,errors=import_statement(db,usd.id,f'交易日,說明,金額\n{day},STARBUCKS,30\n',user_id=OWNER)
+        _,results,_,errors=import_statement(db,usd.id,f'交易日,說明,金額\n{day},STARBUCKS,30\n',space_id=OWNER)
         assert not errors and results[0]['status']=='created'
         assert db.get(LedgerTransaction,results[0]['transaction_id']).currency=='USD'
 

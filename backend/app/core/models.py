@@ -59,6 +59,7 @@ class ApiToken(Base):
     token_hash:Mapped[str]=mapped_column(String(64),unique=True)
     prefix:Mapped[str]=mapped_column(String(16))
     scopes:Mapped[list]=mapped_column(JSONB,default=list,server_default=text("'[]'::jsonb"))
+    space_ids:Mapped[list]=mapped_column(JSONB,default=list,server_default=text("'[]'::jsonb"))  # shared spaces it may use besides the personal one
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
     last_used_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
     expires_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
@@ -78,6 +79,31 @@ class LoginEvent(Base):
     user_agent:Mapped[str]=mapped_column(String(300),default='')
     detail:Mapped[dict]=mapped_column(JSONB,default=dict)
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,index=True)
+
+
+class Space(Base):
+    """One ledger's border. A personal space has the id of its user (core/spaces.py)."""
+    __tablename__='spaces'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    kind:Mapped[str]=mapped_column(String(20))  # personal | household
+    name:Mapped[str]=mapped_column(String(80))
+    created_by:Mapped[str|None]=mapped_column(String(36),nullable=True)
+    version:Mapped[int]=mapped_column(Integer,default=1)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    archived_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+
+class SpaceMember(Base):
+    """Kept after someone leaves or their account is deleted, so what they recorded still has a name."""
+    __tablename__='space_members'
+    __table_args__={'schema':SCHEMA}
+    space_id:Mapped[str]=mapped_column(ForeignKey('core.spaces.id',ondelete='CASCADE'),primary_key=True)
+    user_id:Mapped[str]=mapped_column(String(36),primary_key=True,index=True)
+    role:Mapped[str]=mapped_column(String(20))  # policy.SPACE_ROLES
+    display_name:Mapped[str]=mapped_column(String(80),default='')
+    joined_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    left_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
 
 
 class McpServer(Base):

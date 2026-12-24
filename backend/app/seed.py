@@ -55,8 +55,9 @@ SOURCES=[
 
 
 def seed(db):
+    from .core.spaces import ensure_personal
     from .strategy_service import seed_strategies
-    seed_strategies(db)
+    ensure_personal(db);seed_strategies(db)
     for aid,name,desc in AGENTS:
         if not db.get(Agent,aid):db.add(Agent(id=aid,name=name,description=desc,llm_enabled=False,config={'max_calls':AGENT_CALLS.get(aid,4),'schedule':'依系統工作流','daily_budget':0}))
     from .core.auth import ensure_initial_admin

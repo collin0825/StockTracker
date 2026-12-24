@@ -91,11 +91,11 @@ def line_fingerprint(account_id,row,occurrence):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days=3,*,user_id):
+def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days=3,*,space_id):
     account=db.get(LedgerAccount,account_id)
-    if not account or account.user_id!=user_id:raise ValueError('帳戶不存在')
+    if not account or account.space_id!=space_id:raise ValueError('帳戶不存在')
     rows,errors,cols=read_rows(csv_text,mapping,account.currency)
-    batch=StatementImport(user_id=user_id,account_id=account_id,filename=filename[:200],rows=len(rows),detail={'columns':cols,'errors':errors[:50]})
+    batch=StatementImport(space_id=space_id,account_id=account_id,filename=filename[:200],rows=len(rows),detail={'columns':cols,'errors':errors[:50]})
     db.add(batch);db.flush()
     seen={};consumed=set();created_ids=[];results=[]
     window=timedelta(days=window_days)
@@ -111,7 +111,7 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
         else:
             start=datetime.combine(row['date']-window,time.min,TZ);end=datetime.combine(row['date']+window,time.max,TZ)
             candidates=[] if is_payment else list(db.scalars(select(LedgerTransaction).where(
-                LedgerTransaction.user_id==user_id,LedgerTransaction.is_reconciled.is_(False),
+                LedgerTransaction.space_id==space_id,LedgerTransaction.is_reconciled.is_(False),
                 LedgerTransaction.amount==row['amount'],LedgerTransaction.currency==row['currency'],LedgerTransaction.direction==direction,
                 LedgerTransaction.occurred_at>=start,LedgerTransaction.occurred_at<=end,
                 (LedgerTransaction.account_id==account_id)|(LedgerTransaction.account_id.is_(None)))))
@@ -126,10 +126,10 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
             else:
                 occurred=datetime.combine(row['date'],time(12,0),TZ)
                 norm=normalize_merchant(row['description'])
-                tx=LedgerTransaction(user_id=user_id,account_id=None if is_payment else account_id,counter_account_id=account_id if is_payment else None,
+                tx=LedgerTransaction(space_id=space_id,account_id=None if is_payment else account_id,counter_account_id=account_id if is_payment else None,
                     occurred_at=occurred,amount=row['amount'],direction=direction,currency=row['currency'],
                     amount_twd=None if row['currency']==fx.BASE else fx.convert(db,row['amount'],row['currency'],fx.BASE,row['date']),merchant_raw=row['description'][:500],merchant_norm=norm,
-                    source='import',status='pending',is_reconciled=True,dedupe_hash=fingerprint(user_id,row['amount'],norm,'',direction),raw_payload={'import_id':batch.id,'line':row['line']})
+                    source='import',status='pending',is_reconciled=True,dedupe_hash=fingerprint(space_id,row['amount'],norm,'',direction),raw_payload={'import_id':batch.id,'line':row['line']})
                 db.add(tx);db.flush();tx_id=tx.id
                 status='payment' if is_payment else 'created'
                 if not is_payment:created_ids.append(tx.id)

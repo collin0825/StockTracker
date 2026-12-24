@@ -12,8 +12,8 @@ from .models import LedgerTransaction
 WINDOW=timedelta(minutes=2)
 
 
-def fingerprint(user_id,amount,merchant_norm,card_label='',direction='expense'):
-    raw='|'.join([user_id,direction,f'{amount:.2f}',merchant_norm,(card_label or '').strip().lower()])
+def fingerprint(space_id,amount,merchant_norm,card_label='',direction='expense'):
+    raw='|'.join([space_id,direction,f'{amount:.2f}',merchant_norm,(card_label or '').strip().lower()])
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -21,15 +21,15 @@ def lock(db,key):
     db.execute(text('select pg_advisory_xact_lock(hashtextextended(:k,0))'),{'k':key})
 
 
-def find_duplicate(db,user_id,dedupe_hash,occurred_at,client_ref=None,window=WINDOW):
+def find_duplicate(db,space_id,dedupe_hash,occurred_at,client_ref=None,window=WINDOW):
     """window=None: only the same client_ref counts (the person confirmed it is another purchase)."""
     lock(db,'ledger:'+dedupe_hash)
     if client_ref:
-        existing=db.scalar(select(LedgerTransaction).where(LedgerTransaction.user_id==user_id,LedgerTransaction.client_ref==client_ref))
+        existing=db.scalar(select(LedgerTransaction).where(LedgerTransaction.space_id==space_id,LedgerTransaction.client_ref==client_ref))
         if existing:return existing
     if window is None:return None
     return db.scalar(select(LedgerTransaction).where(
-        LedgerTransaction.user_id==user_id,
+        LedgerTransaction.space_id==space_id,
         LedgerTransaction.dedupe_hash==dedupe_hash,
         LedgerTransaction.occurred_at>=occurred_at-window,
         LedgerTransaction.occurred_at<=occurred_at+window).order_by(LedgerTransaction.occurred_at).limit(1))

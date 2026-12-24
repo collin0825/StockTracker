@@ -5,9 +5,10 @@ scopes of their role minus those an administrator switched off for them (users.d
 an access token holds the scopes chosen when it was created, and never more than its owner. **Anything not listed here needs `admin`**, so a new
 endpoint stays closed until it is classified (tests/test_policy.py checks every route).
 
-Scopes answer "which kind of action". Which *rows* is a separate check: every handler
-filters by the caller's user_id. docs/permissions-and-sharing.md describes how shared
-household ledgers extend the second check without changing the first.
+Scopes answer "which kind of action". Which *rows* is a separate check: a handler filters by the
+caller's user_id, or, for a ledger, by a space (core/spaces.py). The last column says what the
+caller must be able to do *in that space*; a ledger route without it needs `own`.
+docs/permissions-and-sharing.md has the whole design.
 """
 import re
 
@@ -27,6 +28,15 @@ MODULES={'research':'台股研究','ledger':'記帳','wealth':'淨值與持股',
 # Not a scope: the route needs a person at a browser (or APP_TOKEN), never a personal token.
 SESSION='session'
 
+# What a member of a space may do. edit_own still needs a check of who recorded the row.
+SPACE_ROLES={
+    'owner':frozenset({'view','add','edit_own','edit_any','manage','own'}),
+    'editor':frozenset({'view','add','edit_own','edit_any','manage'}),
+    'contributor':frozenset({'view','add','edit_own'}),
+    'viewer':frozenset({'view'}),
+}
+NO_SPACE='-'  # about a person or the whole site; `?space=` is refused
+
 R,W='GET','POST PUT PATCH DELETE'
 _RULES=[
     # ---- own account and user management: a leaked token must not be able to escalate
@@ -38,19 +48,28 @@ _RULES=[
     (R+' '+W,r'me/telegram(/.*)?',(SESSION,)),
     (R+' '+W,r'system/telegram(/.*)?',('admin',SESSION)),
     # ---- shell; job rows are filtered by kind in the handlers
-    (R,r'system|health/ready|history/policy|jobs(/[^/]+)?|events|ai/quota|wealth/tools',()),
+    (R,r'system|health/ready|history/policy|jobs(/[^/]+)?|events|ai/quota',()),
+    (R,r'wealth/tools',(),NO_SPACE),
     (W,r'jobs/[^/]+/(retry|cancel)',()),
     # ---- ledger
-    (R+' '+W,r'ledger/(settings|embedding/status|embeddings/rebuild)',('admin',)),
-    (W,r'ledger/webhook-keys(/[^/]+)?',('ledger:write',SESSION)),
+    (R+' '+W,r'ledger/(settings|embedding/status|embeddings/rebuild)',('admin',),NO_SPACE),
+    (W,r'ledger/webhook-keys(/[^/]+)?',('ledger:write',SESSION),NO_SPACE),
+    (R,r'ledger/webhook-keys',('ledger:read',),NO_SPACE),
+    (R,r'ledger/(accounts|categories|transactions|review|summary|imports(/[^/]+)?|memory)',('ledger:read',),'view'),
+    ('POST',r'ledger/transactions',('ledger:write',),'add'),
+    ('PATCH DELETE',r'ledger/transactions/[^/]+',('ledger:write',),'edit_own'),
+    ('POST',r'ledger/(transactions/[^/]+/classify|review/confirm-suggestions)',('ledger:write',),'edit_own'),
+    ('POST',r'ledger/classify-pending',('ledger:write',),'edit_any'),
+    (W,r'ledger/(accounts|categories|imports|memory)(/[^/]+)?',('ledger:write',),'manage'),
     (R,r'ledger/.+',('ledger:read',)),
     (W,r'ledger/.+',('ledger:write',)),
     # ---- wealth; the advisor and what-if read spending as well as net worth
-    (W,r'wealth/ask',('ai:use','wealth:read','ledger:read')),
-    (R,r'wealth/(what-if|questions(/[^/]+)?)',('wealth:read','ledger:read')),
-    (R,r'wealth/affordability',('research:read',)),
-    (R,r'wealth/(overview|holdings)',('wealth:read',)),
-    (W,r'wealth/(snapshots|holdings(/[^/]+)?)',('wealth:write',)),
+    (W,r'wealth/ask',('ai:use','wealth:read','ledger:read'),'view'),
+    (R,r'wealth/what-if',('wealth:read','ledger:read'),'view'),
+    (R,r'wealth/questions(/[^/]+)?',('wealth:read','ledger:read'),NO_SPACE),
+    (R,r'wealth/affordability',('research:read',),NO_SPACE),
+    (R,r'wealth/(overview|holdings)',('wealth:read',),'view'),
+    (W,r'wealth/(snapshots|holdings(/[^/]+)?)',('wealth:write',),'manage'),
     # ---- research
     (W,r'market/rag/ask',('ai:use','research:read')),
     (R,r'market/(rag/(search|stats)|quotes/[^/]+|industries)',('research:read',)),
@@ -60,15 +79,24 @@ _RULES=[
     (W,r'reports/[^/]+/send',('research:write',)),
     (W,r'instruments/[^/]+/(watch|history)|watchlist/order|strategies(/.*)?|backtests|paper/.+|alert-rules(/[^/]+)?|monitor/quotes|notes',('research:write',)),
 ]
-RULES=[(frozenset(methods.split()),re.compile('^/api/v1/(?:'+pattern+')$'),needs) for methods,pattern,needs in _RULES]
+RULES=[(frozenset(methods.split()),re.compile('^/api/v1/(?:'+pattern+')$'),needs,*(more or [None])) for methods,pattern,needs,*more in _RULES]
+
+
+def _rule(method,path):
+    method='GET' if method in ('GET','HEAD','OPTIONS') else method
+    return next((rule for rule in RULES if method in rule[0] and rule[1].match(path)),None)
 
 
 def rule_for(method,path):
     """The scopes a route needs, or None when it is not classified."""
-    method='GET' if method in ('GET','HEAD','OPTIONS') else method
-    for methods,pattern,needs in RULES:
-        if method in methods and pattern.match(path):return needs
-    return None
+    rule=_rule(method,path);return rule[2] if rule else None
+
+
+def capability(method,path):
+    """What the caller must be able to do in the space, or None when the route is not about a space."""
+    if not path.startswith(('/api/v1/ledger/','/api/v1/wealth/')):return None
+    rule=_rule(method,path);named=rule[3] if rule else None
+    return None if named==NO_SPACE else named or 'own'
 
 
 def required(method,path):

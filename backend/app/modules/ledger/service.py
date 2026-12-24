@@ -22,30 +22,32 @@ DEFAULT_CATEGORIES=[
 ]
 
 
-def seed_ledger(db,user_id):
-    if db.scalar(select(Category.id).where(Category.user_id==user_id).limit(1)):return 0
+def seed_ledger(db,space_id):
+    if db.scalar(select(Category.id).where(Category.space_id==space_id).limit(1)):return 0
     ids={}
     for i,(name,parent,kind,budget,desc) in enumerate(DEFAULT_CATEGORIES):
-        row=Category(user_id=user_id,name=name,parent_id=ids.get(parent),kind=kind,monthly_budget=budget,description=desc,sort=i*10)
+        row=Category(space_id=space_id,name=name,parent_id=ids.get(parent),kind=kind,monthly_budget=budget,description=desc,sort=i*10)
         db.add(row);db.flush();ids[name]=row.id
     return len(DEFAULT_CATEGORIES)
 
 
-def match_account(db,user_id,card_label):
+def match_account(db,space_id,card_label):
     label=(card_label or '').strip().lower()
     if not label:return None
-    for account in db.scalars(select(LedgerAccount).where(LedgerAccount.user_id==user_id,LedgerAccount.archived.is_(False))):
+    for account in db.scalars(select(LedgerAccount).where(LedgerAccount.space_id==space_id,LedgerAccount.archived.is_(False))):
         names=[account.name.lower(),*[str(x).strip().lower() for x in account.card_aliases or []]]
         if label in names:return account.id
     return None
 
 
-def ingest(db,payload,source='applepay',*,user_id,enqueue_job=True,repeat=False):
-    """Insert one transaction unless it duplicates a recent one. Never calls a model.
+def ingest(db,payload,source='applepay',*,space_id,user_id,enqueue_job=True,repeat=False):
+    """Insert one transaction into a space unless it duplicates a recent one. Never calls a model.
+
+    user_id: the person recording it; their AI allowance pays for the classification.
 
     repeat: the person said that an equal, recent transaction is a different one."""
     card=str(payload.get('card') or '').strip()[:100]
-    account_id=payload.get('account_id') or match_account(db,user_id,card)
+    account_id=payload.get('account_id') or match_account(db,space_id,card)
     account=db.get(LedgerAccount,account_id) if account_id else None
     amount,currency,negative=parse_amount(payload['amount'],payload.get('currency') or (account.currency if account else fx.BASE))
     merchant_raw=str(payload.get('merchant') or payload.get('name') or '').strip()[:500]
@@ -56,11 +58,11 @@ def ingest(db,payload,source='applepay',*,user_id,enqueue_job=True,repeat=False)
     occurred=occurred.astimezone(timezone.utc)
     if occurred>now().replace(microsecond=0)+timedelta(minutes=10):raise ValueError('交易時間不可晚於現在')
     norm=normalize_merchant(merchant_raw)
-    digest=fingerprint(user_id,amount,norm,card,direction)
+    digest=fingerprint(space_id,amount,norm,card,direction)
     client_ref=(str(payload.get('client_id') or '').strip()[:64]) or None
-    duplicate=find_duplicate(db,user_id,digest,occurred,client_ref,**({'window':None} if repeat else {}))
+    duplicate=find_duplicate(db,space_id,digest,occurred,client_ref,**({'window':None} if repeat else {}))
     if duplicate:return duplicate,True
-    tx=LedgerTransaction(user_id=user_id,account_id=account_id,occurred_at=occurred,amount=amount,direction=direction,currency=currency,
+    tx=LedgerTransaction(space_id=space_id,account_id=account_id,occurred_at=occurred,amount=amount,direction=direction,currency=currency,
         amount_twd=None if currency==fx.BASE else fx.convert(db,amount,currency,fx.BASE,fx.local_day(occurred)),
         merchant_raw=merchant_raw,merchant_norm=norm,card_label=card,note=str(payload.get('note') or '')[:500],source=source,status='pending',
         category_id=payload.get('category_id'),dedupe_hash=digest,client_ref=client_ref,
@@ -92,11 +94,11 @@ def tx_view(db,tx,categories=None):
     return data
 
 
-def category_map(db,user_id):
-    rows=list(db.scalars(select(Category).where(Category.user_id==user_id)))
+def category_map(db,space_id):
+    rows=list(db.scalars(select(Category).where(Category.space_id==space_id)))
     by_id={x.id:x for x in rows}
     return {c.id:{'name':(by_id[c.parent_id].name+'／' if c.parent_id in by_id else '')+c.name,'kind':c.kind,'parent_id':c.parent_id} for c in rows}
 
 
-def review_counts(db,user_id):
-    return dict(db.execute(select(LedgerTransaction.status,func.count()).where(LedgerTransaction.user_id==user_id).group_by(LedgerTransaction.status)).all())
+def review_counts(db,space_id):
+    return dict(db.execute(select(LedgerTransaction.status,func.count()).where(LedgerTransaction.space_id==space_id).group_by(LedgerTransaction.status)).all())

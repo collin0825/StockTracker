@@ -116,13 +116,13 @@ def test_advisor_uses_external_tools_only_as_data(db,remote):
         seen.append((evidence,output_model,system_prompt))
         if evidence['task']=='plan':return {'calls':[{k:None for k in advisor.ToolCall.model_fields}|{'tool':'net_worth'}],'external':[{'tool':'ext:fixture-stocks:stock_trend','arguments_json':'{"code":"2330"}'},{'tool':'ext:fixture-stocks:huge','arguments_json':'{}'}]},[]
         return {'answer':'2330 上漲','used_calls':[0,1]},[]
-    result=advisor.ask(db,'2330 走勢如何',{'llm_mode':'local_only'},llm=llm,user_id='owner')
+    result=advisor.ask(db,'2330 走勢如何',{'llm_mode':'local_only'},llm=llm,space_id='owner',user_id='owner')
     plan,answer=seen[0][0],seen[1][0]
     offered=[x['id'] for x in plan['items'] if x['id'].startswith('ext:')];assert offered==['ext:fixture-stocks:stock_trend']  # only what an admin enabled
     assert [r['tool'] for r in result['results']]==['net_worth','ext:fixture-stocks:stock_trend','ext:fixture-stocks:huge'] and '未啟用' in result['results'][2]['error']
     text=answer['items'][1]['result'];assert '未經本系統驗證' in text['source'] and '2330' in text['text'] and len(seen)==2  # no call can follow external text
     # Members get the same built-in tools, but external ones only when the administrator allows it.
-    seen.clear();ask=lambda:advisor.ask(db,'淨值',{'llm_mode':'local_only'},llm=lambda a,e,**k:(seen.append((e,k)),({'calls':[]},[]) if k['output_model'] is advisor.Plan else ({'calls':[],'external':[]},[]))[1],user_id=member.id)
+    seen.clear();ask=lambda:advisor.ask(db,'淨值',{'llm_mode':'local_only'},llm=lambda a,e,**k:(seen.append((e,k)),({'calls':[]},[]) if k['output_model'] is advisor.Plan else ({'calls':[],'external':[]},[]))[1],space_id=member.id,user_id=member.id)
     ask();assert not any(x['id'].startswith('ext:') for x in seen[0][0]['items'])
     with transaction() as s:s.get(McpServer,row['id']).members_allowed=True
     db.expire_all();seen.clear();ask();assert any(x['id'].startswith('ext:') for x in seen[0][0]['items'])

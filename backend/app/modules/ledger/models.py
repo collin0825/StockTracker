@@ -1,4 +1,8 @@
-"""`ledger` schema. Not to be confused with public.cash_ledger (paper-trading cash)."""
+"""`ledger` schema. Not to be confused with public.cash_ledger (paper-trading cash).
+
+Every row belongs to one space (core/spaces.py). The database column is still called `user_id`: a
+personal space has the id of its user, so existing rows, constraints and the previous release stay valid.
+"""
 from datetime import date,datetime
 from decimal import Decimal
 from pgvector.sqlalchemy import Vector
@@ -17,7 +21,7 @@ class LedgerAccount(Base):
     __tablename__='accounts'
     __table_args__={'schema':SCHEMA}
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
-    user_id:Mapped[str]=mapped_column(String(36),index=True)
+    space_id:Mapped[str]=mapped_column('user_id',String(36),index=True)
     name:Mapped[str]=mapped_column(String(100))
     kind:Mapped[str]=mapped_column(String(20))  # bank | cash | credit_card | securities
     currency:Mapped[str]=mapped_column(String(3),default='TWD')
@@ -34,7 +38,7 @@ class Category(Base):
     __tablename__='categories'
     __table_args__=(UniqueConstraint('user_id','name'),{'schema':SCHEMA})
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
-    user_id:Mapped[str]=mapped_column(String(36),index=True)
+    space_id:Mapped[str]=mapped_column('user_id',String(36),index=True)
     name:Mapped[str]=mapped_column(String(60))
     parent_id:Mapped[str|None]=mapped_column(ForeignKey(SCHEMA+'.categories.id'),nullable=True)
     kind:Mapped[str]=mapped_column(String(10),default='expense')  # expense | income | transfer
@@ -53,7 +57,7 @@ class LedgerTransaction(Base):
         UniqueConstraint('user_id','client_ref'),
         {'schema':SCHEMA})
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
-    user_id:Mapped[str]=mapped_column(String(36))
+    space_id:Mapped[str]=mapped_column('user_id',String(36))
     account_id:Mapped[str|None]=mapped_column(ForeignKey(SCHEMA+'.accounts.id'),nullable=True,index=True)
     counter_account_id:Mapped[str|None]=mapped_column(ForeignKey(SCHEMA+'.accounts.id'),nullable=True)
     occurred_at:Mapped[datetime]=mapped_column(DateTime(timezone=True))
@@ -88,7 +92,7 @@ class MerchantMemory(Base):
         Index('ix_merchant_memory_embedding','embedding',postgresql_using='hnsw',postgresql_with={'m':16,'ef_construction':64},postgresql_ops={'embedding':'vector_cosine_ops'}),
         {'schema':SCHEMA})
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
-    user_id:Mapped[str]=mapped_column(String(36))
+    space_id:Mapped[str]=mapped_column('user_id',String(36))
     merchant_norm:Mapped[str]=mapped_column(String(200))
     sample_raw:Mapped[str]=mapped_column(Text,default='')
     category_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.categories.id',ondelete='CASCADE'))
@@ -116,7 +120,7 @@ class StatementImport(Base):
     __tablename__='statement_imports'
     __table_args__={'schema':SCHEMA}
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
-    user_id:Mapped[str]=mapped_column(String(36))
+    space_id:Mapped[str]=mapped_column('user_id',String(36))
     account_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.accounts.id'))
     filename:Mapped[str]=mapped_column(String(200),default='')
     rows:Mapped[int]=mapped_column(Integer,default=0)
