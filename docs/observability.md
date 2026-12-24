@@ -31,22 +31,45 @@ podman compose up -d --build prometheus grafana
 - Worker：`worker_jobs_total{queue,kind,outcome}`、`worker_job_duration_seconds`
 - LLM：`llm_tokens_total{module,model,type}`、`llm_request_duration_seconds`、`llm_cost_usd_total`、`llm_fallback_total`
 - Embedding：`embedding_request_duration_seconds`、`embedding_errors_total{reason}`、`embedding_texts_total`
+- 外部連線：`external_mcp_calls_total{server,status}`、`system_alert_messages_total{result}`
 - 登入：`auth_login_total{result}`（success、bad_password、bad_password_locked、locked、unknown_user、inactive、ip_throttled）
 - 記帳：`ledger_webhook_total{status}`、`ledger_classification_source_total{source}`、`ledger_classification_override_total`、`ledger_reconcile_lines_total`
-- 資料庫（每次被抓取時查詢）：`jobs_queue_depth`、`jobs_oldest_pending_seconds`、`jobs_failed_24h`、`market_source_sync_status`、`ledger_transactions{status}`、`ledger_merchant_memory{embedded}`、`market_document_chunks{embedded}`、`llm_usage_cost_usd_today`、`wealth_os_database_up`
+- 資料庫（每次被抓取時查詢）：`jobs_queue_depth`、`jobs_oldest_pending_seconds`、`jobs_failed_24h`、`jobs_failed_recent{kind}`、`market_source_sync_status`、`ledger_transactions{status}`、`ledger_merchant_memory{embedded}`、`market_document_chunks{embedded}`、`llm_usage_cost_usd_today`、`wealth_os_database_up`
 
-## 告警規則（`deploy/prometheus/rules.yml`）
+## 送到手機的系統告警
 
-| 告警 | 條件 |
-| --- | --- |
-| `ApplePayWebhookSlow` | webhook p95 > 150 ms 持續 10 分鐘 |
-| `TargetDown` | 任一抓取目標離線 5 分鐘 |
-| `QueueBacklog` | 最久待處理工作 > 15 分鐘，持續 10 分鐘 |
-| `EmbeddingServerFailing` | 15 分鐘內 embedding 錯誤 > 5 次（不含未設定） |
-| `LedgerReviewPiling` | 待確認交易 > 30 筆，持續 1 小時 |
-| `SourceSyncFailing` | 某資料來源同步狀態為失敗，持續 6 小時 |
-| `LoginFailuresHigh` | 15 分鐘內登入失敗 > 20 次 |
+到「我的 Telegram」勾選「系統告警」即可，只有系統管理員有這個選項。每個告警在發生與解除時各送一則；送不出去會每 2 分鐘重試。
 
-告警目前只顯示在 Prometheus／Grafana，沒有接 Alertmanager。要推送到 Telegram，可以在 Grafana 建 contact point（Telegram bot），或之後再加 Alertmanager。
+```
+Prometheus 規則 ──► scheduler 裡的告警執行緒 ──► 你的 bot
+Podman／網站停止 ──► 這台主機的 launchd 監看程式 ──► 你的 bot
+```
 
-Grafana 官方 MCP（`mcp-grafana`）可以讓 AI 直接查儀表板與指標，請用 Viewer 權限的 service account token 連接。
+- **容器內**（`backend/app/core/alerts.py`）：每 30 秒讀一次 Prometheus 的告警，**直接**送出，不經過工作佇列，並把收件人記在記憶體，所以資料庫、API 或 worker 壞掉時照樣送得出去。Prometheus 自己沒有回應也會通知。
+- **主機上**（`scripts/deploy.py`）：同一個 5 分鐘計時器檢查 Podman、主要容器與網頁，連續兩次失敗才通知，恢復時再通知一次；部署成功、失敗也會通知。它需要先執行過 `python3 scripts/deploy.py install`，並在系統正常時把收件人存到 `~/.wealth-os/alerts.json`（權限 0600，內含 bot token，和同目錄的 `.env` 一樣要保護）。
+- 計劃性停機前可以先靜音：`python3 ~/.wealth-os/deploy.py mute 8`（小時），`mute 0` 立刻恢復。
+- **這台 Mac 關機、睡眠或斷網時，兩者都送不出來。** 要涵蓋這種情況，需要外部服務定期確認這台機器還活著。
+
+「我的 Telegram」頁下方會顯示目前的告警、上次檢查與上次發送時間，也能發送測試告警。訊息只含服務、佇列與資料來源名稱，不含個人或財務資料。
+
+### 規則（`deploy/prometheus/rules.yml`）
+
+預設送「嚴重」與「警告」；選「全部」才會收到「提醒」。
+
+| 等級 | 告警 | 條件 |
+| --- | --- | --- |
+| 嚴重 | `DatabaseDown` | API 連不上資料庫 1 分鐘 |
+| 嚴重 | `TargetDown` | API、worker 或 scheduler 離線 3 分鐘 |
+| 嚴重 | `MonitoringDown` | Prometheus 約 2.5 分鐘沒有回應（由告警執行緒判斷） |
+| 警告 | `ReportOrNoticeFailed` | 報告、寄送或預算提醒工作失敗 |
+| 警告 | `JobsFailing` | 同一種工作 30 分鐘內失敗超過 5 次 |
+| 警告 | `ApiErrors` | 10 分鐘內 HTTP 5xx 超過 5 次 |
+| 警告 | `QueueBacklog` | 最久待處理工作 > 15 分鐘，持續 10 分鐘 |
+| 警告 | `ManySourcesFailing` | 3 個以上資料來源同步失敗，持續 1 小時 |
+| 警告 | `LoginFailuresHigh` | 15 分鐘內登入失敗 > 20 次 |
+| 提醒 | `SourceSyncFailing` | 某資料來源同步失敗，持續 6 小時 |
+| 提醒 | `EmbeddingServerFailing` | 15 分鐘內 embedding 錯誤 > 5 次（不含未設定） |
+| 提醒 | `LedgerReviewPiling` | 待確認交易 > 30 筆，持續 1 小時 |
+| 提醒 | `ApplePayWebhookSlow` | webhook p95 > 150 ms，持續 10 分鐘 |
+
+改規則後要重建映像：`podman compose up -d --build prometheus`。

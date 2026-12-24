@@ -11,13 +11,14 @@
 - **Apple Pay 自動記帳**：iOS 捷徑「交易」自動化 POST 到 webhook，3–9 ms 回 202；`client_id` 加上 ±2 分鐘滑動窗口去重；可離線累積後批次補傳。設定見 [Apple Pay 捷徑](docs/apple-pay-shortcut.md)。
 - **分類**：商家正規化 → 精確記憶 → bge-m3 向量記憶（≥0.85）→ A9 LLM → 待確認。人工修正會成為記憶，同商家下次不再問。細節見 [記帳說明](docs/ledger.md)。
 - **對帳**：信用卡 CSV 匯入（中文欄名、民國年），金額＋日期窗口＋商家相似度配對，繳款列轉成轉帳。
-- **淨資產**：現金＋持股市值－卡片負債，每日 23:50 快照；預算 80%／100% 時經 Telegram 提醒（21:00）。
+- **淨資產**：現金＋持股市值－卡片負債，每日 23:50 快照；預算 80%／100% 時由你自己的 Telegram bot 提醒（21:00）。
 - **AI 顧問（A10）**：規劃 → 呼叫 11 個查詢工具 → 依證據回答，不用自由 SQL。另有 MOPS 重大訊息／新聞 RAG，引用必須出自檢索結果。
-- **MCP**：`127.0.0.1:8090/mcp`，15 個工具，可讓 Claude Code／Desktop 直接查帳與持股。見 [MCP](docs/mcp.md)。
-- **監控**：Prometheus（9090）＋ Grafana（3000）三張儀表板與告警。見 [監控](docs/observability.md)。
+- **外部 MCP**：系統管理員可接入其他服務的 MCP 工具，讓 AI 財務顧問查詢內建來源沒有的資料。見 [MCP](docs/mcp.md)。
+- **Telegram**：每個人設定自己的 bot，收自己的報告與預算提醒；系統管理員另外收系統告警。見 [我的 Telegram](docs/telegram.md)。
+- **監控**：Prometheus（9090）＋ Grafana（3000）三張儀表板，異常會送到系統管理員的手機。見 [監控](docs/observability.md)。
 - Embedding 使用遠端 Ollama 上的 `bge-m3`（1024 維），本機不跑模型，見 [Embedding server](docs/embedding-server.md)。規劃與取捨見 [Wealth OS 規劃](docs/wealth-os-plan.md)。
 
-**多使用者**：帳號密碼登入，**每個人的自選股、策略、回測、模擬帳戶、監控、記帳與淨值彼此分開**。資料來源、模型、排程與報告只有管理員看得到。支援強制改密碼、登入裝置管理、錯誤鎖定、登入紀錄，以及給 MCP 與腳本用、可限定權限範圍的個人存取權杖；每個人有自己的 AI 額度。見 [登入與多使用者](docs/auth.md)。
+**多使用者**：帳號密碼登入，**每個人的自選股、策略、回測、模擬帳戶、監控、記帳與淨值彼此分開**。模型、Agent、排程、資料來源與外部 MCP 只有系統管理員能操作。支援強制改密碼、登入裝置管理、錯誤鎖定、登入紀錄，以及給腳本用、可限定權限範圍的個人存取權杖；每個人有自己的 AI 額度。見 [登入與多使用者](docs/auth.md)。
 
 **外幣**：帳戶與交易支援 19 種外幣，依台灣銀行牌告中價換算進支出與淨值，見 [記帳說明](docs/ledger.md)。
 
@@ -66,7 +67,6 @@ podman compose up -d --build
 - API 文件：[http://127.0.0.1:8008/docs](http://127.0.0.1:8008/docs)
 - PostgreSQL（pgvector）：`127.0.0.1:55432`，資料庫及使用者 `twstock`，密碼於本機 `.env`。
 - Grafana：[http://127.0.0.1:3000](http://127.0.0.1:3000)（`admin`／`.env` 的 `GRAFANA_ADMIN_PASSWORD`）；Prometheus：[http://127.0.0.1:9090](http://127.0.0.1:9090)
-- MCP：`http://127.0.0.1:8090/mcp`（Bearer 個人存取權杖 `wpat_…`，或 `MCP_TOKEN`）
 - Apple Pay webhook 閘道（選用）：`podman compose --profile funnel up -d webhook-gateway` → `127.0.0.1:8089`
 
 `configure.py` 在 `.env` 不存在時建立它並產生隨機資料庫密碼；已存在時只補上空白的 `CREDENTIAL_ENCRYPTION_KEY`、`GRAFANA_ADMIN_PASSWORD`、`MCP_TOKEN`、`INITIAL_ADMIN_PASSWORD`，不覆蓋已有值。所有服務預設僅對本機公開埠；遠端使用前設定 `APP_TOKEN`、登入通道及 TLS。
@@ -87,7 +87,7 @@ podman compose logs --tail=80 api worker-data worker-research
 podman compose stop
 ```
 
-PostgreSQL 使用 named volume `database-vector`，停止服務會保留資料。共有十二個長駐服務（postgres、api、5 個 worker、scheduler、web、mcp、prometheus、grafana），一次性的 `migrate` 服務，以及 `funnel` profile 的 `webhook-gateway`。
+PostgreSQL 使用 named volume `database-vector`，停止服務會保留資料。共有十一個長駐服務（postgres、api、5 個 worker、scheduler、web、prometheus、grafana）、一次性的 `migrate` 服務，以及兩個選用服務：`funnel` profile 的 `webhook-gateway` 與 `mcp-server` profile 的 `mcp`。
 
 ## 第一次使用
 
@@ -96,7 +96,7 @@ PostgreSQL 使用 named volume `database-vector`，停止服務會保留資料�
 3. 到「個股研究」選擇真實股票／ETF 並加入自選清單；首頁呈現加權指數及前四檔自選股，可在自選頁調整順序。
 4. 到「資料來源與網站」設定需要的來源與後端 key reference，再同步 FinMind 歷史資料、財報、新聞或總經。
 5. 編輯「排程管理」，確認整理時間、來源與盤前截止時間，再開啟自動排程。
-6. 到「Telegram 通知」保存 Bot Token、選擇 Chat ID、檢查連線；啟用發送後再測試。操作步驟見 [Telegram 接入](docs/telegram.md)。
+6. 每個人到「我的 Telegram」保存自己的 Bot Token、選擇 Chat ID、啟用發送後測試。操作步驟見 [我的 Telegram](docs/telegram.md)。
 
 ## 已串接的資訊來源
 

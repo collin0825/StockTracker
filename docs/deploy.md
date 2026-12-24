@@ -37,6 +37,7 @@ python3 scripts/deploy.py run         # 立刻檢查一次
 python3 scripts/deploy.py run --force # 連先前失敗或手動退掉的版本也重試
 python3 scripts/deploy.py rollback    # 回到上一版
 python3 scripts/deploy.py sync-env    # 重新複製 .env
+python3 scripts/deploy.py mute 8      # 計劃性停機：8 小時內不送主機監看訊息，0 = 恢復
 python3 scripts/deploy.py uninstall   # 停止自動部署，服務與資料不受影響
 tail -f ~/.wealth-os/deploy.log
 ```
@@ -85,6 +86,10 @@ xargs podman start < /tmp/wos-services
 | 把部署前的備份還原到較新結構的資料庫 | 資料與結構都回到備份當時 | — |
 
 更新時會短暫中斷，因為每個服務只有一份。Apple Pay 捷徑在這段時間送出會失敗，請使用[離線累積後補傳](apple-pay-shortcut.md)的設定。
+
+## 主機監看
+
+同一個計時器也負責容器自己無法回報的狀況：Podman 沒有執行、主要容器停止或網頁打不開時，用系統管理員自己的 bot 通知手機；部署成功與失敗也會通知。細節與限制見 [監控](observability.md#送到手機的系統告警)。
 
 ## 限制
 

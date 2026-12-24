@@ -1,20 +1,36 @@
-# Telegram 接入與管理
+# 我的 Telegram
 
-到側欄「Telegram 通知」設定即可，無需修改程式。
+每個人在「我的帳號 → 我的 Telegram」設定**自己的** bot。Token、接收對象與要收的項目各自獨立；其他人（包括系統管理員）看不到、也不能用你的 bot。
 
-1. 在 Telegram 開啟官方 [BotFather](https://t.me/BotFather)，使用 `/newbot` 建立自己的 Bot。
-2. 將取得的 Token 貼入本應用，保持發送關閉並儲存。完整 Token 不會在讀取 API 回傳。
-3. 開啟自己的 Bot，傳送 `/start`。回到管理頁按「載入最近對話」，選擇對應的 Chat ID，再儲存。群組須先加入 Bot；已有 Webhook 的 Bot 請手動填入 Chat ID，此版不修改 Webhook。
-4. 「檢查連線」呼叫 `getMe` 與 `getChat`，不發送訊息；不代表一定具有群組發送權限，仍須實際測試。
-5. 勾選允許發送並儲存，再手動按「發送測試訊息」。只發送固定測試文字至所設定的 Chat ID。
-6. 在「排程管理」調整盤前報告、交付時間及交易日條件，最後啟用全域排程。預設目標 08:40，交付截止 08:50。
+## 設定
 
-`getUpdates` 只用於使用者主動載入最近對話，不保存消息內容，也不輪詢收集聊天。若有其他程式使用同一 Bot，建議手動提供 Chat ID，以避免更新的消費語意彼此影響。
+1. 在 Telegram 開啟官方 [BotFather](https://t.me/BotFather)，用 `/newbot` 建立自己的 bot。
+2. 把 Token 貼到頁面並儲存。保存後不會再顯示。
+3. 打開你的 bot 按 Start，回頁面按「載入最近對話」選擇自己，再儲存。群組要先把 bot 加進去；已有 Webhook 的 bot 請手動填 Chat ID。
+4. 勾選「啟用發送」並儲存，按「發送測試訊息」。
 
-Token 使用 Fernet 驗證式加密保存於 PostgreSQL；主金鑰 `CREDENTIAL_ENCRYPTION_KEY` 存於本機 `.env`，由 `scripts/configure.py` 生成。備份資料庫時須另行備份此金鑰；遺失時需重新輸入 Token。前端 Token 輸入欄為密碼型態；後端不回傳明文、不在 HTTPX 日誌輸出含 Bot Token 的 URL。
+「檢查連線」只核對 bot 與對話，不會發訊息。
 
-管理頁設定優先於 `.env` 的舊設定，變更即生效，不需重啟。清除 Token 也會停用環境 Token 備援；請同時關閉發送。Telegram Outbox 會保存分段交付 ID；未知交付狀態需人工核對，不盲目重送。
+## 會收到什麼
 
-API：`GET/PUT /api/v1/settings/telegram`、`POST .../chats`、`POST .../check`、`POST .../test`。正式報告由 `/api/v1/reports/{id}/send` 建立工作。
+| 項目 | 對象 | 內容 |
+| --- | --- | --- |
+| 盤前／盤後報告 | 每個人 | 每次排程完成後寄出。系統擁有者收到含 AI 研判的報告；其他人收到以**自己的**自選股與策略產生的規則版報告，不使用 AI 額度 |
+| 預算提醒 | 每個人 | 每天 21:00，自己的分類達到門檻時；同一門檻每月只提醒一次 |
+| 系統告警 | 系統管理員 | 服務中斷、工作失敗、部署結果。見 [監控](observability.md#送到手機的系統告警) |
 
-本次開發未使用真實 Telegram Token，也未對外發送訊息；加密、遮蔽、檢查與發送閘門採模擬 Bot API 驗證。介面依 [Telegram 官方 Bot API](https://core.telegram.org/bots/api) 實作。
+三項可以分別關閉。報告的時間由系統管理員在「排程管理」決定；預算提醒的門檻與全站開關在「記帳設定 → AI 分類與顧問」。
+
+「系統擁有者」是最早建立、目前仍啟用的系統管理員。`.env` 的 `TELEGRAM_*` 只當作他的初始值。
+
+## 保存與安全
+
+- 設定存在 `app_settings` 的 `telegram:<使用者 id>`，Token 以 Fernet 加密；主金鑰 `CREDENTIAL_ENCRYPTION_KEY` 在 `.env`，要和資料庫分開備份，遺失時需重新輸入 Token。
+- 錯誤訊息與日誌不含 Token。`getUpdates` 只在你按「載入最近對話」時呼叫，不保存訊息內容。
+- 存取權杖（`wpat_…`）不能讀寫 Telegram 設定，要用瀏覽器登入。
+- 刪除帳號會一併刪除他的 bot 設定、報告與交付紀錄。
+- 交付狀態不明時不會自動重送，避免重複；交付紀錄在「研究報告」最下方，只看得到自己的。
+
+從舊版升級時，原本共用的設定會搬到系統擁有者名下；舊的那一筆只為了能退回上一版而保留，下次儲存設定就會刪除。
+
+API：`GET/PUT /api/v1/me/telegram`、`POST /api/v1/me/telegram/{chats,check,test}`。

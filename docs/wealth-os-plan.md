@@ -2,7 +2,7 @@
 
 依據《Personal Wealth OS 規格計劃書》，對照 2026-12-24 的程式現況（commit `e1040eb`）整理。規格書是目標，本文件寫的是**怎麼從現在的程式碼走到那裡**，以及哪些規格要先修正。
 
-> **進度（2026-12-24）：Phase 0～3 已實作並在本機 Podman 全套驗收**，Phase 4 未開始。對應文件：[記帳](ledger.md)、[Apple Pay 捷徑](apple-pay-shortcut.md)、[MCP](mcp.md)、[監控](observability.md)、[Embedding server](embedding-server.md)。
+> **進度（2026-12-25）：Phase 0～3 已實作並在本機 Podman 全套驗收**，Phase 4 未開始。對應文件：[記帳](ledger.md)、[Apple Pay 捷徑](apple-pay-shortcut.md)、[MCP](mcp.md)、[監控](observability.md)、[Embedding server](embedding-server.md)。
 >
 > 與原規劃不同之處：
 > - PostgreSQL 映像改用 `pgvector/pgvector:1.0.0-pg18-trixie`（PG 18.7）。`0.8.x-pg18` 的標籤是 18.2／18.4，比原本的 18.6 舊。新 volume 叫 `database-vector`，dump／restore 後 32 張表的筆數完全一致。舊 volume `twstock-research_database` 仍保留。
@@ -43,7 +43,7 @@
 - **第二波**：信用卡帳單對帳、台股財報／新聞 RAG、跨模組 AI 問答。
 - **延後**：多租戶、Helm／K8s、開源發布。資料表從第一天就加 `user_id`，但 RLS、註冊、計費之類的功能先不做。
 
-跨模組 AI 問答建議**不用自由 Text-to-SQL**，改用一組固定的唯讀查詢函式（例如 `spending_by_category(period)`、`portfolio_value(date)`、`quote(symbol)`）讓 LLM 以 tool calling 呼叫。財務資料不適合讓模型自己生 SQL；而且這組函式可以直接包成 MCP Server（見 §4.1），一份程式兩種用法。
+跨模組 AI 問答建議**不用自由 Text-to-SQL**，改用一組固定的唯讀查詢函式（例如 `spending_by_category(period)`、`portfolio_value(date)`、`quote(symbol)`）讓 LLM 以 tool calling 呼叫。財務資料不適合讓模型自己生 SQL；外部 MCP 的工具也走同一個步驟（見 §4）。
 
 ---
 
@@ -64,7 +64,8 @@ backend/app/
 │   └── wealth/
 │       ├── router.py           # 淨值、AI 問答
 │       └── queries.py          # 固定查詢函式（同時給 LLM tool 與 MCP 使用）
-└── mcp_server.py               # Phase 3：對外的 MCP 介面
+├── modules/external_mcp/       # Phase 3：連接外部 MCP 的客戶端
+└── mcp_server.py               # 選用：讓外部 AI 讀取本系統，預設不啟動
 ```
 
 - **Worker**：`worker.py` 的 `--queue` choices 加入 `ledger`，compose 新增 `worker-ledger`。沿用既有 `jobs` 表與 `SKIP LOCKED`，不另外引入 Redis/Celery。
@@ -158,8 +159,8 @@ backend/app/
 - [x] 帳單匯入：先做 **CSV**；PDF 留到後面（台灣各銀行 PDF 帳單格式不一，而且多半用身分證字號加密，需要逐家寫解析器）。對帳規則 ±3 天、金額相等、商家模糊比對（`rapidfuzz` 或 `pg_trgm`）。
 - [x] 台股 RAG：`market.document_chunks`，來源為既有的 MOPS 重大訊息、新聞 RSS；回答強制附 `source_url` + 日期。
 - [x] 跨模組問答：LLM tool calling 呼叫 `wealth/queries.py`，不使用自由 SQL。
-- [x] 預算超支告警走既有 Telegram Outbox。
-- [x] `mcp_server.py`（見 §4.1）。
+- [x] 預算超支告警走既有 Telegram Outbox，由每個人自己的 bot 發送。
+- [x] 連接外部 MCP：系統管理員接入第三方 MCP 工具給 AI 財務顧問使用（見 §4）。
 
 ### Phase 4：產品化（第 9～10 週，可延後）
 
@@ -167,28 +168,19 @@ backend/app/
 
 ---
 
-## 4. MCP 串接建議
+## 4. MCP 串接
 
-目前這台機器上 Claude Code、Claude Desktop、T3 都**沒有設定任何 MCP server**，只有 claude.ai 內建的 Docs／Artifacts。可以串接的分成三類：
+Phase 3 的 MCP 指**連接外部 MCP**：Wealth OS 是客戶端，把別人的工具接進來。做法、支援範圍與安全設計見 [MCP](mcp.md)。
 
-### 4.1 自己做一個：Wealth OS MCP Server（最推薦）
+### 4.1 接進系統給 AI 財務顧問
 
-把 `wealth/queries.py` 用官方 Python SDK（`mcp` 套件的 FastMCP）包成 MCP Server，跑在同一個 backend 映像裡（streamable HTTP，只綁 Tailscale 介面）。這樣不必在 Wealth OS 前端自己做 AI 問答介面，就能在 Claude Desktop、Claude Code 或手機 Claude app 直接問「這三個月外食花多少、砍兩成能買幾股 0050」。
+| MCP | 狀態 | 判斷 |
+| --- | --- | --- |
+| 台股 TWSE（`twjackysu/TWStockMCPServer` 的公開服務） | 已實測，頁面內建範例 | 免金鑰；補上內建工具沒有的股利、月營收、技術指標、同業比較、ETF 成分 |
+| FinMind（`uvx finmind-mcp`） | 不能直接接 | 只有 stdio，等於在系統裡執行第三方程式；需要的資料已直接串 FinMind API |
+| 其他 Streamable HTTP 服務 | 貼網址即可 | 需要 OAuth 登入流程的目前不支援 |
 
-建議的工具（全部唯讀，寫入類另開並需確認）：
-
-| Tool | 用途 |
-| --- | --- |
-| `get_net_worth(date_from, date_to)` | 淨值曲線 |
-| `spending_summary(period, group_by)` | 分類／商家消費彙總 |
-| `list_transactions(filters)` | 明細查詢 |
-| `budget_status(month)` | 預算使用率 |
-| `portfolio_positions()` / `quote(symbol)` | 持倉與報價 |
-| `run_screener(strategy_version)` / `backtest_summary(id)` | 既有策略與回測 |
-| `search_filings(symbol, query)` | Phase 3 的 RAG |
-| `review_queue()` / `set_category(tx_id, category)` | 待審核（寫入類） |
-
-這也是規格書「跨模組 AI 財務顧問」最省工的做法，而且很適合拿來當開源或 Micro-SaaS 的展示賣點。
+反方向（把 Wealth OS 提供給 Claude Desktop／Code 讀取）也有做，改為選用，預設不啟動。
 
 ### 4.2 開發與維運時給 Claude Code 用
 
@@ -198,14 +190,7 @@ backend/app/
 | **Grafana MCP**（`grafana/mcp-grafana`，官方） | Phase 1 之後查 Prometheus（PromQL）、看 dashboard、告警 | 用 Grafana service account token，權限設 Viewer。 |
 | **GitHub MCP**（官方 `github/github-mcp-server`） | CI 狀態、PR、Issue 管理 | 本機目前也沒裝 `gh`，二擇一即可。 |
 
-### 4.3 外部資料來源類（評估用，非必要）
-
-| MCP | 說明 | 判斷 |
-| --- | --- | --- |
-| **FinMind 官方 MCP**（`uvx finmind-mcp`） | 75+ 種台股、期權、總經資料，需 FinMind token | 適合在 Claude 裡臨時研究；系統本身已直接串 FinMind API，**不要讓後端改經 MCP 取資料**（多一層、難測試、無版本化）。 |
-| TWSE MCP（`twjackysu/TWStockMCPServer`、`twse-mcp` 等） | 證交所 OpenAPI | 社群維護，功能和你現有的 39 個來源重疊，僅供對照。npm 生態近期有供應鏈攻擊事件，安裝前鎖版本並看原始碼。 |
-
-**原則**：MCP 用在「人／Claude 與系統互動」，系統內部的排程、資料抓取、分類流程繼續用程式直接呼叫 API，才能保留現有的版本化、重試、預算控制與測試能力。
+**原則**：外部 MCP 只用在顧問回答問題時的補充查詢，系統內部的排程、資料抓取、分類流程繼續用程式直接呼叫 API，才能保留現有的版本化、重試、預算控制與測試能力。
 
 ---
 
@@ -215,7 +200,8 @@ backend/app/
 - [x] Webhook 加速率限制（nginx `limit_req`），金鑰可撤銷、可輪替。
 - [x] `raw_payload` 不存完整卡號（只保存白名單欄位；Wallet 只給卡片名稱）。
 - [ ] 加密 DB 備份與 `CREDENTIAL_ENCRYPTION_KEY` 分開保存（既有原則延伸到 ledger 資料）。
-- [ ] MCP Server 與 Postgres MCP 一律唯讀 role；MCP 寫入工具需二次確認。（Wealth OS MCP 只有 `set_category` 一個寫入工具，標記 `destructiveHint=false`、非唯讀，是否逐次詢問取決於 MCP 客戶端的權限設定；Postgres MCP 唯讀 role 尚未建立。）
+- [x] 外部 MCP 的內容當作不可信資料：看到之後不能再呼叫工具、工具逐一核准、內容變動自動停用。
+- [ ] 選用的 MCP Server 與 Postgres MCP 一律唯讀 role；MCP 寫入工具需二次確認。（Wealth OS MCP 只有 `set_category` 一個寫入工具，標記 `destructiveHint=false`、非唯讀，是否逐次詢問取決於 MCP 客戶端的權限設定；Postgres MCP 唯讀 role 尚未建立。）
 
 ---
 
