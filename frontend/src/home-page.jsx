@@ -100,7 +100,7 @@ function Month({data,categories,props}){
  const link=<Button needs="manage" ghost onClick={()=>props.go('settings/ledger/categories')}>{rows.length?'調整預算':'設定預算'}</Button>
  return <Panel title={`本月收支與預算 · ${m.start.slice(0,7)}`} description={`收入 ${money(m.income)} · 支出 ${money(m.spending)}${kept==null?'':` · 結餘率 ${kept}%`}`} action={link}><div className="padded">
   {!!rows.length&&<BudgetBars short rows={rows} colorOf={r=>color(r.category_id)} countOf={r=>r.category.includes('／')?null:spent.find(x=>x.category===r.category)?.count||0}/>}
-  {!rows.length&&!rest.length&&<Empty title="這個月還沒有支出" text="記下第一筆之後，這裡會顯示錢花在哪裡。"/>}
+  {!rows.length&&!rest.length&&<Can needs="add" otherwise={<Empty title="這個月還沒有支出"/>}><Empty title="這個月還沒有支出" text="記下第一筆之後，這裡會顯示錢花在哪裡。"/></Can>}
   {!!rest.length&&!!rows.length&&<p className="budget-other">沒有設預算：{rest.map(x=>`${x.category} ${money(x.amount)}`).join('、')}</p>}
   {!!rest.length&&!rows.length&&<div className="budget-list">{rest.map(x=>{const c=named(x.category),tint=c?color(c.id):'var(--cat-other)';return <div key={x.category} className="budget-row"><div className="budget-label"><span className="budget-name"><i style={{background:tint}}/><strong>{x.category}</strong><small className="muted">{x.count} 筆</small></span><b>{money(x.amount)}</b></div><Bar ratio={x.amount/m.spending} color={tint}/></div>})}</div>}
  </div></Panel>

@@ -172,7 +172,7 @@ def last_sent(db,flow,user_id):
         elif kept:why=kept.why;last=next((x for x in reversed(kept.attempts) if x.get('check')),{})
         why=why or '沒有問模型'
     mine=kept is not None and kept.user_id in (None,user_id)
-    return {'at':iso(job.updated_at),'run_id':rid,'expected':asked is not None,'report_id':row.id if row and report_owner(db,row)==user_id else None,'ai':ai,'why':why,'rule':RULES.get(last.get('check'),''),'words':last.get('words',[]) if mine else []}
+    return {'at':iso(job.updated_at),'run_id':rid,'expected':bool(asked) and (ai or kept is not None or asked.status!='succeeded'),'report_id':row.id if row and report_owner(db,row)==user_id else None,'ai':ai,'why':why,'rule':RULES.get(last.get('check'),''),'words':last.get('words',[]) if mine else []}
 
 
 # ---------- when a role last worked ----------

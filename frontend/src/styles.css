@@ -295,7 +295,7 @@ td select{min-width:104px}td .role-select{min-width:112px;padding-left:9px;paddi
 .invite-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:6px 0}
 
 /* Ledger and net worth */
-.budget-list{display:flex;flex-direction:column;gap:13px}.budget-other{margin-top:14px;font-size:12.5px;color:var(--muted);line-height:1.6}.budget-row{display:grid;gap:5px}
+.budget-list{display:flex;flex-direction:column;gap:13px;container-type:inline-size}@container (max-width:380px){.budget-count{display:none}}.budget-other{margin-top:14px;font-size:12.5px;color:var(--muted);line-height:1.6}.budget-row{display:grid;gap:5px}
 .budget-label{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 12px;font-size:13px;font-variant-numeric:tabular-nums}.budget-label>:last-child{margin-left:auto}.budget-name{display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;min-width:0}.budget-name i{width:10px;height:10px;border-radius:3px;flex:none}
 .budget-sum{display:grid;gap:7px;padding:12px 14px;border-radius:12px;background:var(--surface-subtle);margin-bottom:16px}.budget-sum .bar{height:10px;background:var(--border)}
 .bar{height:8px;border-radius:99px;background:var(--surface-hover);overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;transition:width .3s}

@@ -80,7 +80,7 @@ export function Reminders(props){
  return <><Heading note="只有你自己看得到，和你在看哪本帳無關。"><Button needs="ledger:write" className="yuzu" onClick={()=>edit({})}><Plus size={15}/>新增提醒</Button></Heading><ErrorBox message={error}/>
   {data?.telegram==='none'&&<Notice warn>你還沒有連接 Telegram，到期時手機不會收到通知，只會顯示在這裡和總覽。<a href="#settings/telegram">連接 Telegram</a></Notice>}
   {data?.telegram==='off'&&<Notice warn>你關閉了 Telegram 的提醒通知，到期時手機不會收到。<a href="#settings/telegram">到「我的 Telegram」打開</a></Notice>}
-  {data&&!items.length&&<Panel><Empty title="還沒有提醒" text="按「新增提醒」，或在信用卡帳戶打開「提醒我繳款」。"/></Panel>}
+  {data&&!items.length&&<Panel><Can needs="ledger:write" otherwise={<Empty title="還沒有提醒" text="你的帳號只能查看，不能新增提醒。"/>}><Empty title="還沒有提醒" text="按「新增提醒」，或在信用卡帳戶打開「提醒我繳款」。"/></Can></Panel>}
   {!!near.length&&<Panel title={<>已過期與 7 天內<Badge status="pending">{near.length} 件</Badge></>}>{list(near)}</Panel>}
   {!!later.length&&<Panel title={<>之後<Badge>{later.length} 件</Badge></>}>{list(later)}</Panel>}
   {!!paused.length&&<Panel title={<>已暫停<Badge>{paused.length} 件</Badge></>}>{list(paused)}</Panel>}
