@@ -51,3 +51,39 @@
 HTML 來源目前只建立連結索引；Fed／中央社 RSS 儲存標題、摘要及原始連結，不自動鏡像新聞全文。財報為一般業資料集，即時報價／五檔需另接授權來源。
 
 API／RSS／網站均可在「資料來源與網站」停用、替換或新增；資料來源的 URL 可入版控，本機模型 IP、私人 API Key 與聊天識別碼不應寫入來源程式。
+
+## 管理 API 與爬蟲網站
+
+每個來源可選擇內建 Adapter，或通用 `json_bars`、`json_facts`、`json_events`、`rss`、`html`。同格式來源可換 URL；格式不同時要同步修改欄位對應。
+
+JSON 日線範例：
+
+```json
+{
+  "adapter": "json_bars",
+  "market": "TWSE",
+  "root_path": "data.items",
+  "mapping": {
+    "code": "symbol",
+    "name": "name",
+    "date": "date",
+    "open": "open",
+    "high": "high",
+    "low": "low",
+    "close": "close",
+    "volume": "volume"
+  }
+}
+```
+
+需要 key 的來源，可在來源編輯視窗輸入金鑰，使用 Fernet 加密存入 PostgreSQL，或放於後端 `.env` 的 `CUSTOM_API_KEY`，來源的 key reference 設為 `CUSTOM_API_KEY`；可透過進階設定指定 `api_key_param`，或 `auth_header` 搭配 `auth_scheme`。金鑰不進入前端或來源 URL。
+
+FinMind 預設取得自選股原始日線。複製該來源後，可在設定指定免費資料集，例如：
+
+```json
+{"adapter":"finmind","dataset":"TaiwanStockFinancialStatements","start_date":"2024-01-01"}
+```
+
+網站擷取使用 HTTPX、feedparser、BeautifulSoup。`html` Adapter 目前做同網域連結與文件發現，可配置 `link_selector` 及 `keywords`；不會自動抓取所有新聞全文。需要執行 JavaScript 的網頁，需另外開發並驗證對應的瀏覽器 Adapter。
+
+新增內網資料來源須在後端設定 `DATA_EXTRA_HOSTS` 明確允許該主機，避免任意內網存取。來源修改會保存設定版本，不覆蓋歷史行情版本。網站條款、RSS 使用範圍及發布時間依來源各別管理。
