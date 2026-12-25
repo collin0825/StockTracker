@@ -21,7 +21,6 @@ from .service import delete_transaction,embed_soon,ingest,tx_view,category_map,r
 from . import access,settings as ledger_settings,split
 from .access import described,editable,visible_tx
 from .classify import correct,rebuild_memory_embeddings
-from .reconcile import import_statement
 from ..wealth import fx
 
 TZ=ZoneInfo('Asia/Taipei')
@@ -232,6 +231,10 @@ def accounts(space=Depends(current_space),db=Depends(get_db)):
         from ..reminders.models import Reminder
         on=set(db.scalars(select(Reminder.account_id).where(Reminder.user_id==space.user_id,Reminder.follows_card,Reminder.status=='active')))
         for x in rows:x['remind_due']=x['id'] in on
+    if space.can('manage'):
+        from ..statements.passwords import stored
+        have=stored(db,space.space_id)
+        for x in rows:x['statement_password']=x['id'] in have   # that there is one; never what it is
     return rows
 
 
@@ -622,23 +625,57 @@ def summary(month:str|None=Query(None,pattern=r'^\d{4}-\d{2}$'),space=Depends(cu
 
 # ---------- Statement import ----------
 
+class RowInput(Strict):
+    date:date
+    description:str=Field(min_length=1,max_length=200)
+    amount:Decimal=Field(gt=-100000000,lt=100000000,decimal_places=2)   # less than nothing: a payment or a refund
+
+    @field_validator('amount')
+    @classmethod
+    def not_nothing(cls,v):
+        if not v:raise ValueError('金額不可為 0')
+        return v
+
+
+class StatementInput(Strict):
+    """What a statement says about itself (modules/statements), as it was read and shown."""
+    issuer:str=Field('',max_length=60)
+    last4:list[str]=Field(default_factory=list,max_length=10)
+    closing:date|None=None
+    due:date|None=None
+    total:Decimal|None=Field(None,gt=-100000000,lt=100000000)
+    minimum:Decimal|None=Field(None,gt=-100000000,lt=100000000)
+    new:Decimal|None=Field(None,gt=-100000000,lt=100000000)
+    previous:Decimal|None=Field(None,gt=-100000000,lt=100000000)
+    paid:Decimal|None=Field(None,gt=-100000000,lt=100000000)
+
+
 class ImportInput(Strict):
     account_id:str
-    csv_text:str=Field(min_length=1,max_length=1_500_000)
+    csv_text:str|None=Field(None,min_length=1,max_length=1_500_000)
     filename:str=Field('',max_length=200)
     mapping:dict[str,str]=Field(default_factory=dict)
+    rows:list[RowInput]|None=Field(None,min_length=1,max_length=500)   # instead of csv_text: read from a PDF or a photo, and confirmed
+    statement:StatementInput|None=None
+    remind:bool=True
+    preview:bool=False   # say what would happen, and do nothing
 
 
 @router.post('/imports',status_code=201)
 def statement_import(data:ImportInput,space=Depends(current_space),user=Depends(current_user),db=Depends(get_db)):
-    config=ledger_settings.load(db);changeable_account(db,space,data.account_id)
-    batch,results,created,errors=import_statement(db,data.account_id,data.csv_text,data.filename,{k:v for k,v in data.mapping.items() if k in ('date','description','amount') and v},config.match_window_days,space_id=space.space_id,user_id=space.user_id)
-    if space.personal:split.rebill(db,user,[r['transaction_id'] for r in results if r['billed']])
-    spaces.log(db,space.space_id,space.user_id,'imported',f'匯入帳單「{batch.filename or "CSV"}」：對到 {batch.matched}、新增 {batch.created}',batch.id,(data.account_id,))
-    for tid in created:enqueue(db,'ledger_classify',{'transaction_id':tid,'user_id':space.user_id},queue='ledger',priority=40)
-    if any(r['direction']=='transfer' for r in results):bills_paid(db,space)
-    db.commit()
-    return {'import':json_value(public(batch)),'results':results,'errors':errors}
+    from ..statements import filing,layout
+    account=changeable_account(db,space,data.account_id);stamp=now()
+    if (data.csv_text is None)==(data.rows is None):raise ValueError('請選擇檔案')
+    if data.rows is not None and account.kind!='credit_card':raise ValueError('PDF 和照片只能匯入信用卡帳戶；銀行帳戶請用 CSV')
+    said=data.statement.model_dump(mode='json') if data.statement else None;rows=[r.model_dump() for r in data.rows or []]
+    source={'rows':filing.rows_of(rows,account.currency),'detail':{'statement':said}} if data.rows is not None else {'csv_text':data.csv_text,'mapping':{k:v for k,v in data.mapping.items() if k in ('date','description','amount') and v}}
+    batch,results,errors=filing.file(db,space,user,data.account_id,filename=data.filename,**source)
+    extra={'check':layout.check([{**r,'amount':str(r['amount'])} for r in rows],said)} if said and rows else {}
+    if data.preview:answer={'import':json_value(public(batch)),'results':results,'errors':errors,**extra,'reminder':filing.bill(db,space,account,said,stamp) if said else None};db.rollback();return answer
+    if said and data.remind:extra['reminder']={'text':filing.remind(db,space,account,said,stamp)[0]}
+    if extra.get('reminder') or any(r['direction']=='transfer' for r in results):bills_paid(db,space)
+    db.commit();filing.counted(results)
+    return {'import':json_value(public(batch)),'results':results,'errors':errors,**extra}
 
 
 @router.get('/imports')

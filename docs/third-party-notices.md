@@ -13,6 +13,8 @@ Noto Sans TC（Google Fonts）用於本機PNG圖表，採SIL Open Font License�
 
 [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) 用於讀取電子發票的 QR code，採 Apache License 2.0；全文見 [zxing-cpp-LICENSE](licenses/zxing-cpp-LICENSE.txt)。它的安裝檔內含 [libzint](https://sourceforge.net/projects/zint/)（產生條碼用，只有測試會用到），採 BSD-3-Clause；全文見 [libzint-LICENSE](licenses/libzint-LICENSE.txt)。
 
+[pypdfium2](https://github.com/pypdfium2-team/pypdfium2) 用於讀取帳單 PDF，採 Apache License 2.0 或 BSD-3-Clause。它的安裝檔內含 [PDFium](https://pdfium.googlesource.com/pdfium/)（BSD-3-Clause 與 Apache License 2.0）和 PDFium 用到的 FreeType、libjpeg-turbo、OpenJPEG、Little CMS、ICU、libpng、libtiff、zlib 等套件，都是寬鬆授權，沒有 GPL 或 AGPL；全文合併在 [pypdfium2-LICENSES](licenses/pypdfium2-LICENSES.txt)。只收 Linux（glibc）安裝檔用到的部分；映像檔裡另有套件附的完整原件。
+
 Matplotlib及其相依授權依各套件分發內容。
 
 

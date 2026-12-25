@@ -79,9 +79,9 @@ def cards(db,user_id):
     A=LedgerAccount;return list(db.scalars(select(A).where(A.space_id==user_id,A.kind=='credit_card',A.archived.is_(False)).order_by(A.name)))
 
 
-def match_card(db,user_id,issuer='',last4='',text=''):
+def match_card(db,user_id,issuer='',last4='',text='',mine=None):
     """(the card or None, the ones it could be)."""
-    mine=cards(db,user_id);labels=lambda a:[a.name,*(a.card_aliases or [])]
+    mine=cards(db,user_id) if mine is None else mine;labels=lambda a:[a.name,*(a.card_aliases or [])]
     if last4:
         same=[a for a in mine if any(last4 in re.findall(r'\d{4}',x) for x in labels(a))]
         if len(same)==1:return same[0],[]
@@ -127,7 +127,7 @@ def _answer(db,r,detail,seen,failure,stamp):
         fill_bill(db,r,seen,stamp)
         if r.amount==0 and not r.detail['missing']:db.delete(r);return f'{r.name}這一期應繳 0 元，不需要設定提醒。',None
     elif seen:fill_sentence(db,r,detail['line'],seen,stamp)
-    elif detail.get('file_id'):db.delete(r);return (failure if failure.startswith(('照片','這個檔案','沒有拿到','已達')) else NO_MODEL),None
+    elif detail.get('file_id'):db.delete(r);return (failure if failure.startswith(('照片','檔案','這個檔案','沒有拿到','已達')) else NO_MODEL),None
     return bot.present(db,r,stamp)   # without a model: what the rules understood of a sentence, to be confirmed
 
 

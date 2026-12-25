@@ -153,7 +153,7 @@ def download(token,file_id,limit):
             data=b''
             for part in response.iter_bytes():
                 data+=part
-                if len(data)>limit:raise ValueError(f'照片太大，請傳 {limit//1_000_000} MB 以內的照片。')
+                if len(data)>limit:raise ValueError(f'檔案太大，請傳 {limit//1_000_000} MB 以內的檔案。')
             return data
     except httpx.RequestError:raise TelegramError('Telegram：沒有拿到檔案') from None
 

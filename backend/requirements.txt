@@ -13,6 +13,7 @@ cryptography>=46,<47
 matplotlib>=3.10,<4
 pillow>=12,<14
 zxing-cpp>=3.2,<4
+pypdfium2>=5.16,<6
 pgvector>=0.4,<1
 prometheus-client>=0.21,<1
 pytest-cov>=6,<8

@@ -125,7 +125,7 @@ def end_membership(db,member):
     db.flush()
 
 
-LEDGER_TABLES=('ledger.reminders','ledger.invoice_sellers','wealth.holdings','wealth.net_worth_snapshots','ledger.transactions','ledger.statement_imports','ledger.merchant_memory','ledger.categories','ledger.accounts')
+LEDGER_TABLES=('ledger.reminders','ledger.invoice_sellers','ledger.statement_passwords','wealth.holdings','wealth.net_worth_snapshots','ledger.transactions','ledger.statement_imports','ledger.merchant_memory','ledger.categories','ledger.accounts')
 
 
 def purge_ledger(db,space_id):

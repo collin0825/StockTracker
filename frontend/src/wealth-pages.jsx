@@ -8,6 +8,7 @@ import {Balances,ShareDialog,SplitEditor,SplitNote} from './split-panel'
 import {CURRENCIES} from './quick-entry'
 import {DueSoon} from './reminders-page'
 import {usable} from './offline'
+import {FilePicker,OtherBill,Reading,STATUS,StatementReview,Unlock,isCsv,signed,useStatement} from './statement'
 import {Heading} from './research-pages'
 import {chartLook,tint,useTheme} from './theme'
 import {SpendingCalendar,CategoryDonut,groupSpending} from './spending-charts'
@@ -123,20 +124,24 @@ export function Review(props){
 }
 
 export function Imports(props){
+ const space=useContext(Space),phone=matchMedia('(pointer:coarse)').matches
  const {data:accounts}=useLoad('/ledger/accounts',props.refresh)
  const {data:history}=useLoad('/ledger/imports',props.refresh)
  const [account,setAccount]=useState(''),[file,setFile]=useState(null),[mapping,setMapping]=useState({date:'',description:'',amount:''}),[result,setResult]=useState(null),[error,setError]=useState('')
- const statusLabel={matched:'已對到',created:'新增',payment:'繳款',already_imported:'已匯入過'}
- async function run(){setError('');try{const text=await file.text();const r=await props.act(()=>post('/ledger/imports',{account_id:account,csv_text:text,filename:file.name,mapping}),'帳單已匯入並完成對帳');setResult(r)}catch(e){setError(e.message)}}
- return <><Heading title="帳單匯入與對帳" subtitle="月底匯入信用卡／銀行 CSV：金額相同、日期 ±3 天、商家相似即視為同一筆，不會重複記帳。外幣消費會和金額接近的台幣帳單配對，並改用帳單金額。"/>
-  <Notice>PDF 帳單多半以身分證字號加密且各銀行格式不同；請先在網銀下載 CSV（或把 PDF 表格另存 CSV）。系統會自動找「消費日／摘要／新臺幣金額」等欄位，並支援民國年。</Notice>
-  <div className="two-columns"><Panel title="匯入"><div className="form-stack padded"><ErrorBox message={error}/><Field label="帳戶"><select value={account} onChange={e=>setAccount(e.target.value)}><option value="">選擇信用卡或銀行帳戶</option>{(accounts||[]).filter(usable).map(a=><option key={a.id} value={a.id}>{a.name} · {kindLabel[a.kind]}</option>)}</select></Field>
-   <Field label="CSV 檔案"><input type="file" accept=".csv,text/csv" onChange={e=>setFile(e.target.files[0]||null)}/></Field>
-   <details><summary className="muted small">自訂欄位名稱（自動偵測失敗時）</summary><div className="form-grid">{[['date','日期欄'],['description','說明欄'],['amount','金額欄']].map(([k,l])=><Field key={k} label={l}><input value={mapping[k]} onChange={e=>setMapping(m=>({...m,[k]:e.target.value}))}/></Field>)}</div></details>
-   <Button disabled={!account||!file} busy={props.busy} onClick={run}><Upload size={15}/>匯入並對帳</Button></div></Panel>
-   <Panel title="匯入紀錄"><DataTable rows={history||[]} empty="尚無匯入。" columns={[{label:'時間',render:x=>dateTime(x.created_at)},{label:'檔案',key:'filename'},{label:'筆數',key:'rows'},{label:'對到',key:'matched'},{label:'新增',key:'created'},{label:'略過',key:'skipped'}]}/></Panel></div>
-  {result&&<Panel title={`結果：對到 ${result.import.matched}、新增 ${result.import.created}、略過 ${result.import.skipped}`} description={result.errors?.length?`${result.errors.length} 行無法解析：`+result.errors.slice(0,3).map(e=>'第'+e.line+'行 '+e.error).join('；'):''}><DataTable rows={result.results} columns={[{label:'日期',key:'date'},{label:'說明',key:'description'},{label:'金額',render:x=><>{money(x.amount)}{x.billed&&<small className="block muted">{inCurrency(x.billed.amount,x.billed.currency)}，原本估 {money(x.billed.estimated)}</small>}</>},{label:'結果',render:x=><Badge status={x.status==='matched'?'ok':''}>{statusLabel[x.status]}</Badge>},{label:'相似度',render:x=>x.score==null?'—':Math.round(x.score*100)+'%'}]}/></Panel>}
- </>
+ const reading=useStatement(),{found}=reading,cards=(accounts||[]).filter(a=>usable(a)&&a.kind==='credit_card'),foreign=x=>accounts?.find(a=>a.id===x.import.account_id)?.currency
+ function chosen(files){setResult(null);setError('');if(files.some(isCsv)){reading.stop();setFile(files.find(isCsv))}else{setFile(null);reading.read(files)}}
+ async function run(){setError('');try{const text=await file.text();const r=await props.act(()=>post('/ledger/imports',{account_id:account,csv_text:text,filename:file.name,mapping}),'帳單已匯入並完成對帳');setResult(r);setFile(null)}catch(e){setError(e.message)}}
+ return <><Heading title="帳單匯入與對帳" subtitle="信用卡帳單可以用 PDF、照片或 CSV；銀行帳戶用 CSV。金額相同、日期 ±3 天、商家相似就視為同一筆，不會重複記帳；同一份帳單再匯入一次，也只會記一次。"/>
+  <div className="imports-page"><div className="two-columns"><Panel title="匯入">{reading.locked?<Unlock locked={reading.locked} onUnlock={reading.unlock} onStop={reading.stop}/>:<div className="form-stack padded"><ErrorBox message={error||reading.error}/>
+   {reading.busy?<Reading text={reading.busy} onStop={reading.stop}/>:<FilePicker onFiles={chosen} phone={phone}/>}
+   {file?<><p className="small"><strong>{file.name}</strong></p><Field label="帳戶"><select value={account} onChange={e=>setAccount(e.target.value)}><option value="">選擇信用卡或銀行帳戶</option>{(accounts||[]).filter(usable).map(a=><option key={a.id} value={a.id}>{a.name} · {kindLabel[a.kind]}</option>)}</select></Field>
+    <details><summary className="muted small">自訂欄位名稱（自動偵測失敗時）</summary><div className="form-grid">{[['date','日期欄'],['description','說明欄'],['amount','金額欄']].map(([k,l])=><Field key={k} label={l}><input value={mapping[k]} onChange={e=>setMapping(m=>({...m,[k]:e.target.value}))}/></Field>)}</div></details>
+    <Button disabled={!account||!file} busy={props.busy} onClick={run}><Upload size={15}/>匯入並對帳</Button></>
+   :<small className="muted">PDF 和照片讀完會先列出每一行給你確認。檔案只在這台主機讀取，讀完就丟；掃描檔和照片由家裡的模型讀，每頁約十幾秒。有密碼的 PDF 會請你輸入，也可以在「記帳設定 → 帳戶」先存好。</small>}</div>}</Panel>
+   <Panel title="匯入紀錄" className="imports-past"><DataTable rows={history||[]} empty="尚無匯入。" columns={[{label:'時間',render:x=>dateTime(x.created_at)},{label:'檔案',key:'filename'},{label:'筆數',key:'rows'},{label:'對到',key:'matched'},{label:'新增',key:'created'},{label:'略過',key:'skipped'}]}/></Panel></div>
+  {found&&!reading.busy&&(found.rows.length?<StatementReview found={found} cards={cards} password={reading.password} act={props.act} onStop={reading.stop} onMore={(files,now)=>reading.read(files,now)} onDone={r=>{reading.stop();setResult(r)}}/>:<OtherBill found={found} personal={space.personal} act={props.act} onStop={reading.stop}/>)}
+  {result&&<Panel title={`結果：對到 ${result.import.matched}、新增 ${result.import.created}、略過 ${result.import.skipped}`} description={[result.reminder?.text,result.errors?.length?`${result.errors.length} 行無法解析：`+result.errors.slice(0,3).map(e=>'第'+e.line+'行 '+e.error).join('；'):''].filter(Boolean).join(' ')}><DataTable rows={result.results} columns={[{label:'日期',key:'date'},{label:'說明',key:'description'},{label:'金額',render:x=><>{signed(x.direction==='expense'?x.amount:-x.amount,foreign(result))}{x.billed&&<small className="block muted">{inCurrency(x.billed.amount,x.billed.currency)}，原本估 {money(x.billed.estimated)}</small>}</>},{label:'結果',render:x=><Badge status={x.status==='matched'?'ok':''}>{STATUS[x.status]}</Badge>},{label:'對到的記錄',render:x=>x.known_as?<>{x.known_as}{x.score!=null&&<small className="block muted">相似 {Math.round(x.score*100)}%</small>}</>:'—'}]}/></Panel>}
+ </div></>
 }
 
 export function Advisor(props){
@@ -167,14 +172,15 @@ function Hits({rows}){return <DataTable rows={rows||[]} empty="沒有相關段�
 
 function AccountForm({initial,onClose,act}){
  const space=useContext(Space)
- const [form,setForm]=useState(initial||{name:'',kind:'bank',currency:'TWD',opening_balance:0,opening_date:today(),card_aliases:[],statement_day:null,due_day:null,archived:false}),[error,setError]=useState('')
+ const [form,setForm]=useState(initial||{name:'',kind:'bank',currency:'TWD',opening_balance:0,opening_date:today(),card_aliases:[],statement_day:null,due_day:null,archived:false}),[secret,setSecret]=useState(null),[error,setError]=useState('')
  const set=(k,v)=>setForm(f=>({...f,[k]:v}))
- return <Modal title={initial?'編輯帳戶':'新增帳戶'} onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');const body={name:form.name,kind:form.kind,currency:form.currency,opening_balance:Number(form.opening_balance)||0,opening_date:form.opening_date||null,card_aliases:form.card_aliases.filter(Boolean),statement_day:form.statement_day||null,due_day:form.due_day||null,archived:!!form.archived,...space.personal&&form.kind==='credit_card'?{remind_due:!!(form.remind_due&&form.due_day)}:{},...initial?{version:initial.version}:{}};try{await act(()=>initial?put('/ledger/accounts/'+initial.id,body):post('/ledger/accounts',body),'帳戶已保存');onClose()}catch(x){setError(x.message)}}}>
+ return <Modal title={initial?'編輯帳戶':'新增帳戶'} onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');const body={name:form.name,kind:form.kind,currency:form.currency,opening_balance:Number(form.opening_balance)||0,opening_date:form.opening_date||null,card_aliases:form.card_aliases.filter(Boolean),statement_day:form.statement_day||null,due_day:form.due_day||null,archived:!!form.archived,...space.personal&&form.kind==='credit_card'?{remind_due:!!(form.remind_due&&form.due_day)}:{},...initial?{version:initial.version}:{}};const save=async()=>{const a=await(initial?put('/ledger/accounts/'+initial.id,body):post('/ledger/accounts',body));if(secret!==null&&form.kind==='credit_card')await put(`/ledger/accounts/${a.id}/statement-password`,{password:secret});return a};try{await act(save,'帳戶已保存');onClose()}catch(x){setError(x.message)}}}>
   <ErrorBox message={error}/><div className="form-grid"><Field label="名稱"><input required value={form.name} onChange={e=>set('name',e.target.value)}/></Field><Field label="類型"><select value={form.kind} onChange={e=>set('kind',e.target.value)}>{Object.entries(kindLabel).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></Field></div>
   <Field label="幣別" hint={initial?'已有交易的帳戶不能更改幣別':'外幣帳戶以原幣記帳，淨值依台銀牌告中價換算成新台幣'}><select value={form.currency} onChange={e=>set('currency',e.target.value)}>{CURRENCIES.map(c=><option key={c} value={c}>{c}</option>)}</select></Field>
   <div className="form-grid"><Field label={form.kind==='credit_card'?'期初未繳金額':'期初餘額'}><input type="number" step="0.01" value={form.opening_balance} onChange={e=>set('opening_balance',e.target.value)}/></Field><Field label="期初日期" hint="此日之前的交易不計入餘額"><input type="date" value={form.opening_date||''} onChange={e=>set('opening_date',e.target.value)}/></Field></div>
   <Field label="Apple 錢包卡片名稱" hint="捷徑送來的 card 欄位與此相符時自動歸到這個帳戶；多個名稱用逗號分隔"><input value={form.card_aliases.join(',')} onChange={e=>set('card_aliases',e.target.value.split(',').map(x=>x.trim()))}/></Field>
   {form.kind==='credit_card'&&<div className="form-grid"><Field label="結帳日"><input type="number" min="1" max="31" value={form.statement_day||''} onChange={e=>set('statement_day',+e.target.value||null)}/></Field><Field label="繳款日"><input type="number" min="1" max="31" value={form.due_day||''} onChange={e=>set('due_day',+e.target.value||null)}/></Field></div>}
+  {form.kind==='credit_card'&&<Field label="帳單 PDF 密碼" hint={secret===''&&initial?.statement_password?'保存後會移除密碼':'多半是身分證字號或生日。加密保存，只用來打開帳單，存好後不會再顯示'}><div className="input-row"><input type="password" name="statement-password" autoComplete="off" maxLength={100} value={secret||''} placeholder={initial?.statement_password&&secret===null?'已儲存；輸入新的可以更換':'沒有密碼就留空'} onChange={e=>setSecret(e.target.value||(initial?.statement_password?null:''))}/>{initial?.statement_password&&<Button type="button" ghost onClick={()=>setSecret(secret===''?null:'')}>{secret===''?'復原':'移除'}</Button>}</div></Field>}
   {form.kind==='credit_card'&&space.personal&&<div className="field"><Check checked={!!(form.remind_due&&form.due_day)} disabled={!form.due_day} onChange={e=>set('remind_due',e.target.checked)}>提醒我繳款</Check><small>{form.due_day?'每個月繳款日提醒，預設三天前和當天早上九點；到「提醒」可以改時間、填金額。':'先填繳款日，才能打開。'}</small></div>}
   {initial&&<Check checked={!!form.archived} onChange={e=>set('archived',e.target.checked)}>封存（不計入淨值）</Check>}<div className="modal-actions"><Button type="submit">保存</Button></div></form></Modal>
 }

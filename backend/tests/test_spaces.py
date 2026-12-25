@@ -62,7 +62,7 @@ def test_who_may_do_what_on_every_route(db):
     make_user(db,'stranger');people={n:login(n) for n in ('olga','eddy','cody','vera','gone','stranger')};admin=login(*OWNER_LOGIN)
     narrow=bearer(people['olga'],scopes=[s for s in policy.SCOPES if s!='admin'])[1]
     routes=[(m,p) for m,p,uses in handlers() if uses];assert len(routes)>20
-    browser_only=[r for r in routes if policy.SESSION in policy.required(r[0],filled(r[1]))];assert browser_only==[('PUT','/api/v1/ledger/accounts/{aid}/grants')]
+    browser_only=[r for r in routes if policy.SESSION in policy.required(r[0],filled(r[1]))];assert sorted(browser_only)==[('PUT','/api/v1/ledger/accounts/{aid}/grants'),('PUT','/api/v1/ledger/accounts/{aid}/statement-password')]
     for method,path in routes:
         url=filled(path)+'?space='+home;ask=lambda client:client.request(method,url,json=None if method=='GET' else {},headers=H)
         # Not a member (any more), an administrator, or a token without this space: as if it did not exist.

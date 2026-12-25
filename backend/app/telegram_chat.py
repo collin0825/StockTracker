@@ -40,6 +40,7 @@ HELP='''直接傳一行就能記帳：
 一次傳多行，會記成多筆。最後面可以加上帳戶或卡片名稱。
 
 也可以傳發票或收據的照片，說明寫「記帳」。
+信用卡帳單直接傳 PDF，或傳明細的照片，說明寫「匯入帳單」。
 
 設定提醒：
 提醒我 1/5 繳國泰卡費 12846
@@ -128,7 +129,7 @@ class Chat:
             elif self.message.get('photo') or self.message.get('document'):
                 from .modules.reminders.bot import Flow
                 Flow(self).photo(self.message)
-            elif any(k in self.message for k in ('voice','audio','video','sticker','location','contact')):self.say('目前只看得懂文字和照片，例如：午餐 120')
+            elif any(k in self.message for k in ('voice','audio','video','sticker','location','contact')):self.say('目前只看得懂文字、照片和 PDF 帳單，例如：午餐 120')
         except TelegramError:raise
         except ValueError as exc:self.say(str(exc)[:500])
 
@@ -144,6 +145,9 @@ class Chat:
         if text.startswith('/'):return self.command(first[1:].split('@')[0].lower(),rest.strip())
         if text in WORDS:return self.command(WORDS[text],'')
         if words.is_list(text):return Flow(self).list()
+        if words.is_statement_photo(text):
+            from .modules.statements.bot import Statements
+            return Statements(self).pointed()
         if words.is_bill_photo(text) and Flow(self).pointed(text):return
         if words.is_receipt_photo(text):
             from .modules.scan.bot import Receipts
@@ -238,6 +242,9 @@ class Chat:
         if kind[:1]=='r':
             from .modules.reminders.bot import Flow
             return Flow(self).press(kind,rest)
+        if kind[:1]=='i':
+            from .modules.statements.bot import Statements
+            return Statements(self).press(kind,rest)
         if kind[:1]=='e':
             from .modules.scan.bot import Receipts
             return Receipts(self).press(kind,rest)

@@ -356,7 +356,7 @@ def test_the_photo_first_and_the_words_later(db,phone,model,clock):
     snap(phone);clock.to(2026,12,25,10,50);assert '先把帳單的照片傳給我' in phone.send('這是帳單提醒')   # too long ago to be sure which one
     old={'message_id':7,'photo':[{'file_id':'big','width':1,'height':1}]};assert '讀取中' in phone.send('這是帳單提醒',reply_to_message=old);work(db);assert '請確認' in phone.last
     n=len(phone.messages);snap(phone,media_group_id='g');snap(phone,media_group_id='g');assert len(phone.messages)==n+1   # one question for an album
-    assert '截圖' in phone.send(None,document={'file_id':'x','mime_type':'application/pdf'}) and 'JPEG' in phone.send(None,document={'file_id':'x','mime_type':'image/gif'}) and '太大' in phone.send(None,document={'file_id':'x','mime_type':'image/png','file_size':99_000_000})
+    assert '讀取帳單中' in phone.send(None,document={'file_id':'x','mime_type':'application/pdf'}) and 'JPEG' in phone.send(None,document={'file_id':'x','mime_type':'image/gif'}) and '太大' in phone.send(None,document={'file_id':'x','mime_type':'image/png','file_size':99_000_000})
     assert '讀取中' in phone.send(None,document={'file_id':'x','mime_type':'image/png','file_size':1000},caption='帳單提醒')
 
 

@@ -179,6 +179,16 @@ class InvoiceSeller(Base):
     updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
 
 
+class StatementPassword(Base):
+    """What opens the PDF statements of a card, encrypted. A table of its own, so that no list of accounts ever carries it."""
+    __tablename__='statement_passwords'
+    __table_args__={'schema':SCHEMA}
+    account_id:Mapped[str]=mapped_column(ForeignKey(SCHEMA+'.accounts.id',ondelete='CASCADE'),primary_key=True)
+    space_id:Mapped[str]=mapped_column('user_id',String(36))
+    encrypted:Mapped[str]=mapped_column(Text)
+    updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
 class WebhookKey(Base):
     __tablename__='webhook_keys'
     __table_args__={'schema':SCHEMA}

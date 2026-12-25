@@ -54,6 +54,7 @@ class Receipts:
     def pointed(self):
         """這是發票, 記帳: about the photo it answers, or the last one of the past minutes."""
         about=self.chat.message.get('reply_to_message') or {}
+        if Flow(self.chat).statement(about):return True
         if about.get('photo') or about.get('document'):
             file=Flow(self.chat).file(about);ref=f'{about["message_id"]}.0'
             with transaction() as db:

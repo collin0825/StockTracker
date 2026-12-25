@@ -234,7 +234,7 @@ def waiting_text(db):return str([x.value for x in db.query(AppSetting).filter(Ap
 
 
 def test_an_invoice_by_photo(db,phone,model):  # noqa: F811
-    codes=invoice('AB12345678','1151224');shot(phone,model,codes);assert [b['text'] for b in phone.buttons()]==['記一筆','設帳單提醒','取消'];n=max(phone.messages)
+    codes=invoice('AB12345678','1151224');shot(phone,model,codes);assert [b['text'] for b in phone.buttons()]==['記一筆','設帳單提醒','匯入帳單明細','取消'];n=max(phone.messages)
     assert '讀取中' in phone.press('記一筆');work(db);assert '這是哪一家店' in phone.messages[n][0] and '340 元｜2026/12/24' in phone.messages[n][0] and not booked(db)
     phone.send('7-11 轉角店');assert phone.last=='請確認這筆支出：\n7-11 轉角店\n340 元｜12/24（四）\n發票 AB12345678\n・乾電池　105 元\n・口罩　210 元\n・牛奶　25 元' and not booked(db)
     phone.press('確認記帳');tx,=booked(db);assert '已記支出 340 元' in phone.last and (tx.merchant_raw,tx.invoice_key,tx.source,tx.note)==('7-11 轉角店','AB12345678@20261224','telegram','發票 AB12345678：乾電池、口罩、牛奶') and tx.occurred_at.astimezone(TZ).isoformat()=='2026-12-24T12:00:00+08:00'

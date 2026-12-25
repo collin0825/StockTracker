@@ -1,4 +1,4 @@
-"""Credit-card / bank statement CSV import and reconciliation.
+"""Credit-card / bank statement import and reconciliation: the rows of a CSV file, or those read from a PDF or a photo.
 
 A statement line matches an existing transaction when the amount is identical, the
 date is within ±N days, and the merchant names are similar enough. Wallet names and
@@ -11,6 +11,9 @@ the estimate, so spending, budgets and balances agree with the bank.
 
 A payment line matches a transfer to this card that is already in the ledger (typed in, or recorded with
 已繳 in a reminder): the same amount, a few days apart. Otherwise the card would be paid twice.
+
+A line that was imported before is left out, also when it now comes from another kind of file: a PDF, a photo and a CSV of
+one statement do not spell a shop in the same way.
 """
 import csv
 import hashlib
@@ -22,7 +25,6 @@ from difflib import SequenceMatcher
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from ...db import now
-from ...core import metrics
 from .models import LedgerTransaction,LedgerAccount,StatementImport,StatementLine
 from .normalize import parse_amount,normalize_merchant
 from .dedupe import fingerprint
@@ -32,8 +34,9 @@ TZ=ZoneInfo('Asia/Taipei')
 DATE_HEADERS=('消費日','交易日','交易日期','消費日期','日期','date','transaction date','posted date','入帳日','入帳日期')
 DESC_HEADERS=('消費明細','交易說明','說明','摘要','商店名稱','特店名稱','消費地點','description','merchant','details','備註')
 AMOUNT_HEADERS=('新臺幣金額','新台幣金額','台幣金額','臺幣金額','消費金額','交易金額','金額','amount','twd amount')
-PAYMENT_WORDS=('繳款','自動扣繳','扣繳','轉帳繳','payment','感謝您')
+PAYMENT_WORDS=('繳款','扣繳','自動扣款','自扣','轉帳繳','繳納','payment','感謝您')
 MAX_ROWS=2000
+SPELLING=.6     # how alike two spellings of one shop are, on the same day with the same amount
 PAYMENT_DAYS=5   # until a transfer appears on the statement, over a long weekend
 BILLED=(Decimal('0.97'),Decimal('1.05'))  # against the board rate: the card's rate, the later day it takes, and a fee of about 1.5 %
 
@@ -89,8 +92,13 @@ def read_rows(csv_text,mapping=None,currency='TWD'):
     return out,errors,cols
 
 
+def is_payment(description,negative):
+    """Money that reached the card, not a purchase that was given back."""
+    return bool(negative) and any(w in str(description).lower() for w in PAYMENT_WORDS)
+
+
 def similarity(a,b):
-    a,b=normalize_merchant(a),normalize_merchant(b)
+    a,b=(normalize_merchant(x).replace('臺','台') for x in (a,b))
     if not a or not b:return 0.0
     if a in b or b in a:return max(.8,SequenceMatcher(None,a,b).ratio())
     return SequenceMatcher(None,a,b).ratio()
@@ -108,32 +116,39 @@ def best(candidates,row,value=lambda c:None):
     if scored and (scored[0][0]>=.45 or (len(scored)==1 and scored[0][1]<=1)):return scored[0][0],scored[0][1],scored[0][3]
 
 
-def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days=3,*,space_id,user_id):
+def imported_before(db,account_id,batch_id,fp,row,direction,used):
+    """The line of an earlier import this row repeats, or None. Every line answers for one row only."""
+    L=StatementLine;same=[x for x in db.scalars(select(L).where(L.account_id==account_id,L.import_id!=batch_id,L.occurred_on==row['date'],L.amount==row['amount'],L.direction==direction,L.status!='already_imported').order_by(L.id)) if x.id not in used]
+    return next((x for x in same if x.fingerprint==fp),None) or max((x for x in same if similarity(x.description,row['description'])>=SPELLING),key=lambda x:similarity(x.description,row['description']),default=None)
+
+
+def import_statement(db,account_id,csv_text='',filename='',mapping=None,window_days=3,*,space_id,user_id,rows=None,detail=None):
+    """`rows` instead of `csv_text`: [{line, date, description, amount, currency, negative}], already read."""
     account=db.get(LedgerAccount,account_id)
     if not account or account.space_id!=space_id:raise ValueError('帳戶不存在')
-    rows,errors,cols=read_rows(csv_text,mapping,account.currency)
-    batch=StatementImport(space_id=space_id,account_id=account_id,filename=filename[:200],rows=len(rows),detail={'columns':cols,'errors':errors[:50]})
+    rows,errors,cols=read_rows(csv_text,mapping,account.currency) if rows is None else (rows,[],{})
+    batch=StatementImport(space_id=space_id,account_id=account_id,filename=filename[:200],rows=len(rows),detail={'columns':cols,'errors':errors[:50],**(detail or {})})
     db.add(batch);db.flush()
-    seen={};consumed=set();created_ids=[];results=[]
+    seen={};consumed=set();repeated=set();created_ids=[];results=[]
     window=timedelta(days=window_days)
     for row in rows:
         key=(row['date'],row['amount'],row['negative'],normalize_merchant(row['description']))
         seen[key]=seen.get(key,0)+1
         fp=line_fingerprint(account_id,row,seen[key])
         status='created';tx_id=None;score=None;billed=None
-        is_payment=row['negative'] and any(w in row['description'].lower() for w in PAYMENT_WORDS)
-        direction='transfer' if is_payment else 'income' if row['negative'] else 'expense'
-        if db.scalar(select(StatementLine.id).where(StatementLine.account_id==account_id,StatementLine.fingerprint==fp).limit(1)):
-            status='already_imported'
+        paying=is_payment(row['description'],row['negative'])
+        direction='transfer' if paying else 'income' if row['negative'] else 'expense'
+        before=imported_before(db,account_id,batch.id,fp,row,direction,repeated)
+        if before:status='already_imported';repeated.add(before.id)
         else:
             start=datetime.combine(row['date']-window,time.min,TZ);end=datetime.combine(row['date']+window,time.max,TZ)
             T=LedgerTransaction;open_ones=select(T).where(T.space_id==space_id,T.is_reconciled.is_(False),T.direction==direction,T.occurred_at>=start,T.occurred_at<=end,(T.account_id==account_id)|(T.account_id.is_(None)),T.id.not_in(consumed))
-            if is_payment:
+            if paying:
                 days=lambda t:abs((t.occurred_at.astimezone(TZ).date()-row['date']).days);wide=timedelta(days=max(PAYMENT_DAYS,window_days));arrived=(T.amount==row['amount'])&(T.currency==row['currency'])|(T.counter_amount==row['amount'])&(row['currency']==account.currency)
                 paid=db.scalars(select(T).where(T.space_id==space_id,T.is_reconciled.is_(False),T.direction=='transfer',T.counter_account_id==account_id,arrived,T.occurred_at>=datetime.combine(row['date']-wide,time.min,TZ),T.occurred_at<=datetime.combine(row['date']+wide,time.max,TZ),T.id.not_in(consumed)))
                 near=sorted(paid,key=lambda t:(days(t),t.created_at));match=(1.0,days(near[0]),near[0]) if near else None
             else:match=best(db.scalars(open_ones.where(T.amount==row['amount'],T.currency==row['currency'])),row)
-            if not match and not is_payment and row['currency']==account.currency==fx.BASE:
+            if not match and not paying and row['currency']==account.currency==fx.BASE:
                 worth={};low,high=BILLED
                 for c in db.scalars(open_ones.where(T.currency!=fx.BASE)):
                     value=c.amount_twd if c.amount_twd is not None else fx.convert(db,c.amount,c.currency,fx.BASE,fx.local_day(c.occurred_at))
@@ -145,24 +160,23 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
             if match:
                 score,_,tx=match;status='matched';tx_id=tx.id;consumed.add(tx.id)
                 tx.is_reconciled=True;tx.updated_at=now()
-                if not is_payment:tx.account_id=tx.account_id or account_id   # where a payment came from, the card does not know
+                if not paying:tx.account_id=tx.account_id or account_id   # where a payment came from, the card does not know
             else:
                 occurred=datetime.combine(row['date'],time(12,0),TZ)
                 norm=normalize_merchant(row['description'])
-                tx=LedgerTransaction(space_id=space_id,account_id=None if is_payment else account_id,counter_account_id=account_id if is_payment else None,
+                tx=LedgerTransaction(space_id=space_id,account_id=None if paying else account_id,counter_account_id=account_id if paying else None,
                     occurred_at=occurred,amount=row['amount'],direction=direction,currency=row['currency'],
                     amount_twd=None if row['currency']==fx.BASE else fx.convert(db,row['amount'],row['currency'],fx.BASE,row['date']),merchant_raw=row['description'][:500],merchant_norm=norm,
                     source='import',status='pending',is_reconciled=True,created_by=user_id,dedupe_hash=fingerprint(space_id,row['amount'],norm,'',direction),raw_payload={'import_id':batch.id,'line':row['line']})
                 db.add(tx);db.flush();tx_id=tx.id
-                status='payment' if is_payment else 'created'
-                if not is_payment:created_ids.append(tx.id)
+                status='payment' if paying else 'created'
+                if not paying:created_ids.append(tx.id)
         line=StatementLine(import_id=batch.id,account_id=account_id,fingerprint=fp,occurred_on=row['date'],description=row['description'][:500],amount=row['amount'],direction=direction,status=status,transaction_id=tx_id,match_score=round(score,3) if score is not None else None)
         db.add(line);db.flush()
         if tx_id:
             tx=db.get(LedgerTransaction,tx_id)
             if tx and not tx.statement_line_id:tx.statement_line_id=line.id
-        metrics.RECONCILE.labels(status).inc()
-        results.append({'line':row['line'],'date':row['date'].isoformat(),'description':row['description'],'amount':str(row['amount']),'direction':direction,'status':status,'transaction_id':tx_id,'score':round(score,3) if score is not None else None,'billed':billed})
+        results.append({'line':row['line'],'date':row['date'].isoformat(),'description':row['description'],'amount':str(row['amount']),'direction':direction,'status':status,'transaction_id':tx_id,'score':round(score,3) if score is not None else None,'billed':billed,'known_as':db.get(LedgerTransaction,tx_id).merchant_raw if status=='matched' else None})
     batch.matched=sum(r['status']=='matched' for r in results)
     batch.created=sum(r['status'] in ('created','payment') for r in results)
     batch.skipped=sum(r['status']=='already_imported' for r in results)

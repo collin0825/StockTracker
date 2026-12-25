@@ -62,7 +62,8 @@ _RULES=[
     (R,r'ledger/webhook-keys',('ledger:read',),NO_SPACE),
     (R,r'ledger/(accounts|categories|transactions|review|summary|imports(/[^/]+)?|memory|balances|settlements)',('ledger:read',),'view'),
     ('POST',r'ledger/(transactions|receipts)',('ledger:write',),'add'),
-    (R,r'ledger/receipts/[^/]+',('ledger:read',),'view'),   # what was read from a picture one sent
+    ('POST',r'ledger/statements(/[^/]+/password)?',('ledger:write',),'manage'),   # only read; what is confirmed goes to ledger/imports
+    (R,r'ledger/(receipts|statements)/[^/]+',('ledger:read',),'view'),   # what was read from a picture one sent
     ('POST',r'ledger/settlements',('ledger:write',),'add'),
     ('DELETE',r'ledger/settlements/[^/]+',('ledger:write',),'edit_own'),
     ('PUT',r'ledger/transactions/[^/]+/split',('ledger:write',),'edit_own'),
@@ -71,6 +72,7 @@ _RULES=[
     ('POST',r'ledger/(transactions/[^/]+/classify|review/confirm-suggestions)',('ledger:write',),'edit_own'),
     ('POST',r'ledger/classify-pending',('ledger:write',),'edit_any'),
     ('PUT',r'ledger/accounts/[^/]+/grants',('ledger:write',SESSION),'own'),   # lets somebody look into an account
+    ('PUT',r'ledger/accounts/[^/]+/statement-password',('ledger:write',SESSION),'manage'),
     ('PUT',r'ledger/accounts/[^/]+/my-share',('ledger:write',),'view'),   # only changes the caller's own net worth
     (W,r'ledger/(accounts|categories|imports|memory)(/[^/]+)?',('ledger:write',),'manage'),
     (R,r'ledger/.+',('ledger:read',)),
@@ -164,7 +166,7 @@ def job_module(kind):
     return 'research'
 
 
-JOB_KINDS={'ledger':('ledger_classify','ledger_embed_memory','fx_sync','reminder_send','reminder_read','ledger_receipt_read'),'wealth':('wealth_ask','net_worth_snapshot','budget_alert')}
+JOB_KINDS={'ledger':('ledger_classify','ledger_embed_memory','fx_sync','reminder_send','reminder_read','ledger_receipt_read','ledger_statement_read'),'wealth':('wealth_ask','net_worth_snapshot','budget_alert')}
 
 
 def hidden_job_kinds(principal):

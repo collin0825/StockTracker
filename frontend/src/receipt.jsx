@@ -9,7 +9,7 @@ const SIDE=3000,WAIT=1500,PATIENCE=180e3
 const UNREADABLE='這個檔案不能當照片讀取。請用 JPEG、PNG 或 WebP，或直接拍照。'
 
 /** The picture as a JPEG no larger than needed, and without the place and the device a camera writes into it. */
-async function smaller(file){
+export async function smaller(file){
  let image,address
  try{
   try{image=await createImageBitmap(file,{imageOrientation:'from-image'})}

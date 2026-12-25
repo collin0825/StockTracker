@@ -9,7 +9,7 @@ CODE_SIDE=4000             # what QR codes are looked for in
 MAX_PIXELS=50_000_000
 MAX_BYTES=10_000_000
 FORMATS={'image/jpeg','image/png','image/webp'}
-_one=threading.Lock()      # an unpacked picture takes up to 150 MB: one at a time
+one_at_a_time=threading.Lock()      # an unpacked picture takes up to 150 MB: one at a time
 
 
 def opened(data,side):
@@ -29,13 +29,13 @@ def opened(data,side):
 
 def shrink(data):
     """A smaller JPEG (place, time and device are gone)."""
-    with _one:out=io.BytesIO();opened(data,LONG_SIDE).save(out,'JPEG',quality=88);return out.getvalue()
+    with one_at_a_time:out=io.BytesIO();opened(data,LONG_SIDE).save(out,'JPEG',quality=88);return out.getvalue()
 
 
 def codes(data,enough=lambda found:bool(found)):
     """The contents of the QR codes as bytes: Chinese in them follows no single encoding. Tries harder until
     `enough` is satisfied: sharper, larger, both, and with one threshold for the whole picture."""
-    with _one:return _codes(data,enough)
+    with one_at_a_time:return _codes(data,enough)
 
 
 def _codes(data,enough):

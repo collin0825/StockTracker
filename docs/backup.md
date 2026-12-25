@@ -24,7 +24,7 @@ grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' ~/.wealth-os/.env       # 自動�
 | 金鑰 | 用途 | 遺失的後果 |
 | --- | --- | --- |
 | `BACKUP_ENCRYPTION_KEY` | 打開備份檔 | 所有備份都救不回來 |
-| `CREDENTIAL_ENCRYPTION_KEY` | 解開資料庫裡的 API 金鑰與 Telegram Token | 帳務資料救得回來，但這些金鑰與 Token 要重新輸入 |
+| `CREDENTIAL_ENCRYPTION_KEY` | 解開資料庫裡的 API 金鑰、Telegram Token 與帳單 PDF 密碼 | 帳務資料救得回來，但這些金鑰、Token 與密碼要重新輸入 |
 
 畫面上的「金鑰識別碼」可以核對手上那把是不是目前用的，它不是金鑰本身。換掉 `BACKUP_ENCRYPTION_KEY` 之後，舊備份仍要用舊的那把打開。
 

@@ -136,7 +136,7 @@ def close(db,r,stamp,result,*,how='',transactions=(),transaction_id=None):
     event=db.merge(event);coming=following(r.cycle_on,r.repeat,r.anchor_day)
     if coming:
         r.due_on=r.cycle_on=coming;r.snoozed_to=None
-        if r.kind=='card':r.amount=None;r.detail={k:v for k,v in r.detail.items() if k not in ('minimum','by_hand')}   # every statement has its own
+        if r.kind=='card':r.amount=None;r.detail={k:v for k,v in r.detail.items() if k not in ('minimum','by_hand','closing')}   # every statement has its own
     else:r.status='done' if result=='paid' else r.status
     touch(db,r,stamp);return event
 
@@ -166,6 +166,7 @@ def unpay(db,r,due,stamp):
 
 def _window(r,account):
     """From when a transfer to the card is about this bill."""
+    if r.detail.get('closing'):return date.fromisoformat(r.detail['closing'])+timedelta(days=1)   # the statement said which day it was made
     if account and account.statement_day:
         day=on_day(r.due_on.year,r.due_on.month,account.statement_day);return day if day<r.due_on else on_day(r.due_on.year,r.due_on.month-1,account.statement_day)
     return on_day(r.due_on.year,r.due_on.month-1,r.due_on.day)+timedelta(days=1)

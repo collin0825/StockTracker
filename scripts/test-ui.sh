@@ -1,10 +1,11 @@
 #!/bin/sh
 # Uses the application in a real browser (browser-tests/): two people with a shared ledger, a phone without a
-# network, then the look of every page and people who make their own account, then photographed receipts. Against a copy with an empty database, its own network and a throwaway password; the running
+# network, then the look of every page and people who make their own account, then photographed receipts and card
+# statements. Against a copy with an empty database, its own network and a throwaway password; the running
 # application is not touched. Two run at the same time; three would leave a small machine without memory.
 # It tests the images as built: run `podman compose build api web` (or docker) first.
 #   sh scripts/test-ui.sh            screenshots of a failure go to browser-tests/shots
-#   sh scripts/test-ui.sh look    only this part (household, offline, look, signup, receipt)
+#   sh scripts/test-ui.sh look    only this part (household, offline, look, signup, receipt, statement)
 #   KEEP=1 sh scripts/test-ui.sh     leaves the copy running to look at; the next run removes it
 set -eu
 cd "$(dirname "$0")/.."
@@ -14,7 +15,7 @@ backend=${BACKEND_IMAGE:-localhost/twstock-backend:0.2}
 web=${WEB_IMAGE:-localhost/twstock-web:0.2}
 password=throwaway-$$
 
-clean() { "$engine" rm -f $name-household $name-offline $name-look $name-signup $name-receipt $name-web $name-worker $name-api $name-db >/dev/null 2>&1 || true; "$engine" network rm $name >/dev/null 2>&1 || true; }
+clean() { "$engine" rm -f $name-household $name-offline $name-look $name-signup $name-receipt $name-statement $name-web $name-worker $name-api $name-db >/dev/null 2>&1 || true; "$engine" network rm $name >/dev/null 2>&1 || true; }
 finish() {
   status=$?; trap - EXIT
   if [ $status != 0 ]; then for x in api worker; do echo "--- $x"; "$engine" logs --tail 30 $name-$x 2>&1 || true; done; fi
@@ -40,14 +41,18 @@ for _ in $(seq 60); do "$engine" exec $name-api python -c "import urllib.request
 app --rm -i "$backend" python - <browser-tests/market.py
 mkdir -p browser-tests/shots; chmod 777 browser-tests/shots
 "$engine" run --rm -i --network none -v "$PWD/browser-tests/shots:/shots" "$backend" python - <browser-tests/receipts.py
+"$engine" run --rm -i --network none -v "$PWD/browser-tests/shots:/shots" "$backend" python - <browser-tests/statements.py
 browser() { "$engine" run --name $name-$1 --network $name -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/browser-tests/shots:/shots" localhost/twstock-browser-tests node $1.js >browser-tests/shots/$1.log 2>&1; }
-failed=0; parts=${*:-household offline look signup receipt}
+failed=0; parts=${*:-household offline look signup receipt statement}
 if [ $# = 0 ]; then
   browser household & one=$!; browser offline & two=$!
   wait $one || failed=1; wait $two || failed=1
   browser look & one=$!; browser signup & two=$!
   wait $one || failed=1; wait $two || failed=1
-  browser receipt || failed=1
+  browser receipt || failed=1   # one after the other: both set up the model that reads
+  browser statement || failed=1
 else for x in $parts; do browser "$x" || failed=1; done; fi
 for x in $parts; do cat browser-tests/shots/$x.log; done
+# Receipts and statements are never on a disk, not even for the moment of an upload.
+if "$engine" logs $name-web 2>&1 | grep -q 'buffered to a temporary file'; then echo 'BAD  an upload was written to a temporary file by the web server'; failed=1; else echo 'ok   no upload was written to a temporary file'; fi
 exit $failed

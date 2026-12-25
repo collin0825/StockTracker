@@ -249,33 +249,44 @@ class Flow:
         if message.get('photo'):
             fits=[p for p in message['photo'] if p.get('file_size',0)<=reader.MAX_BYTES];return max(fits or message['photo'],key=lambda p:p.get('width',0)*p.get('height',0))['file_id']
         document=message.get('document') or {};kind=document.get('mime_type','')
-        if kind=='application/pdf':raise Refused('目前還不能讀 PDF。請先把帳單截圖，再傳圖片給我。')
-        if kind not in reader.FORMATS:raise Refused('只能讀照片（JPEG、PNG、WebP）。'+('iPhone 的 HEIC 照片請直接用「照片」傳送，不要用檔案。' if 'hei' in kind else ''))
+        if kind not in reader.FORMATS:raise Refused('只能讀照片（JPEG、PNG、WebP）和 PDF 帳單。'+('iPhone 的 HEIC 照片請直接用「照片」傳送，不要用檔案。' if 'hei' in kind else ''))
         if document.get('file_size',0)>reader.MAX_BYTES:raise Refused(f'檔案太大，請傳 {reader.MAX_BYTES//1_000_000} MB 以內的照片。')
         return document['file_id']
 
     def photo(self,message):
+        from ..statements.bot import Statements,is_pdf
+        if is_pdf(message.get('document')):return Statements(self.chat).received(message)
         file=self.file(message);ref=f'{message["message_id"]}.0';group=message.get('media_group_id')
         with transaction() as db:
             self.chat.person(db,'ledger:write')
             if group and last_photo(db,self.chat.user_id,self.stamp-timedelta(minutes=PHOTO_MINUTES),group):return   # one question for an album
             keep(db,self.chat.user_id,ref,message.get('caption') or '',self.local,photo=file,group=group)
-        if words.wants_bill(message.get('caption')):return self.bill(file,ref)
         alone='一次只能處理一張，其他的請分開傳。' if group else ''
+        if words.wants_statement(message.get('caption')):
+            if alone:self.chat.say(alone)
+            return Statements(self.chat).start(ref)
+        if words.wants_bill(message.get('caption')):return self.bill(file,ref)
         if words.wants_receipt(message.get('caption')):
             if alone:self.chat.say(alone)
             from ..scan.bot import Receipts
             return Receipts(self.chat).start(ref)
-        self.chat.say('這張照片要做什麼？'+('\n'+alone if alone else ''),[[button('記一筆','ek:'+ref),button('設帳單提醒','rk:'+ref)],[button('取消','rc:'+ref)]])
+        self.chat.say('這張照片要做什麼？'+('\n'+alone if alone else ''),[[button('記一筆','ek:'+ref),button('設帳單提醒','rk:'+ref)],[button('匯入帳單明細','ik:'+ref),button('取消','rc:'+ref)]])
 
     def pointed(self,text):
         """這是帳單提醒: about the photo it answers, or the last one of the past minutes."""
         about=self.chat.message.get('reply_to_message') or {}
+        if self.statement(about):return True
         if about.get('photo') or about.get('document'):self.bill(self.file(about),f'{about["message_id"]}.0');return True
         with transaction() as db:self.chat.person(db,'ledger:write');found=last_photo(db,self.chat.user_id,self.stamp-timedelta(minutes=PHOTO_MINUTES))
         if found:self.bill(*found);return True
         if words.is_reminder(text):self.chat.say('請先把帳單的照片傳給我。也可以直接用文字設定，'+EXAMPLE);return True
         return False
+
+    def statement(self,about):
+        """Whether these words answer a PDF: that is read in one way only."""
+        from ..statements.bot import Statements,is_pdf
+        if not is_pdf(about.get('document')):return False
+        Statements(self.chat).received(about);return True
 
     def bill(self,file,ref,show=False):
         with transaction() as db:
