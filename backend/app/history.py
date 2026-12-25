@@ -1,6 +1,6 @@
 from datetime import timedelta
 from zoneinfo import ZoneInfo
-from sqlalchemy import select,text
+from sqlalchemy import select,func,text
 from .models import Instrument,Source,Fact,Job,AppSetting
 from .db import now
 from .data import public,json_value
@@ -36,6 +36,11 @@ def plan_instrument(db,iid,months=None):
         if job.status in ('failed','cancelled','expired') and job.updated_at.date()<today:job.status='pending';job.attempts=0;job.scheduled_at=now()
         jobs.append(job.id)
     return {'instrument_id':iid,'months':months,'jobs':jobs,'target_start':month_start(today,-months).isoformat()}
+
+
+def months_waiting(db,iid):
+    """How many months of one stock are still being fetched in the background."""
+    return db.scalar(select(func.count()).select_from(Job).where(Job.status.in_(['pending','running']),Job.kind=='source_sync',Job.dedup_key.startswith('history-month:'),Job.payload['instrument_id'].astext==iid))
 
 
 def plan_history(db,include_market=True):

@@ -438,7 +438,10 @@ if enqueue_job and tx.status=='pending':
 | `spending-charts.jsx` | 消費月曆與分類圓餅圖 |
 | `family-page.jsx`、`split-panel.jsx` | 家庭共享、分帳 |
 | `reminders-page.jsx` | 提醒頁；總覽的待辦也用它的「7 天內到期」 |
-| `research-pages.jsx`、`strategy-pages.jsx`、`reports-page.jsx` | 研究總覽、個股、策略與選股、回測、報告 |
+| `research-pages.jsx` | 研究總覽、個股研究、選股票的選單、即時五檔 |
+| `strategy-pages.jsx` | 策略管理、條件選股、策略成績單 |
+| `practice-pages.jsx` | 不用真錢的三頁：策略回測、模擬帳戶、條件監控 |
+| `reports-page.jsx` | 研究報告 |
 | `flows-page.jsx` | 籌碼流向頁，以及個股頁的「籌碼」區 |
 | `settings-pages.jsx`、`workflow-events.jsx`、`event-schedules.jsx`、`routing-fields.jsx` | 資料來源、模型、Agent、排程 |
 | `mcp-page.jsx`、`storage-page.jsx`、`backup-panel.jsx` | 外部 MCP、容量、備份 |
@@ -588,7 +591,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 | `gateway/nginx.conf` | 對外只開放 Apple Pay 記帳的兩個網址 |
 | `monitoring/prometheus/` | 收集哪些數字、什麼情況要告警 |
 | `monitoring/grafana/build_dashboards.py` | 打包時在容器裡產生監控圖表 |
-| `browser-tests/` | 家庭共用帳本、離線記帳、每頁外觀、註冊與登入、拍照記帳、帳單匯入的瀏覽器測試 |
+| `browser-tests/` | 家庭共用帳本、離線記帳、每頁外觀、研究頁的操作、註冊與登入、拍照記帳、帳單匯入的瀏覽器測試 |
 | `scripts/configure.sh` | 建立 `.env` |
 | `scripts/test.sh`、`scripts/test-ui.sh` | 執行後端測試、瀏覽器測試 |
 | `scripts/test-proxy.sh` | 確認沒有人能假冒 Tailscale 身分或來源位址 |

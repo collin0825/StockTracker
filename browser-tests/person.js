@@ -42,6 +42,9 @@ function audit(){
     if(!seen(e)||e.closest('.chart')||e.tagName==='A'&&getComputedStyle(e).display==='inline')continue
     const box=(['checkbox','radio','file'].includes(e.type)&&e.closest('label')||e).getBoundingClientRect();if(box.height<43.5||box.width<43.5)found.add(`${Math.round(box.width)}×${Math.round(box.height)} to touch: ${named(e)}`)
   }
+  // A list of choices that does not even show the beginning of what is chosen.
+  const pen=document.createElement('canvas').getContext('2d')
+  for(const e of root.querySelectorAll('select')){if(!seen(e))continue;const s=getComputedStyle(e),room=e.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight);pen.font=s.font;const words=e.selectedOptions[0]?.text||'';if(room<Math.min(pen.measureText(words).width,parseFloat(s.fontSize)*3))found.add(`${Math.round(room)}px for「${words.slice(0,14)}」in ${named(e)}`)}
   // What is cut off: a row of choices may be moved sideways, a table or a panel on a phone may not.
   for(const e of root.querySelectorAll('*')){
     if(['INPUT','TEXTAREA','SELECT','PRE','CODE'].includes(e.tagName)||e.closest('svg,.chart,.tab-row,.sr-only')||!seen(e)||e.clientWidth<2)continue

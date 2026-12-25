@@ -3,7 +3,7 @@
 // lead, that going back and loading again stay on the same page, and that the chosen look stays.
 // Started by scripts/test-ui.sh; SEE=1 keeps a picture of every screen, WIDTH=390 and ONLY=home,ledger look at some of them (ONLY=situations: at the first page alone).
 import {SHOTS,check,finish,person,problems,show} from './person.js'
-import {household,money,newcomer,past,signIn} from './life.js'
+import {household,money,newcomer,past,research,signIn} from './life.js'
 
 const PAGES='home,ledger,ledger/review,ledger/imports,ledger/family,ledger/advisor,reminders,research,research/stock,research/flows,research/strategies,research/screener,research/scorecard,research/backtests,research/paper,research/monitor,research/reports,ai/flows,ai/settings,settings/ledger,settings/account,settings/telegram,settings/admin/sources,settings/admin/models,settings/admin/mcp,settings/admin/bots,settings/admin/storage,settings/admin/users'.split(',').filter(p=>!process.env.ONLY||process.env.ONLY.split(',').includes(p))
 const FORMER={wealth:'home',review:'ledger/review',imports:'ledger/imports',advisor:'ledger/advisor',family:'ledger/family','ledger-settings':'settings/ledger',overview:'research',flows:'research/flows',strategies:'research/strategies',screener:'research/screener',scorecard:'research/scorecard',backtests:'research/backtests',paper:'research/paper',monitor:'research/monitor',reports:'research/reports',agents:'ai/flows',schedules:'ai/settings',sources:'settings/admin/sources',models:'settings/admin/models',mcp:'settings/admin/mcp','telegram-bots':'settings/admin/bots',storage:'settings/admin/storage',users:'settings/admin/users',account:'settings/account',telegram:'settings/telegram'}
@@ -32,7 +32,7 @@ try{
   const first=await person('first',1440);await signIn(first,'helper')
   const lin=await person('lin',1440),yu=await person('yu',1440),vera=await person('vera',1440),kit=await person('kit',1440)
   await newcomer(first,lin,'lin','林小明','admin');await newcomer(first,yu,'yuki','美美','member');await newcomer(first,vera,'vera','阿姨','viewer');await newcomer(first,kit,'kit','小安','member',['research:read']);const nova=await person('nova',1440);await newcomer(first,nova,'nova','新朋友','member');await nova.close()
-  await money(lin);await household(lin,yu,vera);await money(kit,{shares:false});await first.close()
+  await money(lin);await research(lin);await household(lin,yu,vera);await money(kit,{shares:false});await first.close()
   const tours=[['desktop look',1440],['phone look',390],['tablet look',820],['small phone look',360]].filter(x=>!process.env.WIDTH||process.env.WIDTH.split(',').includes(String(x[1])))
   const seen=[];if(PAGES.length)for(const x of tours)seen.push(await tour(...x))   // one after the other: two at once need more memory than a small machine has
   if(process.env.WIDTH||process.env.ONLY&&PAGES.length)await finish()

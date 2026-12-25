@@ -1,108 +1,102 @@
+// 台股研究：the market and one's own shares at a glance, and everything about one stock.
 import React,{useEffect,useState} from 'react'
+import {ArrowRight,Download,Plus,Search,Star} from 'lucide-react'
 import {ManualRefresh} from './manual-refresh'
-import {StockFlows} from './flows-page'
-import {ArrowUpRight,ArrowRight,Star,Plus,Play,Download,RefreshCw,ShieldCheck,Radio,FileText,Clock,CheckCircle2,Database,FlaskConical} from 'lucide-react'
-import {api,post,patch,waitJob,fmt,pct,dateTime} from './api'
-import {Button,Heading,Move,AVERAGES,Can,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Stat,ExternalLink,Modal,DataTable,Chart,useLoad} from './components'
+import {StockFlows,day,short} from './flows-page'
+import {api,dateTime,fmt,patch,post} from './api'
+import {AVERAGES,Badge,Button,Can,Chart,DataTable,Empty,ErrorBox,ExternalLink,Failed,Heading,Item,Loading,Move,Notice,Panel,Tile,useLoad} from './components'
 
-function StockSelect({instruments,selected,setSelected,filter}){
- const [query,setQuery]=useState('')
- const eligible=instruments.filter(filter||(()=>true))
- let options=eligible.filter(x=>(x.code+x.name+x.market).toLowerCase().includes(query.toLowerCase())).slice(0,60)
- const current=eligible.find(x=>x.id===selected)
- if(current&&!options.some(x=>x.id===current.id))options=[current,...options]
- return <div className="stock-selector">{eligible.length>30&&<input aria-label="搜尋股票" placeholder="股號／名稱" value={query} onChange={e=>setQuery(e.target.value)}/>}<select aria-label="選擇股票" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">選擇研究標的</option>{options.map(x=><option key={x.id} value={x.id}>{x.code} {x.name} · {x.market}</option>)}</select></div>
+export function StockSelect({instruments,selected,setSelected,filter,none='選擇研究標的'}){
+ const [query,setQuery]=useState(''),eligible=instruments.filter(filter||(()=>true)),current=eligible.find(x=>x.id===selected)
+ let options=eligible.filter(x=>(x.code+x.name+x.market).toLowerCase().includes(query.trim().toLowerCase())).slice(0,60)
+ if(current&&!options.includes(current))options=[current,...options]
+ return <div className="stock-selector">{eligible.length>30&&<span className="search"><Search size={15}/><input aria-label="搜尋股票" placeholder="股號或名稱" value={query} onChange={e=>setQuery(e.target.value)}/></span>}<select aria-label="選擇股票" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">{none}</option>{options.map(x=><option key={x.id} value={x.id}>{x.code} {x.name} · {x.market==='TWSE'?'上市':x.market==='TPEX'?'上櫃':x.market}</option>)}</select></div>
 }
-function QuietAction({act,fn,message,children,...props}){return <Button {...props} onClick={()=>act(fn,message).catch(()=>{})}>{children}</Button>}
+const phone=()=>innerWidth<=720
+/** News with their source and time. */
+export function News({items}){return <ul className="items news">{items.map(x=><Item key={x.id} title={<ExternalLink href={x.url}>{x.title}</ExternalLink>} sub={x.source+' · '+dateTime(x.at||x.published_at||x.first_seen_at)}/>)}</ul>}
 
+// ---------- 研究總覽 ----------
+
+/** Which industries institutions buy or sell faster than usual. */
+function FlowGlance({flows}){
+ const {sessions:s,quadrants}=flows;if(!s.ready)return <p className="muted small">還差 {s.missing} 個交易日的籌碼資料，補齊後會列出加速買進和賣出的產業。</p>
+ return [['buying_more','rise','▲'],['selling_more','fall','▼']].map(([key,tone,mark])=>{const found=flows.groups.filter(g=>g.quadrant===key).sort((a,b)=>Math.abs(b.sum5)-Math.abs(a.sum5)).slice(0,3)
+  return <div key={key} className={'tone '+tone}><b>{mark} {quadrants[key]}</b><span>{found.length?found.map((g,i)=><React.Fragment key={g.id}>{i>0&&'、'}<span className="nowrap">{g.name} {short(g.sum5)}</span></React.Fragment>):'目前沒有'}</span></div>})
+}
+function dataState(d,llm){
+ const h=d.history_progress||{},open=(h.pending||0)+(h.running||0)
+ return `${fmt(d.instruments)} 檔標的、${fmt(d.bars)} 筆日線，自選股保留三年，其他十八個月。`+(open||h.succeeded?`歷史補抓完成 ${fmt(h.succeeded||0)} 項${open?`，待執行 ${fmt(h.pending||0)} 項，執行中 ${fmt(h.running||0)} 項；免費來源有額度，會自動延後`:''}。`:'')+(llm?'報告會請模型研判。':'報告目前只用來源和規則。')
+}
+export function Overview(props){
+ const {data,error}=useLoad('/dashboard',props.refresh),{data:flows}=useLoad('/market/flows?who=total',props.refresh),admin=props.me?.role==='admin'
+ const index=data?.market_index,bars=index?.bars||[],last=bars.at(-1),before=bars.at(-2),list=data?.watchlist||[],cards=data?.watchcards||[]
+ const study=id=>{props.setSelected(id);props.go('research/stock')}
+ const move=(i,by)=>{const ids=list.map(x=>x.id);[ids[i],ids[i+by]]=[ids[i+by],ids[i]];props.act(()=>api('/watchlist/order',{method:'PUT',body:JSON.stringify({ids})}),'自選順序已保存').catch(()=>{})}
+ return <>
+  <Heading>{admin&&<ManualRefresh {...props}/>}</Heading>
+  {!data?error?<Failed message={error}/>:<><Panel><Loading lines={6}/></Panel><Panel><Loading/></Panel></>:<>
+  <Panel title={<>加權指數{last&&<Badge>收盤 · {last.date}</Badge>}</>} action={<div className="row-actions"><span className="ma-key"><i style={{background:AVERAGES.ma20}}/>MA20</span><span className="ma-key"><i style={{background:AVERAGES.ma60}}/>MA60</span>{admin&&<Button ghost onClick={()=>props.go('settings/admin/sources')}>管理大盤來源</Button>}</div>}>
+   {last?<><div className="quote"><strong>{fmt(last.close,2)}</strong>{before&&<><Move pill value={last.close/before.close-1}/><span className="muted">{last.close>before.close?'+':last.close<before.close?'−':''}{fmt(Math.abs(last.close-before.close),2)} 點</span></>}</div>
+    <Chart bars={bars} indicators={index.indicators} height={phone()?230:300} hideVolume/></>:<Empty title="還沒有大盤資料" text="收到證交所的收盤資料後會顯示。"/>}
+  </Panel>
+  <div className="section-head"><h2>前四檔自選股</h2>{!!list.length&&<span className="muted small">共追蹤 {list.length} 檔</span>}</div>
+  {cards.length?<div className="watchcards">{cards.map((c,i)=>{const at=c.bars.at(-1);return <Panel key={c.instrument.id} title={<button type="button" className="stock-link" onClick={()=>study(c.instrument.id)}><strong>{i+1}. {c.instrument.code} {c.instrument.name}</strong></button>} description={`${c.industry} · ${at?.date||'歷史補抓中'}`} action={<div className="watch-price"><strong>{at?fmt(at.close,2):'—'}</strong><Move value={c.change}/></div>}><Chart bars={c.bars} indicators={c.indicators} height={170}/></Panel>})}
+    {cards.length<4&&<Can needs="research:write"><button type="button" className="add-card" onClick={()=>props.go('research/stock')}><Plus size={18}/>加入自選股</button></Can>}</div>
+   :<Panel><Empty title="還沒有自選股" text={<Can needs="research:write" otherwise="有自選股時，走勢會顯示在這裡。">加入之後，走勢會顯示在這裡，系統也會補抓三年的歷史。</Can>} action={<Can needs="research:write"><Button className="yuzu" onClick={()=>props.go('research/stock')}>選擇個股</Button></Can>}/></Panel>}
+  <div className="two-columns">
+   <Panel title="自選股顯示順序" description="前四檔會顯示走勢圖。">{list.length?<ul className="items">{list.map((x,i)=><Item key={x.id} title={<button type="button" className="stock-link" onClick={()=>study(x.id)}><strong>{x.code}</strong>{x.name}</button>} sub={x.industry} side={<Can needs="research:write"><span className="row-actions"><Button secondary className="small" aria-label={`上移 ${x.name}`} disabled={i===0||props.busy} onClick={()=>move(i,-1)}>上移</Button><Button secondary className="small" aria-label={`下移 ${x.name}`} disabled={i===list.length-1||props.busy} onClick={()=>move(i,1)}>下移</Button></span></Can>}/>)}</ul>:<div className="table-empty">還沒有自選股</div>}</Panel>
+   <Panel title="籌碼與事件" description={flows?.sessions?.last&&`三大法人近 5 日，資料到 ${day(flows.sessions.last)}`} action={<Button ghost onClick={()=>props.go('research/flows')}>籌碼流向 <ArrowRight size={14}/></Button>}>
+    <div className="glance">{flows?<FlowGlance flows={flows}/>:<Loading lines={2}/>}</div>
+    {data.events?.length?<News items={data.events.slice(0,5)}/>:<div className="table-empty">還沒有收到消息</div>}
+    <p className="panel-note">{dataState(data,props.system?.llm_enabled)}</p></Panel>
+  </div></>}
+ </>
+}
+
+// ---------- 個股研究 ----------
+
+/** The five best bids and offers, when a live source is connected; prices are never made up. */
 export function OrderBook({iid}){
- const [quote,setQuote]=useState(null),[status,setStatus]=useState('未接入即時行情')
- useEffect(()=>{setQuote(null);if(!iid)return;let stopped=false,ws,timer
-  function connect(){ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/v1/ws/market`);ws.onopen=()=>ws.send(JSON.stringify({instrument_id:iid}));ws.onmessage=e=>{try{const x=JSON.parse(e.data);setQuote(x.quote);setStatus(x.status||'等待行情')}catch{}};ws.onclose=()=>{if(!stopped){setStatus('行情尚未接入');timer=setTimeout(connect,10000)}};ws.onerror=()=>ws.close()}
+ const [quote,setQuote]=useState(null),[status,setStatus]=useState('')
+ useEffect(()=>{setQuote(null);setStatus('');if(!iid)return;let stopped=false,ws,timer
+  function connect(){ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/v1/ws/market`);ws.onopen=()=>ws.send(JSON.stringify({instrument_id:iid}));ws.onmessage=e=>{try{const x=JSON.parse(e.data);setQuote(x.quote);setStatus(x.status||'')}catch{}};ws.onclose=()=>{if(!stopped)timer=setTimeout(connect,10000)};ws.onerror=()=>ws.close()}
   connect();return()=>{stopped=true;clearTimeout(timer);ws?.close()}
  },[iid])
  const bids=quote?.bids||[],asks=quote?.asks||[]
- return <Panel title="即時五檔" action={<Badge>{quote?.mode==='live'?'即時串流':quote?.mode==='replay'?'示範重播':'待接入'}</Badge>} className="orderbook"><div className="book-price"><span>最新成交</span><strong>{quote?.last_price?fmt(quote.last_price,2):'—'}</strong><small>{status}</small></div><div className="book-headers"><span>買量</span><span>委買價</span><span>委賣價</span><span>賣量</span></div>{Array.from({length:5},(_,i)=><div className="book-row" key={i}><span>{bids[i]?fmt(bids[i].volume):'—'}</span><b className="rise">{bids[i]?fmt(bids[i].price,2):'—'}</b><b className="fall">{asks[i]?fmt(asks[i].price,2):'—'}</b><span>{asks[i]?fmt(asks[i].volume):'—'}</span></div>)}<div className="book-footer">{quote?.event_time?dateTime(quote.event_time):'未連接來源時不顯示虛構報價'}<br/>量的單位：{quote?.volume_unit||'由來源指定'}</div><div className="book-links"><ExternalLink href="https://mis.twse.com.tw/stock/index">證交所市況</ExternalLink>{iid&&<ExternalLink href={'https://tw.stock.yahoo.com/quote/'+iid.split(':')[1]+(iid.startsWith('TPEX')?'.TWO':'.TW')}>Yahoo 台股</ExternalLink>}</div></Panel>
+ return <Panel title="即時五檔" action={<Badge>{quote?.mode==='live'?'即時':quote?.mode==='replay'?'重播':'待接入'}</Badge>} className="orderbook">
+  {quote?<><div className="book-price"><span>最新成交</span><strong>{quote.last_price?fmt(quote.last_price,2):'—'}</strong>{status&&<small>{status}</small>}</div><div className="book-headers"><span>買量</span><span>委買價</span><span>委賣價</span><span>賣量</span></div>{Array.from({length:5},(_,i)=><div className="book-row" key={i}><span>{bids[i]?fmt(bids[i].volume):'—'}</span><b>{bids[i]?fmt(bids[i].price,2):'—'}</b><b>{asks[i]?fmt(asks[i].price,2):'—'}</b><span>{asks[i]?fmt(asks[i].volume):'—'}</span></div>)}<div className="book-footer">{quote.event_time&&dateTime(quote.event_time)}　量的單位：{quote.volume_unit||'由來源指定'}</div></>
+   :<p className="panel-note">還沒有接盤中報價，所以不顯示五檔。</p>}
+  <div className="book-links"><ExternalLink href="https://mis.twse.com.tw/stock/index">證交所市況</ExternalLink>{iid&&<ExternalLink href={'https://tw.stock.yahoo.com/quote/'+iid.split(':')[1]+(iid.startsWith('TPEX')?'.TWO':'.TW')}>Yahoo 台股</ExternalLink>}</div></Panel>
 }
-
-export function Overview(props){
- const {data,error}=useLoad('/dashboard',props.refresh)
- const market=data?.market_index,marketBars=market?.bars||[],marketLast=marketBars.at(-1)
- const change=marketBars.length>1?marketLast.close/marketBars.at(-2).close-1:null
- async function reorder(index,offset){const ids=data.watchlist.map(x=>x.id),target=index+offset;if(target<0||target>=ids.length)return;[ids[index],ids[target]]=[ids[target],ids[index]];await props.act(()=>api('/watchlist/order',{method:'PUT',body:JSON.stringify({ids})}),'自選順序已保存')}
- return <>
-  <Heading>{props.me?.role==='admin'&&<ManualRefresh {...props}/>}</Heading>
-  <ErrorBox message={error}/>
-  <div className="stats-row"><Stat label="真實資料標的" value={fmt(data?.instruments)} detail="以來源實際入庫為準"/><Stat label="日線資料版本" value={fmt(data?.bars)} detail="歷史補抓持續在背景進行"/><Stat label="自選追蹤" value={data?.watchlist?.length??'—'} detail="自選三年 · 其他十八個月"/><Stat label="研究模式" value={props.system?.llm_enabled?'模型研判':'來源與規則'} detail="Gemma 與 Gemini 可分別綁定"/></div>
-  <Panel title="台股加權指數 TAIEX" description={marketLast?`證交所 · ${marketLast.date} · 收盤資料`:'等待證交所大盤資料；未使用個股或示範價格代替'} action={<Badge>台股大盤</Badge>}>
-   <div className="quote-heading"><div><span>TAIEX <b>發行量加權股價指數</b></span><div><strong>{marketLast?fmt(marketLast.close,2):'—'}</strong><Move value={change} none="等待可比較資料"/></div></div><div className="chart-legend average-controls"><span><i style={{background:AVERAGES.ma20}}/>MA20</span><span><i style={{background:AVERAGES.ma60}}/>MA60</span></div></div>
-   <Chart bars={marketBars} indicators={market?.indicators} height={310} hideVolume/>
-   <div className="panel-bottom"><span>加權指數原始日線 · 非盤中即時報價</span>{props.me?.role==='admin'&&<button onClick={()=>props.go('settings/admin/sources')}>管理大盤來源 <ArrowRight size={14}/></button>}</div>
-  </Panel>
-  <div className="watchcards">{Array.from({length:4},(_,i)=>{const card=data?.watchcards?.[i],last=card?.bars?.at(-1);return <Panel key={card?.instrument.id||i} title={card?`${i+1}. ${card.instrument.code} ${card.instrument.name}`:`自選位置 ${i+1}`} description={card?`${card.industry} · ${last?.date||'歷史補抓中'}`:'依自選順序顯示前四檔'} action={card&&<button className="text-button" onClick={()=>{props.setSelected(card.instrument.id);props.go('research/stock')}}>研究 <ArrowUpRight size={14}/></button>}>{card?<><div className="watchcard-quote"><strong>{last?fmt(last.close,2):'—'}</strong><Move value={card.change}/><small>歷史 {card.coverage.daily_bars} 根</small></div><Chart bars={card.bars} indicators={card.indicators} height={190}/></>:<Empty title="加入你的研究標的" text="在個股研究點選加入自選，系統會自動補抓三年歷史。" action={<Button secondary onClick={()=>props.go('research/stock')}>選擇個股</Button>}/>}</Panel>})}</div>
-  <div className="two-columns"><Panel title="自選股與顯示順序" description="前四檔會顯示於主視覺；加入後與每晚皆檢查歷史覆蓋。"><DataTable rows={data?.watchlist||[]} columns={[{label:'標的',render:x=><button className="stock-link" onClick={()=>{props.setSelected(x.id);props.go('research/stock')}}><strong>{x.code}</strong>{x.name}</button>},{label:'產業',key:'industry'},{label:'順序',render:x=>{const i=data.watchlist.findIndex(v=>v.id===x.id);return <div className="row-actions"><Button needs="research:write" ghost disabled={i===0} onClick={()=>reorder(i,-1)}>上移</Button><Button needs="research:write" ghost disabled={i===data.watchlist.length-1} onClick={()=>reorder(i,1)}>下移</Button></div>}}]}/></Panel>
-   <Panel title="大盤、產業與全球事件" description="每則消息保留來源；報告依大盤與產業分類。">{data?.events?.length?<div className="event-list">{data.events.slice(0,5).map(x=><div key={x.id}><small>{x.source} · {dateTime(x.published_at||x.first_seen_at)}</small><ExternalLink href={x.url}>{x.title}</ExternalLink></div>)}</div>:<Empty title="等待來源更新"/>}</Panel></div>
-  {data?.history_progress&&<Notice>歷史補抓：完成 {data.history_progress.succeeded||0} 項，待執行 {data.history_progress.pending||0} 項，執行中 {data.history_progress.running||0} 項。受免費來源額度限制時會自動延後，不會改用付費 API。</Notice>}
- </>
-}
-
+const UNIT={day:'日',week:'週',month:'月',year:'年'},BAR={day:'最近交易日',week:'本週',month:'本月',year:'今年'}
 export function Research(props){
- const [timeframe,setTimeframe]=useState('day'),[averages,setAverages]=useState(['ma20','ma60','ma120','ma240']),[note,setNote]=useState('')
- const {data:loaded,error,loading}=useLoad(props.selected?'/instruments/'+props.selected+'/research?timeframe='+timeframe:'/instruments?limit=1',props.refresh)
- const data=loaded?.coverage?.timeframe===timeframe?loaded:null
- const {data:notes}=useLoad('/notes?iid='+encodeURIComponent(props.selected),props.refresh)
- const inst=data?.instrument||props.instruments.find(x=>x.id===props.selected),last=data?.bars?.at(-1),coverage=data?.coverage
- const units={day:'日',week:'週',month:'月',year:'年'},unit=units[timeframe]
- function toggle(key){setAverages(xs=>xs.includes(key)?xs.filter(x=>x!==key):[...xs,key])}
- async function history(){await props.act(async()=>waitJob(await post('/instruments/'+props.selected+'/history',{})),'歷史日線已補齊，並加入後續更新清單').catch(()=>{})}
+ const [timeframe,setTimeframe]=useState('day'),[averages,setAverages]=useState(['ma20','ma60','ma120','ma240']),[note,setNote]=useState(''),[looked,look]=useState(0)
+ const {data:loaded,error}=useLoad(props.selected?'/instruments/'+props.selected+'/research?timeframe='+timeframe:null,props.refresh+looked),{data:notes}=useLoad(props.selected?'/notes?iid='+encodeURIComponent(props.selected):null,props.refresh)
+ const about=loaded?.instrument.id===props.selected?loaded:null,data=about?.coverage.timeframe===timeframe?about:null
+ const inst=about?.instrument||props.instruments.find(x=>x.id===props.selected),last=data?.bars.at(-1),coverage=about?.coverage,said=label=>about?.evidence.find(x=>x.label===label)?.value,unit=UNIT[timeframe]
+ const mayFill=inst&&['TWSE','TPEX'].includes(inst.market)&&['stock','etf'].includes(inst.kind),filling=about?.filling||0,facts=(about?.facts||[]).filter(x=>x.dataset!=='history_month_coverage')
+ useEffect(()=>{if(!filling)return;const timer=setInterval(()=>look(n=>n+1),8000);return()=>clearInterval(timer)},[filling>0])
+ const fill=()=>props.act(()=>post('/instruments/'+props.selected+'/history',{}),'已經在背景開始補抓，完成的部分會自動顯示').catch(()=>{})
  return <>
-  <Heading>
-   <StockSelect {...props}/>
-   {inst&&<QuietAction needs="research:write" act={props.act} fn={()=>patch('/instruments/'+inst.id+'/watch',{watched:!inst.watched})} message="自選清單已更新" secondary><Star size={15} fill={inst.watched?'currentColor':'none'}/>{inst.watched?'已追蹤':'加入自選'}</QuietAction>}
-   {inst?.market==='TWSE'&&['stock','etf'].includes(inst.kind)&&<Button needs="research:write" secondary busy={props.busy} onClick={history}><Download size={15}/>補抓{inst.watched?'三年':'18 個月'}歷史</Button>}
-  </Heading>
+  <Panel className="stock-bar"><StockSelect {...props}/>{inst&&<><div className="quote">{said('最近收盤')!=null&&<strong>{fmt(said('最近收盤'),2)}</strong>}<Move pill value={said('單日變動')} none=""/></div>
+   <div className="row-actions"><Button needs="research:write" secondary={!inst.watched} className={inst.watched?'yuzu':''} aria-pressed={!!inst.watched} disabled={props.busy} onClick={()=>props.act(()=>patch('/instruments/'+inst.id+'/watch',{watched:!inst.watched}),'自選清單已更新').catch(()=>{})}><Star size={15} fill={inst.watched?'currentColor':'none'}/>{inst.watched?'已追蹤':'加入自選'}</Button>
+    {mayFill&&!!coverage?.daily_bars&&<Button needs="research:write" secondary disabled={props.busy||filling>0} onClick={fill}><Download size={15}/>補抓{inst.watched?'三年':' 18 個月'}歷史</Button>}</div></>}</Panel>
   <ErrorBox message={error}/>
-  {data?.demo&&<Notice>目前顯示合成示範資料，價格與事件不代表真實歷史行情。</Notice>}
-  <div className="market-layout"><Panel title={inst?`${inst.code} ${inst.name}`:'研究標的'} description={coverage?.first_date?`${coverage.first_date} — ${coverage.last_date} · ${coverage.daily_bars} 根日線`:'等待歷史資料'} action={<Badge>{unit} K · 原始價格</Badge>}>
-   <div className="research-chart-tools"><div className="tabs" role="group" aria-label="K 線週期">{[['day','日 K'],['week','週 K'],['month','月 K'],['year','年 K']].map(([key,label])=><button key={key} aria-pressed={timeframe===key} className={timeframe===key?'active':''} onClick={()=>setTimeframe(key)}>{label}</button>)}</div>
-    <div className="average-controls">{[[20,'月線'],[60,'季線'],[120,'半年線'],[240,'年線']].map(([n,label])=><label key={n} title={timeframe==='day'?`${n} 個交易日收盤價平均`:`${n} 根${unit} K 收盤價平均`}><input type="checkbox" checked={averages.includes('ma'+n)} onChange={()=>toggle('ma'+n)}/><i style={{background:AVERAGES['ma'+n]}}/>{timeframe==='day'?label:n+unit} MA{n}<b>{data?.indicators?.['ma'+n]?.at(-1)!=null?fmt(data.indicators['ma'+n].at(-1),2):'資料不足'}</b></label>)}</div>
-   </div>
-   <div className="inline-stats"><Stat label={`${unit} K 收盤`} value={last?fmt(last.close,2):'—'}/><Stat label={`${unit} K 開盤`} value={last?fmt(last.open,2):'—'}/><Stat label="最高／最低" value={last?fmt(last.high,2)+' / '+fmt(last.low,2):'—'}/><Stat label="成交量（股）" value={last?fmt(last.volume):'—'}/></div>
-   {loading?<div className="empty">正在載入{unit} K…</div>:<Chart bars={data?.bars||[]} indicators={data?.indicators} averages={averages} height={390}/>}
-   <div className="research-data-note">{coverage?`${coverage.display_bars} 根${unit} K · 日線永久保存 · 週期切換不另存行情副本`:'請補抓歷史資料。'}<br/>原始價格未還原權息；ETF 分割、除權息可能造成跳空，週／月／年 K 目前週期可能尚未完成。{timeframe==='day'&&coverage&&coverage.daily_bars<240&&<><br/>年線 MA240 需要至少 240 根日線，目前 {coverage.daily_bars} 根；可使用歷史補抓按鈕。</>}</div>
-  </Panel><OrderBook iid={props.selected}/></div>
+  {filling>0&&<Notice>背景正在補抓歷史日線，還有 {filling} 個月。免費來源有額度，用完時會自動延後。</Notice>}
+  {about?.demo&&<Notice warn>這是合成的示範資料，價格和事件都不是真的。</Notice>}
+  {!props.selected?<Panel><Empty title="選一檔股票" text="用上面的搜尋或選單。"/></Panel>:<><div className="market-layout"><Panel className="price-chart">
+    <div className="chart-tools"><div className="tabs" role="group" aria-label="K 線週期">{Object.entries(UNIT).map(([key,label])=><button key={key} type="button" aria-pressed={timeframe===key} onClick={()=>setTimeframe(key)}>{label} K</button>)}</div>
+     <div className="average-controls">{[[20,'月線'],[60,'季線'],[120,'半年線'],[240,'年線']].map(([n,name])=>{const key='ma'+n,value=data?.indicators[key]?.at(-1);return <label key={n} title={`${timeframe==='day'?name+'：':''}${n} 根${unit} K 收盤價的平均`}><input type="checkbox" checked={averages.includes(key)} onChange={()=>setAverages(xs=>xs.includes(key)?xs.filter(x=>x!==key):[...xs,key])}/><i style={{background:AVERAGES[key]}}/>MA{n}<b>{value!=null?fmt(value,2):data?'資料不足':'—'}</b></label>})}</div></div>
+    {!data?error?null:<Loading lines={7}/>:data.bars.length?<Chart bars={data.bars} indicators={data.indicators} averages={averages} height={phone()?300:390}/>
+     :<Empty title="這檔還沒有歷史日線" text={filling?'正在背景補抓，抓到的部分會自動顯示。':<Can needs="research:write" otherwise="有資料之後會自動顯示。">加入自選之後會自動補抓三年。</Can>} action={mayFill&&!filling&&<Button needs="research:write" disabled={props.busy} onClick={fill}><Download size={15}/>現在補抓</Button>}/>}
+    {!!data?.bars.length&&<p className="panel-note">{coverage.first_date} 到 {coverage.last_date}，{fmt(coverage.daily_bars)} 根日線{timeframe!=='day'&&`，合成 ${fmt(coverage.display_bars)} 根${unit} K，最後一根可能還沒走完`}。價格沒有還原權息，除權息和分割時會跳空。{timeframe==='day'&&coverage.daily_bars<240&&`年線 MA240 要 240 根日線，目前 ${coverage.daily_bars} 根。`}</p>}
+   </Panel>
+   <div className="stacked"><Panel title={BAR[timeframe]} description={last?.date}><div className="tiles"><Tile label="收盤">{last?fmt(last.close,2):'—'}</Tile><Tile label="開盤">{last?fmt(last.open,2):'—'}</Tile><Tile label="最高">{last?fmt(last.high,2):'—'}</Tile><Tile label="最低">{last?fmt(last.low,2):'—'}</Tile><Tile label={mayFill?'成交量（張）':'成交量（股）'}>{last?fmt(last.volume/(mayFill?1000:1)):'—'}</Tile></div></Panel><OrderBook iid={props.selected}/></div></div>
   <StockFlows iid={props.selected} refresh={props.refresh}/>
-  <div className="two-columns"><Panel title="來源與研究證據"><DataTable rows={data?.evidence||[]} columns={[{label:'項目',key:'label'},{label:'數值',render:x=>x.label==='單日變動'?<Move value={x.value}/>:fmt(x.value,2)},{label:'資料日期',key:'date'},{label:'來源',key:'source'}]}/>{data?.facts?.filter(x=>x.dataset!=='history_month_coverage').slice(0,5).map(x=><details className="fact" key={x.id}><summary>{x.dataset} · {x.source}</summary><pre>{JSON.stringify(x.payload,null,2)}</pre></details>)}</Panel>
-   <Panel title="研究筆記" description="記錄成立條件、反向證據與預期持有時間"><Can needs="research:write"><form className="padded" onSubmit={e=>{e.preventDefault();props.act(async()=>{await post('/notes',{instrument_id:props.selected,content:note});setNote('')},'研究筆記已保存').catch(()=>{})}}><textarea required rows={4} value={note} onChange={e=>setNote(e.target.value)} placeholder="這個投資想法的依據是什麼？什麼情況下會失效？"/><Button disabled={!props.selected} type="submit" secondary>儲存筆記</Button></form></Can><div className="notes">{notes?.map(x=><article key={x.id}><small>{dateTime(x.created_at)}</small><p>{x.content}</p></article>)}</div></Panel>
-  </div>
+  <div className="two-columns"><Panel title="消息與公告">{!about?<Loading/>:about.events.length?<News items={about.events}/>:<div className="table-empty">目前沒有提到這檔股票的消息</div>}</Panel>
+   <Panel title="研究筆記"><Can needs="research:write"><form className="padded" onSubmit={e=>{e.preventDefault();props.act(async()=>{await post('/notes',{instrument_id:props.selected,content:note});setNote('')},'研究筆記已保存').catch(()=>{})}}><textarea required rows={3} aria-label="新的筆記" value={note} onChange={e=>setNote(e.target.value)} placeholder="為什麼看好或看壞？什麼情況代表想法錯了？"/><Button type="submit" secondary disabled={props.busy}>新增筆記</Button></form></Can>
+    {notes?.length?<div className="notes">{notes.map(x=><article key={x.id}><small>{dateTime(x.created_at)}</small><p>{x.content}</p></article>)}</div>:<Can needs="research:write" otherwise={<div className="table-empty">還沒有筆記</div>}/>}</Panel></div>
+  <details className="disclosure"><summary>資料來源與原始證據</summary><DataTable rows={about?.evidence||[]} columns={[{label:'項目',key:'label'},{label:'數值',render:x=>x.label==='單日變動'?<Move value={x.value}/>:fmt(x.value,2)},{label:'資料日期',key:'date'},{label:'來源',key:'source'}]}/>{facts.slice(0,5).map(x=><details className="fact" key={x.id}><summary>{x.dataset} · {x.source}</summary><pre>{JSON.stringify(x.payload,null,2)}</pre></details>)}</details></>}
  </>
-}
-
-export function Screener(props){
- const [matched,setMatched]=useState(false),[watched,setWatched]=useState(false),[query,setQuery]=useState('')
- const {data,error}=useLoad(`/screeners?watched=${watched}&matched=${matched}`,props.refresh)
- const rows=(data||[]).filter(x=>(x.instrument.code+x.instrument.name).includes(query))
- return <><Heading/><Panel><div className="toolbar"><input placeholder="搜尋股號或名稱" value={query} onChange={e=>setQuery(e.target.value)}/><Check checked={matched} onChange={e=>setMatched(e.target.checked)}>僅符合條件</Check><Check checked={watched} onChange={e=>setWatched(e.target.checked)}>僅自選股</Check><Badge>{rows.length} 檔</Badge></div><ErrorBox message={error}/><DataTable rows={rows} empty="需要至少 60 根日線，請先補齊歷史資料或載入示範。" columns={[{label:'標的',render:x=><button className="stock-link" onClick={()=>{props.setSelected(x.instrument.id);props.go('research/stock')}}><strong>{x.instrument.code}</strong>{x.instrument.name}{x.demo&&<Badge>示範</Badge>}</button>},{label:'收盤',render:x=>fmt(x.close,2)},{label:'MA20／MA60',render:x=>`${fmt(x.ma20,2)} / ${fmt(x.ma60,2)}`},{label:'量比',render:x=>fmt(x.volume_ratio,2)+'×'},{label:'條件依據',render:x=>x.reasons.join('；')||'未符合'},{label:'資料日期',key:'date'}]}/></Panel></>
-}
-
-export function Backtests(props){
- const {data:saved}=useLoad('/backtests',props.refresh)
- const [result,setResult]=useState(null),[error,setError]=useState(''),[params,setParams]=useState({strategy:'ma_cross',fast:20,slow:60,initial_cash:1000000,commission_bps:14.25,sell_tax_bps:30,slippage_bps:10,lot_size:1000,allocation:.9,max_volume_fraction:.01,allow_unverified_events:false})
- const set=(key,value)=>setParams(x=>({...x,[key]:value}))
- async function run(){setError('');try{await props.act(async()=>{const job=await post('/backtests',{instrument_id:props.selected,...params});const r=await waitJob(job);setResult(await api('/backtests/'+r.backtest_id))},'回測完成')}catch(e){setError(e.message)}}
- const r=result?.result,m=r?.metrics
- return <><Heading/><div className="backtest-layout"><Panel title="策略設定"><div className="form-stack"><Field label="研究標的"><StockSelect {...props} filter={x=>x.kind==='stock'}/></Field><Field label="策略模板"><select value={params.strategy} onChange={e=>set('strategy',e.target.value)}><option value="ma_cross">均線交叉</option><option value="breakout">區間突破</option></select></Field><div className="form-grid"><Field label="短期／進場區間"><input type="number" min="2" max="120" value={params.fast} onChange={e=>set('fast',+e.target.value)}/></Field><Field label="長期／出場區間"><input type="number" min="3" max="250" value={params.slow} onChange={e=>set('slow',+e.target.value)}/></Field></div><Field label="初始資金（TWD）"><input type="number" min="1000" value={params.initial_cash} onChange={e=>set('initial_cash',+e.target.value)}/></Field><div className="form-grid">{[['commission_bps','手續費 bps'],['sell_tax_bps','賣出稅 bps'],['slippage_bps','滑價 bps'],['lot_size','交易單位（股）']].map(([k,label])=><Field label={label} key={k}><input type="number" min={k==='lot_size'?1:0} step="0.01" value={params[k]} onChange={e=>set(k,+e.target.value)}/></Field>)}</div><Check checked={params.allow_unverified_events} onChange={e=>set('allow_unverified_events',e.target.checked)}>允許公司事件未驗證的研究預覽</Check><small className="muted">原始價格基準；預覽結果會明確標記限制，不視為含息驗證績效。</small><Button needs="research:write" onClick={run} busy={props.busy} disabled={!props.selected}><Play size={15}/>執行回測</Button><ErrorBox message={error}/></div></Panel><div>{m?<><div className="stats-row compact"><Stat label="策略報酬" value={pct(m.total_return)}/><Stat label="最大回撤" value={pct(m.max_drawdown)}/><Stat label="成交筆數" value={m.fills}/><Stat label="總成本" value={fmt(m.costs)}/></div><Panel title="資金曲線" description="青線：策略資產　灰線：同期原始價格基準"><Chart curve={r.equity} height={330}/></Panel><div className="notice-list">{r.warnings.map(x=><p key={x}>{x}</p>)}</div></>:<Panel className="backtest-empty"><Empty title="從一個可驗證的想法開始" text="選擇標的與規則，查看資金曲線、成本、交易明細和資料限制。"/></Panel>}{saved?.length>0&&<Panel title="已儲存的回測"><div className="saved-tests">{saved.slice(0,8).map(x=><button key={x.id} onClick={()=>setResult(x)}><FlaskConical size={16}/><span>{x.instrument_id} · {x.params.strategy}<small>{dateTime(x.created_at)}</small></span><b>{pct(x.result.metrics.total_return)}</b></button>)}</div></Panel>}</div></div>{r&&<Panel title="成交與訊號明細" description="保留每筆成交對應的前一日訊號"><DataTable rows={r.fills} columns={[{label:'訊號日',key:'signal_date'},{label:'成交日',key:'date'},{label:'方向',render:x=><Badge>{x.side==='buy'?'買進':'賣出'}</Badge>},{label:'股數',render:x=>fmt(x.quantity)},{label:'成交價',render:x=>fmt(x.price,2)},{label:'手續費／稅',render:x=>`${fmt(x.commission)} / ${fmt(x.tax)}`},{label:'已實現損益',render:x=>x.pnl==null?'—':fmt(x.pnl,2)}]}/></Panel>}</>
-}
-
-export function Paper(props){
- const {data,error}=useLoad('/paper/accounts',props.refresh)
- const [create,setCreate]=useState(false),[name,setName]=useState('我的模擬組合'),[cash,setCash]=useState(1000000),[account,setAccount]=useState(''),[order,setOrder]=useState({instrument_id:'',side:'buy',quantity:1000,reason:''})
- const current=data?.find(x=>x.id===(account||data?.[0]?.id))
- return <><Heading><Button needs="research:write" onClick={()=>setCreate(true)}><Plus size={15}/>建立模擬帳戶</Button></Heading><ErrorBox message={error}/><Notice>向前模擬只使用真實普通股主檔；委託等待下一完成交易日的行情入庫後，依開盤近似模型處理。</Notice>{data?.length?<><div className="toolbar"><select value={current?.id||''} onChange={e=>setAccount(e.target.value)}>{data.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select><QuietAction needs="research:write" act={props.act} fn={async()=>waitJob(await post('/paper/accounts/'+current.id+'/process'))} message="模擬委託已檢查" secondary><RefreshCw size={15}/>處理待成交委託</QuietAction></div><div className="stats-row"><Stat label="帳戶總資產" value={fmt(current?.equity)}/><Stat label="可用現金" value={fmt(current?.cash)}/><Stat label="累積報酬" value={pct(current?current.equity/current.initial_cash-1:null)}/><Stat label="持倉標的" value={current?.positions?.length||0}/></div><div className="two-columns"><Panel title="持倉"><DataTable rows={current?.positions||[]} columns={[{label:'標的',key:'instrument_id'},{label:'股數',render:x=>fmt(x.quantity)},{label:'目前估值',render:x=>fmt(x.market_value)},{label:'成本',render:x=>fmt(x.cost)}]}/></Panel><Panel title="建立模擬委託"><form className="form-stack" onSubmit={e=>{e.preventDefault();props.act(()=>post('/paper/accounts/'+current.id+'/orders',order),'模擬委託已建立').catch(()=>{})}}><Field label="標的"><StockSelect instruments={props.instruments} selected={order.instrument_id} setSelected={v=>setOrder({...order,instrument_id:v})} filter={x=>['TWSE','TPEX'].includes(x.market)&&x.kind==='stock'}/></Field><div className="form-grid"><Field label="方向"><select value={order.side} onChange={e=>setOrder({...order,side:e.target.value})}><option value="buy">買進</option><option value="sell">賣出</option></select></Field><Field label="股數"><input type="number" min="1000" step="1000" value={order.quantity} onChange={e=>setOrder({...order,quantity:+e.target.value})}/></Field></div><Field label="操作理由"><input value={order.reason} onChange={e=>setOrder({...order,reason:e.target.value})}/></Field><Button needs="research:write" type="submit" disabled={!order.instrument_id}>加入模擬委託</Button></form></Panel></div><Panel title="委託紀錄"><DataTable rows={current?.orders||[]} columns={[{label:'建立時間',render:x=>dateTime(x.submitted_at)},{label:'標的',key:'instrument_id'},{label:'方向',key:'side'},{label:'股數',render:x=>fmt(x.quantity)},{label:'狀態',render:x=><Badge status={x.status}/>},{label:'成交價',render:x=>fmt(x.fill_price,2)}]}/></Panel></>:<Panel><Empty title="建立你的第一個模擬組合" text="虛擬資金與實際帳戶完全分開，保留委託、成交及現金帳務。"/></Panel>}{create&&<Modal title="建立模擬帳戶" onClose={()=>setCreate(false)}><form className="form-stack" onSubmit={e=>{e.preventDefault();props.act(async()=>{await post('/paper/accounts',{name,initial_cash:cash});setCreate(false)},'模擬帳戶已建立').catch(()=>{})}}><Field label="帳戶名稱"><input value={name} onChange={e=>setName(e.target.value)} required/></Field><Field label="初始虛擬資金"><input type="number" min="1000" value={cash} onChange={e=>setCash(+e.target.value)}/></Field><Button type="submit">建立帳戶</Button></form></Modal>}</>
-}
-
-export function Monitor(props){
- const {data,error}=useLoad('/monitor',props.refresh)
- const [direction,setDirection]=useState('above'),[price,setPrice]=useState(100),[quote,setQuote]=useState(100)
- return <><Heading/><Notice>目前沒有券商或已驗證的即時行情來源。規則可以先建立；重播不會冒充即時，也不發送 Telegram。</Notice><div className="market-layout"><Panel title="監控規則"><form className="toolbar" onSubmit={e=>{e.preventDefault();props.act(()=>post('/alert-rules',{instrument_id:props.selected,direction,price,cooldown_minutes:30}),'規則已建立').catch(()=>{})}}><StockSelect {...props}/><select aria-label="觸發方向" value={direction} onChange={e=>setDirection(e.target.value)}><option value="above">價格 ≥</option><option value="below">價格 ≤</option></select><input aria-label="觸發價" type="number" step=".01" min=".01" value={price} onChange={e=>setPrice(+e.target.value)}/><Button needs="research:write" type="submit" disabled={!props.selected}><Plus size={14}/>新增規則</Button></form><DataTable rows={data?.rules||[]} columns={[{label:'標的',key:'instrument_id'},{label:'條件',render:x=>(x.direction==='above'?'≥ ':'≤ ')+fmt(x.price,2)},{label:'冷卻',render:x=>x.cooldown_minutes+' 分鐘'},{label:'啟用',render:x=><Check checked={x.enabled} onChange={e=>props.act(()=>patch('/alert-rules/'+x.id,{enabled:e.target.checked}),'規則已更新').catch(()=>{})}>啟用</Check>}]}/><div className="padded"><h3>測試價格輸入</h3><div className="toolbar"><input aria-label="重播價格" type="number" min=".01" step=".01" value={quote} onChange={e=>setQuote(+e.target.value)}/><QuietAction needs="research:write" act={props.act} fn={async()=>waitJob(await post('/monitor/quotes',{instrument_id:props.selected,price:quote,event_time:new Date().toISOString(),mode:'replay'}))} message="重播規則已處理" secondary disabled={!props.selected}>送入重播引擎</QuietAction></div></div></Panel><OrderBook iid={props.selected}/></div><ErrorBox message={error}/><Panel title="已觸發事件"><DataTable rows={data?.alerts||[]} columns={[{label:'時間',render:x=>dateTime(x.created_at)},{label:'標的',key:'instrument_id'},{label:'價格',render:x=>fmt(x.payload.price,2)},{label:'模式',render:()=> <Badge>重播</Badge>},{label:'說明',render:x=>x.payload.label}]}/></Panel></>
 }

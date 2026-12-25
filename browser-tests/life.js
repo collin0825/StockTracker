@@ -42,11 +42,38 @@ export async function household(owner,member,guest){
 }
 export {wait}
 
+/** Waits for a job in the background, and answers what came of it. */
+export async function done(who,job){for(let i=0;i<200;i++,await wait(300)){const x=await who.api('/jobs/'+job.id);if(x.status==='succeeded')return x.result;if(!['pending','running'].includes(x.status))throw new Error(job.kind+': '+x.error)}throw new Error(job.kind+' never ended')}
+/** Shares to follow, a strategy that finds something, a back-test, an account with practice money, prices to watch and a report (market.py). */
+export async function research(who){
+  if((await who.api('/paper/accounts')).length)return
+  const as_of=(await who.api('/market/flows')).sessions.last,spec=(await who.api('/strategies'))[0].spec
+  for(const id of ['TWSE:9101','TWSE:9102','TPEX:9104','TWSE:9105','TWSE:9109'])await who.api(`/instruments/${id}/watch`,'PATCH',{watched:true})
+  const mine=await who.api('/strategies','POST',{name:'站上均線而且有量',description:'測試用的條件，讓每一種狀態都看得到',enabled:true,spec:{...spec,universe:'all',mode:'any',min_score:30,min_turnover:3e8,factors:[{factor:'trend',op:'gte',threshold:1,weight:60,required:true},{factor:'volume_ratio',op:'gte',threshold:1.2,weight:25,required:false},{factor:'revenue_yoy',op:'between',threshold:5,upper:60,weight:15,required:false}]}})
+  await done(who,await who.api(`/strategies/${mine.id}/runs`,'POST',{as_of}))
+  await done(who,await who.api('/backtests','POST',{instrument_id:'TWSE:9103',strategy:'breakout',fast:20,slow:60,allow_unverified_events:true}))
+  await done(who,await who.api('/backtests','POST',{instrument_id:'TWSE:9101',strategy:'ma_cross',fast:5,slow:20,initial_cash:1000000,commission_bps:14.25,sell_tax_bps:30,slippage_bps:10,lot_size:1000,allocation:.9,max_volume_fraction:.01,allow_unverified_events:true}))
+  const account=(await who.api('/paper/accounts','POST',{name:'練習帳戶',initial_cash:1000000})).id
+  await who.api(`/paper/accounts/${account}/orders`,'POST',{instrument_id:'TWSE:9106',side:'buy',quantity:1000,reason:'突破前高，量也跟上'})
+  await who.api('/notes','POST',{instrument_id:'TWSE:9101',content:'看營收能不能連三個月成長。\n跌破季線就算想法錯了。'})
+  for(const [instrument_id,direction,price] of [['TWSE:9101','above',30],['TWSE:9102','below',44.5]])await who.api('/alert-rules','POST',{instrument_id,direction,price,cooldown_minutes:30})
+  await done(who,await who.api('/monitor/quotes','POST',{instrument_id:'TWSE:9101',price:39.5,event_time:new Date().toISOString(),mode:'replay'}))
+  await done(who,await who.api('/reports','POST'))
+}
+// What only weeks of evenings bring: put into what the server answers, so that these pages are not looked at empty.
+const LATER={
+ '/paper/accounts':x=>{const a=x[0];if(!a)return;a.positions=[{id:1,instrument_id:'TWSE:9101',quantity:2000,cost:71200,market_value:79800},{id:2,instrument_id:'TPEX:9104',quantity:3000,cost:201500,market_value:188700}];a.cash=727300;a.equity=995800;const past=(id,instrument_id,side,quantity,status,days,more)=>({id,instrument_id,side,quantity,status,submitted_at:at(days,'20:10'),reason:'',fees:0,fill_price:null,...more});a.orders.push(past('o1','TWSE:9101','buy',2000,'filled',9,{fill_price:35.55,fees:102,reason:'回檔到月線'}),past('o2','TPEX:9104','buy',3000,'filled',6,{fill_price:67.1,fees:287}),past('o3','TWSE:9120','buy',90000,'rejected',4,{reason:'想試試看錢不夠時會怎樣'}))},
+ '/strategy-scorecard':(x,s)=>{x.groups=s.slice(0,2).flatMap((a,n)=>[5,10,20].map(horizon=>({strategy_id:a.id,version:a.version,horizon,engine_version:'1',evaluated:n?12:44-horizon,pending:horizon/5,untradeable:0,sample_status:n||horizon===20?'insufficient':'sufficient',mean_net_return:(n?-1:1)*horizon*.0011,win_rate:n||horizon===20?null:.561,worst_drawdown:-.004*horizon,mean_excess_return:n?null:.0007*horizon})))},
+ '/strategy-signals':(x,s)=>{for(let i=0;i<12;i++)x.push({id:'s'+i,strategy_id:s[i%2].id,version:s[i%2].version,instrument_id:'TWSE:91'+['01','02','05','06'][i%4],signal_date:local(10+i),snapshot:{row:{score:88.4-i}},outcomes:i<2?[]:[5,10,20].map(horizon=>horizon===20?{horizon,status:'pending'}:{horizon,status:'evaluated',result:{net_return:(i%3-1)*.021}})})},
+ '/reports':x=>{const r=x.reports[0];if(!r)return;r.evidence.route_attempts=[{location:'local',status:'invalid_claims',why:'AI 寫了證據裡沒有的數字'},{location:'cloud',status:'timeout',why:'到截止時間還沒有寫完'}];x.deliveries=[{id:'d1',report_id:r.id,created_at:at(0,'05:30'),status:'sent',message_ids:[1,2],error:''},{id:'d2',report_id:'x',created_at:at(1,'05:30'),status:'unknown',message_ids:[1],error:'外部交付未確認，請核對 Telegram，避免盲目重送。'}]}}
+
 /** A year of evenings, which no request can write: put into what the server answers about the wealth of whoever is signed in here.
     change(answer) may alter more of it, for situations that would take long to live through; no change (null): the server is out of order. */
 export async function past(who,change=()=>{}){
   who.change=change;if(who.past)return;who.past=true;await who.page.setRequestInterception(true)
   who.page.on('request',async r=>{
+    const url=new URL(r.url()),later=LATER[url.pathname.replace('/api/v1','')]
+    if(later&&r.method()==='GET'&&!url.search){const [answer,s]=await who.page.evaluate(async u=>Promise.all([u+'?real=1','/api/v1/strategies'].map(async x=>(await fetch(x)).json())),r.url()).catch(()=>[]);if(!s?.length)return r.continue();later(answer,s);return r.respond({contentType:'application/json',body:JSON.stringify(answer)}).catch(()=>{})}
     if(!r.url().includes('/wealth/overview')||r.url().includes('real=1'))return r.continue()
     const answer=await who.page.evaluate(async u=>(await fetch(u)).json(),r.url()+'&real=1').catch(()=>null);if(!answer?.series)return r.continue()
     if(!who.change)return r.respond({status:503,contentType:'application/json',body:'{"detail":"伺服器暫時不能用"}'})

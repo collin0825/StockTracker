@@ -33,6 +33,8 @@ export async function waitJob(job) {
 }
 export const fmt=(v,digits=0)=>v==null?'—':Number(v).toLocaleString('zh-TW',{maximumFractionDigits:digits,minimumFractionDigits:digits})
 export const pct=(v)=>v==null?'—':(Number(v)*100).toFixed(2)+'%'
+/** "2330 台積電" for TWSE:2330; the code alone when the list does not have it. */
+export const stockName=(instruments,id)=>{const x=instruments.find(i=>i.id===id);return x?x.code+' '+x.name:String(id||'').replace(/^\w+:/,'')}
 export const dateTime=(v)=>v?new Date(v).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'尚未執行'
 export const safeUrl=(v)=>/^https?:\/\//i.test(v||'')?v:undefined
 

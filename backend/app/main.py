@@ -32,14 +32,14 @@ from .modules.compose.layout import in_use as arranged
 from .modules.compose.models import ResearchRole
 from .modules.compose.router import router as compose_router
 from .manual_refresh import start_refresh,status as refresh_status
-from .research_context import overview_context,ordered_watchlist,set_watch,watch_ids,with_watch
+from .research_context import overview_context,ordered_watchlist,set_watch,stock_news,watch_ids,with_watch
 from .core.auth import auth,current_user,require_admin,token_principal,resolve as resolve_principal
 from .core.auth_router import router as auth_router
 from .core.signup_router import router as signup_router
 from .core.spaces_router import router as spaces_router
 from .core import backup,policy,quota
 from .core.process import keep_to_itself
-from .history import plan_instrument,settings_state as history_settings
+from .history import months_waiting,plan_instrument,settings_state as history_settings
 from .credentials import save_secret
 from .telegram import configuration as telegram_configuration,public_configuration
 from .retention import state as retention_state
@@ -282,7 +282,7 @@ def watch_order(data:dict,user=Depends(current_user),db=Depends(get_db)):
 @app.get('/api/v1/instruments/{iid}/research')
 def instrument_research(iid:str,timeframe:Literal['day','week','month','year']='day',user=Depends(current_user),db=Depends(get_db)):
     data=research(db,iid,timeframe=timeframe)
-    return json_value({**data,'instrument':with_watch(data['instrument'],watch_ids(db,user.id))})
+    return json_value({**data,'instrument':with_watch(data['instrument'],watch_ids(db,user.id)),'events':stock_news(db,data['instrument']),'filling':months_waiting(db,iid)})
 
 
 @app.post('/api/v1/instruments/{iid}/history',status_code=202)

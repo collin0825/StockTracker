@@ -46,8 +46,17 @@ export function ErrorBox({message}){return message?<div role="alert" className="
 export function Notice({children,warn}){return <div className={'notice'+(warn?' warn':'')}>{children}</div>}
 export function Panel({title,description,action,children,className=''}){return <section className={'panel '+className}>{(title||action)&&<header className="panel-head"><div><h2>{title}</h2>{description&&<p>{description}</p>}</div>{action}</header>}{children}</section>}
 // Red is up and green is down; the arrow says the same without colour.
-export function Move({value,children,none='—'}){return value==null?<span className="muted">{none}</span>:<span className={'nowrap '+(value>0?'rise':value<0?'fall':'')}>{value>0?'▲ ':value<0?'▼ ':''}{children??pct(Math.abs(value))}</span>}
+export function Move({value,children,none='—',pill}){return value==null?<span className="muted">{none}</span>:<span className={'nowrap '+(pill?'move-pill ':'')+(value>0?'rise':value<0?'fall':'')}>{value>0?'▲ ':value<0?'▼ ':''}{children??pct(Math.abs(value))}</span>}
 export function Stat({label,value,detail}){return <div className="stat"><span>{label}</span><strong>{value}</strong>{detail&&<small>{detail}</small>}</div>}
+/** A number with its name, inside a card. */
+export function Tile({label,children}){return <div className="tile"><span>{label}</span><b>{children}</b></div>}
+/** One entry of a list: what it is on the left, the number that counts on the right. */
+export function Item({title,sub,value,side,chosen,onClick}){
+ const inner=<><span className="item-what"><strong>{title}</strong>{sub&&<small>{sub}</small>}</span>{(value!=null||side)&&<span className="item-value">{value!=null&&<b>{value}</b>}{side&&<small>{side}</small>}</span>}</>
+ return <li className={chosen?'chosen':undefined}>{onClick?<button type="button" className="item" aria-pressed={chosen} onClick={onClick}>{inner}</button>:<div className="item">{inner}</div>}</li>
+}
+/** The first few of a long list, and the rest when asked for: children gets the ones to show. */
+export function FirstOf({all,few=10,unit='筆',children}){const [open,setOpen]=useState(false);return <>{children(open?all:all.slice(0,few))}{all.length>few&&<div className="panel-bottom"><span>{open?`全部 ${all.length} ${unit}`:`前 ${few} ${unit}，共 ${all.length} ${unit}`}</span><button type="button" onClick={()=>setOpen(!open)}>{open?`只看前 ${few}`:'看全部'}</button></div>}</>}
 export function ExternalLink({href,children}){return <a href={safeUrl(href)} target="_blank" rel="noopener noreferrer">{children}<ArrowUpRight size={12}/></a>}
 /** A window; on a phone it comes from below. light: a menu, closed by a tap beside it. */
 export function Modal({title,onClose,children,className='',light=false}){
@@ -72,11 +81,13 @@ function useCards(box,rows){
  return cards
 }
 // Every row becomes a small card instead of a table that scrolls sideways; cards names a layout of its own.
+// card(row): the same row as an entry of a list (the properties of Item), for tables with many columns. chosen(row): the row that is open.
 // at: the name of a column, for that layout and for the side the numbers stand on. rows not there yet: the table says that it is loading, not that it is empty.
 export function DataTable(props){return props.rows?<Table {...props}/>:<Loading/>}
-function Table({columns,rows,empty='尚無紀錄',cards=''}){
+function Table({columns,rows,empty='尚無紀錄',cards='',card,chosen=()=>false}){
  const box=useRef(null),narrow=useCards(box,rows)
- return <div className="table-wrap" ref={box}><table className={(narrow?'cards ':'')+cards}><thead><tr>{columns.map((c,i)=><th key={i} className={c.at}>{c.label}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={row.id||i}>{columns.map((c,j)=><td key={j} className={c.at} data-label={c.label||undefined}><div>{c.render?c.render(row):row[c.key]}</div></td>)}</tr>):<tr><td colSpan={columns.length}><div className="table-empty">{empty}</div></td></tr>}</tbody></table></div>
+ if(narrow&&card)return <div className="table-wrap" ref={box}>{rows.length?<ul className={'items '+cards}>{rows.map((row,i)=><Item key={row.id||i} chosen={chosen(row)||undefined} {...card(row)}/>)}</ul>:<div className="table-empty">{empty}</div>}</div>
+ return <div className="table-wrap" ref={box}><table className={(narrow?'cards ':'')+cards}><thead><tr>{columns.map((c,i)=><th key={i} className={c.at}>{c.label}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={row.id||i} className={chosen(row)?'chosen':undefined}>{columns.map((c,j)=><td key={j} className={c.at} data-label={c.label||undefined}><div>{c.render?c.render(row):row[c.key]}</div></td>)}</tr>):<tr><td colSpan={columns.length}><div className="table-empty">{empty}</div></td></tr>}</tbody></table></div>
 }
 let put=null
 /** Asks before something is done: `if(!await ask('…',{yes:'刪除',danger:true}))return`. type: what has to be typed first; only: nothing to choose, just to read. */
@@ -98,9 +109,9 @@ export function Chart({bars=[],indicators,curve,height=350,averages,hideVolume=f
    if(!ref.current||!(curve?.length||bars.length))return
    const chart=createChart(ref.current,{height,...chartLook()})
    if(curve){
-     const line=chart.addSeries(LineSeries,{color:tint('--chart-line'),lineWidth:2,title:'策略資產'})
+     const whole={type:'custom',minMove:1,formatter:v=>fmt(v)},line=chart.addSeries(LineSeries,{color:tint('--chart-line'),lineWidth:2,title:'策略',priceFormat:whole})
      line.setData(curve.map(x=>({time:x.date,value:Number(x.equity)})))
-     const benchmark=chart.addSeries(LineSeries,{color:tint('--chart-second'),lineWidth:1,lineStyle:2,title:'價格基準'})
+     const benchmark=chart.addSeries(LineSeries,{color:tint('--chart-second'),lineWidth:1,lineStyle:2,title:'持有不動',priceFormat:whole})
      benchmark.setData(curve.map(x=>({time:x.date,value:Number(x.benchmark)})))
    }else{
      const candles=chart.addSeries(CandlestickSeries,{upColor:tint('--rise'),downColor:tint('--fall'),borderVisible:false,wickUpColor:tint('--rise'),wickDownColor:tint('--fall')})
@@ -120,6 +131,6 @@ export function Chart({bars=[],indicators,curve,height=350,averages,hideVolume=f
    observer.observe(ref.current)
    return()=>{observer.disconnect();chart.remove()}
  },[bars,indicators,curve,height,averages,hideVolume,theme])
- if(!(bars.length||curve?.length))return <Empty title="還沒有可繪製的資料" text="同步官方日線，或載入清楚標示的示範資料。"/>
- return <div className="chart" ref={ref} role="img" aria-label={curve?'策略與價格基準資金曲線':'日 K 線、成交量與均線，紅漲綠跌'}/>
+ if(!(bars.length||curve?.length))return <Empty title="還沒有可以畫的資料"/>
+ return <div className="chart" ref={ref} role="img" aria-label={curve?'策略和同期持有不動的資金曲線':'日 K 線、成交量與均線，紅漲綠跌'}/>
 }
