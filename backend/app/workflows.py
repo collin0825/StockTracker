@@ -19,7 +19,7 @@ from .runtime import llm_flags
 from .telegram import configuration as telegram_configuration,ready as telegram_ready
 from .core.auth import system_owner
 from .modules.prompts.service import at_start
-from .flow_steps import BY_ID,Handed,handed_over,keep,quality_result,screen_result,thinking,tokens
+from .flow_steps import AI_OFF,BY_ID,Handed,handed_over,keep,quality_result,screen_result,thinking,tokens
 
 
 def enqueue(db,kind,payload=None,queue=None,dedup_key=None,priority=50,deadline=None):
@@ -441,7 +441,7 @@ def handle_job(db,job):
         cutoff=datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else now()
         from .modules.compose.data import news
         from .modules.compose.questions import NothingNew,about_digest
-        items=news(db,cutoff);why='這個角色的 AI 沒有開啟';attempts=[];result=prompt=None;started=monotonic();name=BY_ID['digest'].name
+        items=news(db,cutoff);why=AI_OFF;attempts=[];result=prompt=None;started=monotonic();name=BY_ID['digest'].name
         summary={'mode':'rules','input_cutoff':cutoff.isoformat(),'items':items,'note':'來源摘要；未執行 LLM'}
         agent=db.get(Agent,'A3')
         if not items:

@@ -66,7 +66,7 @@ def _bots(db,admin):
     admins=db.query(User).filter(User.role=='admin',User.active.is_(True)).order_by(User.created_at).all()
     def bot(kind,value):return {'configured':bool(value),'username':value.get('username',''),'listening':kind in heard and not heard[kind],'error':heard.get(kind,'')}
     return {'manager':bot('manager',manager),
-            'alerts':{**bot('alerts',alert),'me':{'connected':admin.id in people,'level':people.get(admin.id,{}).get('level','warning'),'chat_name':people.get(admin.id,{}).get('name','')},
+            'alerts':{**bot('alerts',alert),'me':{'connected':admin.id in people,'level':people.get(admin.id,{}).get('level','warning'),'runs':people.get(admin.id,{}).get('runs','all'),'chat_name':people.get(admin.id,{}).get('name','')},
                       'people':[{'name':u.display_name or u.username,'connected':u.id in people} for u in admins],
                       'connect':{p:setup.state(db,admin.id,p) for p in ('alerts','join')}}}
 
@@ -112,7 +112,7 @@ def drop_alert_bot(admin=Depends(require_admin),db=Depends(get_db)):
 def alert_level(data:AlertLevelInput,admin=Depends(require_admin),db=Depends(get_db)):
     value=setup.read(db,setup.ALERTS,lock=True)
     if admin.id not in value.get('people',{}):raise ValueError('請先連接告警 bot')
-    value['people']={**value['people'],admin.id:{**value['people'][admin.id],'level':data.level}};setup.write(db,setup.ALERTS,value);db.commit();return _bots(db,admin)
+    value['people']={**value['people'],admin.id:{**value['people'][admin.id],**data.model_dump(exclude_none=True)}};setup.write(db,setup.ALERTS,value);db.commit();return _bots(db,admin)
 
 
 @router.delete('/system/telegram/alerts/me')

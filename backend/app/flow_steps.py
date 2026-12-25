@@ -19,6 +19,7 @@ from .step_output import from_research,shell
 # nothing fits any more, and then there is no answer at all.
 ANSWER=2500
 THINKING=8000
+AI_OFF='這個角色的 AI 沒有開啟'
 
 
 class Step(NamedTuple):

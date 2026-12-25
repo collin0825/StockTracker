@@ -30,10 +30,11 @@ export function TelegramBots(props){
       <details><summary>更換或移除</summary><div className="form-stack"><TokenForm busy={props.busy} configured save={t=>run(()=>put(BASE+'/manager',{bot_token:t}),'開通用 bot 已更新')}/><Button ghost busy={props.busy} onClick={async()=>await ask('移除後，新的使用者就不能一鍵連接；已經連接的人不受影響。',{yes:'移除',danger:true})&&run(()=>api(BASE+'/manager',{method:'DELETE'}),'已移除')}>移除開通用 bot</Button></div></details></div>
      :<div className="form-stack"><ol className="setup-steps"><li>打開 <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">BotFather</a>，傳送 <code>/newbot</code>。</li><li>名稱隨意，例如「Wealth OS 開通」；帳號要以 <code>bot</code> 結尾。</li><li>把它回覆的 Token 貼到下面。不要貼到聊天室或其他地方。</li></ol><TokenForm busy={props.busy} save={t=>run(()=>put(BASE+'/manager',{bot_token:t}),'開通用 bot 已設定')}/></div>}
    </Panel>
-   <Panel title="2. 系統告警 bot" description="服務中斷、工作失敗、部署結果。和個人的報告、記帳分開。">
+   <Panel title="2. 系統告警 bot" description="服務中斷、工作失敗、部署與排程的結果。和個人的報告、記帳分開。">
     {bot&&<div className="form-stack">
      {bot.configured&&<div className="toolbar"><strong>@{bot.username}</strong><Health bot={bot}/></div>}
-     {bot.configured&&me.connected&&<><Field label="我要收到"><select value={me.level} disabled={props.busy} onChange={e=>run(()=>put(BASE+'/alerts/me',{level:e.target.value}),'告警等級已更新')}><option value="warning">嚴重與警告（建議）</option><option value="info">全部，包含單一資料來源失敗等提醒</option></select></Field></>}
+     {bot.configured&&me.connected&&<><Field label="我要收到"><select value={me.level} disabled={props.busy} onChange={e=>run(()=>put(BASE+'/alerts/me',{level:e.target.value}),'告警等級已更新')}><option value="warning">嚴重與警告（建議）</option><option value="info">全部，包含單一資料來源失敗等提醒</option></select></Field>
+      <Field label="排程結果" hint="盤前、盤後等會產生報告的流程，每次結束時送一則。異常包含有缺、失敗、沒有執行與補跑。"><select value={me.runs} disabled={props.busy} onChange={e=>run(()=>put(BASE+'/alerts/me',{runs:e.target.value}),'排程結果通知已更新')}><option value="all">全部，成功也通知</option><option value="problems">只有異常</option><option value="none">不要</option></select></Field></>}
      {flow?<ConnectFlow link={link} state={bot.connect[flow]} join={flow==='join'} busy={props.busy} begin={()=>connect(flow)} cancel={cancel}/>
       :!bot.configured?<><p className="small muted">{manager?.configured?'按下後在 Telegram 確認兩次就會建立好。完成之前，告警照舊由你自己的 bot 發送。':'請先完成左邊的開通用 bot。'}</p><ConnectFlow link={link} state={bot.connect.alerts} busy={props.busy} disabled={!manager?.configured} label="建立告警 bot" begin={()=>connect('alerts')} cancel={cancel}/></>
       :!me.connected&&<><p className="small muted">你還沒有連接，告警目前由你自己的 bot 發送（如果有勾選）。</p><ConnectFlow link={link} state={bot.connect.join} busy={props.busy} label="連接我的 Telegram" begin={()=>connect('join')} cancel={cancel}/></>}

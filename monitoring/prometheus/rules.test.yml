@@ -22,11 +22,15 @@ tests:
       - {series: 'jobs_failed_recent{kind="send_report"}', values: '_x4 1x20'}
       - {series: 'jobs_failed_recent{kind="source_sync"}', values: '9x24'}
       - {series: 'jobs_failed_recent{kind="rag_index"}', values: '2x24'}
+      - {series: 'jobs_failed_recent{kind="event_digest"}', values: '3x24'}
+      - {series: 'jobs_failed_recent{kind="event_digest",scheduled="true"}', values: '3x24'}
     alert_rule_test:
       - eval_time: 3m
         alertname: ReportOrNoticeFailed
         exp_alerts: [{exp_labels: {severity: warning, kind: send_report}, exp_annotations: {summary: "send_report 工作失敗，報告或通知可能沒有送出"}}]
-      - {eval_time: 10m, alertname: JobsFailing, exp_alerts: []}
+      - eval_time: 10m
+        alertname: JobsFailing
+        exp_alerts: [{exp_labels: {severity: warning, kind: event_digest}, exp_annotations: {summary: "event_digest 工作 30 分鐘內失敗 6 次"}}]
   - name: single sources are a hint, many are a warning
     interval: 5m
     input_series:

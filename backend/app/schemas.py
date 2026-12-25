@@ -30,7 +30,8 @@ class AlertConnectInput(Strict):
 
 
 class AlertLevelInput(Strict):
-    level: Literal['warning','info']
+    level: Literal['warning','info'] | None = None
+    runs: Literal['all','problems','none'] | None = None   # what came of a scheduled flow
 
 
 class TelegramInput(Strict):
