@@ -25,7 +25,7 @@ export function TelegramBots(props){
  useEffect(()=>setActive(waiting),[waiting])
  const connect=purpose=>run(()=>post(BASE+'/connect',{purpose}).then(x=>setLink(x.link)),'請在 Telegram 完成確認'),cancel=()=>run(()=>api(BASE+'/connect',{method:'DELETE'}),'已取消')
  const state=!alerts?'—':!alerts.configured?'未接上監控':!alerts.running?'告警程式沒有在執行':!alerts.monitoring_ok?'監控主機沒有回應':'監看中'
- return <><Heading eyebrow="TELEGRAM BOTS" title="Telegram 機器人" subtitle="全系統共用的兩個 bot：一個幫大家開通，一個專門送系統告警。每個人自己的 bot 在「我的 Telegram」。"/><ErrorBox message={error||alertError}/><ErrorBox message={failure}/>
+ return <><Heading title="Telegram 機器人" subtitle="全系統共用的兩個 bot：一個幫大家開通，一個專門送系統告警。每個人自己的 bot 在「我的 Telegram」。"/><ErrorBox message={error||alertError}/><ErrorBox message={failure}/>
   <div className="two-columns"><Panel title="1. 開通用 bot" description="只有這一個需要在 BotFather 手動建立，而且只做一次。">
     {manager?.configured?<div className="form-stack"><div className="toolbar"><strong>@{manager.username}</strong><Health bot={manager}/></div><p className="small muted">可以開始使用了。請家人登入後到「我的 Telegram」按「連接 Telegram」。</p>
       <details><summary>更換或移除</summary><div className="form-stack"><TokenForm busy={props.busy} configured save={t=>run(()=>put(BASE+'/manager',{bot_token:t}),'開通用 bot 已更新')}/><Button ghost busy={props.busy} onClick={()=>confirm('移除後，新的使用者就不能一鍵連接；已經連接的人不受影響。確定移除？')&&run(()=>api(BASE+'/manager',{method:'DELETE'}),'已移除')}>移除開通用 bot</Button></div></details></div>

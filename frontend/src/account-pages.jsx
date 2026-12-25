@@ -1,9 +1,10 @@
 import React,{useEffect,useState} from 'react'
 import {InstallApp} from './install-app'
-import {Leaf,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Unlock} from 'lucide-react'
+import {PiggyBank,Sun,Moon,SunMoon,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Unlock} from 'lucide-react'
 import {api,post,patch,del,dateTime} from './api'
 import {Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
 import {waitingForAnyone} from './offline'
+import {chooseTheme,useChosenTheme} from './theme'
 
 const ROLE={admin:'系統管理員',member:'一般使用者',viewer:'只能查看'}
 const MODULE=[['research','台股研究','行情、自選股、策略、報告'],['ledger','記帳','交易、分類、預算、對帳'],['wealth','淨值與持股','總資產、實盤持股']]
@@ -22,7 +23,7 @@ export function LoginPage({status,onDone}){
  const [form,setForm]=useState({username:'',password:'',remember:false}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unsent,setUnsent]=useState(0)
  useEffect(()=>{waitingForAnyone().then(setUnsent).catch(()=>{})},[])
  async function submit(e){e.preventDefault();setError('');setBusy(true);try{await post('/auth/login',form);onDone()}catch(x){setError(x.message)}finally{setBusy(false)}}
- return <main className="login"><div className="login-card"><Leaf size={28}/><h1>Personal Wealth OS</h1>
+ return <main className="login"><div className="login-card"><span className="brand-icon"><PiggyBank size={27}/></span><h1>Wealth OS</h1>
   {status?.setup_required?<><p>尚未建立任何帳號。請先執行 <code>sh scripts/configure.sh</code> 產生 <code>INITIAL_ADMIN_PASSWORD</code>，重啟 API 後以 <code>admin</code> 登入；或在容器內執行：</p><pre className="login-code">podman compose exec api python -m app.core.users create-admin 你的帳號</pre></>:
   <><p>請登入。每位使用者的自選股、策略、記帳與淨值彼此分開。</p>{unsent>0&&<Notice>這台裝置有 {unsent} 筆交易還沒送出，用當時記帳的帳號登入後會自動送出。</Notice>}<form onSubmit={submit}><ErrorBox message={error}/>
    <Field label="帳號"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} autoComplete="username" autoCapitalize="none" required autoFocus/></Field>
@@ -56,15 +57,20 @@ function Tabs({tab,setTab,items}){return <div className="tabs page-tabs">{items.
 export function Account(props){
  const [tab,setTab]=useState('profile'),[refresh,setRefresh]=useState(0)
  const {data:me}=useLoad('/auth/me',props.refresh+refresh)
- return <><div className="page-heading"><div><div className="eyebrow">ACCOUNT & SIGN-IN</div><h1>帳號與登入</h1><p>你的密碼、登入裝置、程式存取權杖與登入紀錄。資料只屬於你的帳號。</p></div></div>
+ return <><div className="page-heading"><div><h1>帳號與登入</h1><p>你的密碼、登入裝置、程式存取權杖與登入紀錄。資料只屬於你的帳號。</p></div></div>
   <div className="stats-row"><Stat label="帳號" value={me?.username||'—'} detail={ROLE[me?.role]}/><Stat label="上次登入" value={me?.last_login_at?dateTime(me.last_login_at).split(' ')[0]:'—'} detail={me?.last_login_at?dateTime(me.last_login_at):''}/><Stat label="密碼更新" value={me?.password_changed_at?dateTime(me.password_changed_at).split(' ')[0]:'—'}/><Stat label="目前連線方式" value={me?.via==='session'?'瀏覽器登入':me?.via==='token'?'存取權杖':'系統權杖'}/></div>
   <Tabs tab={tab} setTab={setTab} items={[['profile','個人資料與密碼'],['sessions','登入裝置'],['tokens','存取權杖'],['events','登入紀錄']]}/>
   {tab==='profile'&&<div className="two-columns"><Panel title="個人資料"><Profile me={me} act={props.act} onSaved={()=>setRefresh(x=>x+1)}/></Panel><Panel title="變更密碼" description="變更後，除了這個裝置以外的登入都會被登出。"><PasswordForm user={me} onDone={()=>setRefresh(x=>x+1)}/></Panel></div>}
-  {tab==='profile'&&<InstallApp/>}
+  {tab==='profile'&&<><Appearance/><InstallApp/></>}
   {tab==='sessions'&&<Sessions act={props.act} refresh={props.refresh}/>}
   {tab==='tokens'&&<Tokens act={props.act} refresh={props.refresh} spaces={(props.spaces||[]).filter(x=>!x.archived)}/>}
   {tab==='events'&&<Events path="/auth/me/events" refresh={props.refresh}/>}
  </>
+}
+
+function Appearance(){
+ const chosen=useChosenTheme()
+ return <Panel title="外觀"><div className="padded appearance"><div className="choice" role="group" aria-label="深淺色">{[['system','跟隨系統',SunMoon],['light','淺色',Sun],['dark','深色',Moon]].map(([k,l,Icon])=><button type="button" key={k} aria-pressed={chosen===k} onClick={()=>chooseTheme(k)}><Icon size={15}/>{l}</button>)}</div><small>只影響這台裝置；換一台手機或電腦要再選一次。</small></div></Panel>
 }
 
 function Profile({me,act,onSaved}){
@@ -111,7 +117,7 @@ export function Users(props){
  const reload=()=>setN(x=>x+1)
  const change=(u,body,msg)=>props.act(()=>patch('/auth/users/'+u.id,body),msg).then(reload).catch(()=>{})
  const admins=(data||[]).filter(x=>x.role==='admin'&&x.active).length
- return <><div className="page-heading"><div><div className="eyebrow">USERS & ACCESS</div><h1>使用者管理</h1><p>建立家人或其他使用者的帳號。每個帳號的自選股、策略、記帳、淨值、報告與 Telegram bot 各自獨立；模型、Agent、排程與資料來源只有系統管理員能操作。</p></div><div className="heading-actions"><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></div></div>
+ return <><div className="page-heading"><div><h1>使用者管理</h1><p>建立家人或其他使用者的帳號。每個帳號的自選股、策略、記帳、淨值、報告與 Telegram bot 各自獨立；模型、Agent、排程與資料來源只有系統管理員能操作。</p></div><div className="heading-actions"><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></div></div>
   <div className="stats-row"><Stat label="帳號數" value={data?.length??'—'}/><Stat label="啟用中的系統管理員" value={admins}/><Stat label="已鎖定" value={(data||[]).filter(x=>x.locked).length}/><Stat label="待變更密碼" value={(data||[]).filter(x=>x.must_change_password).length}/></div>
   <Tabs tab={tab} setTab={setTab} items={[['users','帳號'],['quota','AI 額度預設值'],['events','全部登入紀錄']]}/>
   {tab==='users'&&<Panel title="帳號"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[

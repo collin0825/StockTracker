@@ -22,7 +22,7 @@ export function Telegram(props){
  const run=(fn,message)=>{setFailure('');return props.act(fn,message).catch(e=>setFailure(e.message))}
  const save=e=>{e.preventDefault();run(()=>put('/me/telegram',{...form,bot_token:form.bot_token.trim(),chat_id:form.chat_id.trim()}),'已儲存')}
  const connected=data?.configured&&!active,isPrivate=/^\d+$/.test(data?.chat_id||''),checked=result||data?.last_check
- return <><Heading eyebrow="MY TELEGRAM" title="我的 Telegram" subtitle="在手機上記帳、查詢，並收到自己的報告和提醒。每個人有自己的機器人，別人（包括系統管理員）看不到也用不到你的。"/><ErrorBox message={error}/><ErrorBox message={failure}/>
+ return <><Heading title="我的 Telegram" subtitle="在手機上記帳、查詢，並收到自己的報告和提醒。每個人有自己的機器人，別人（包括系統管理員）看不到也用不到你的。"/><ErrorBox message={error}/><ErrorBox message={failure}/>
   <div className="two-columns"><Panel title="連接"><div className="form-stack">
     {connected&&<Notice>{data.enabled?'已連接':'已設定，但目前關閉發送'}{data.bot_username&&<>：@{data.bot_username}</>}{data.chat_name&&<>（{data.chat_name}）</>}</Notice>}
     {data&&!data.easy_setup&&!data.configured&&<Notice>{admin?<>還沒有設定開通用 bot。請先到 <a href="#telegram-bots">Telegram 機器人</a> 完成一次，之後每個人按一個按鈕就能連接。</>:'系統管理員還沒有開通 Telegram，請通知管理員。'}</Notice>}

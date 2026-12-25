@@ -12,7 +12,7 @@ const PRESETS=[{name:'台股 TWSE（第三方）',url:'https://TW-Stock-MCP-Serv
 
 export function ExternalMcp(props){
  const {data,error}=useLoad('/mcp-servers',props.refresh),[edit,setEdit]=useState(null),[tools,setTools]=useState(null)
- return <><Heading eyebrow="EXTERNAL TOOLS" title="外部 MCP" subtitle="把其他服務提供的 MCP 工具接進來，讓 AI 財務顧問在內建資料不夠時查詢。"><Button onClick={()=>setEdit(BLANK)}><Plus size={15}/>新增伺服器</Button></Heading>
+ return <><Heading title="外部 MCP" subtitle="把其他服務提供的 MCP 工具接進來，讓 AI 財務顧問在內建資料不夠時查詢。"><Button onClick={()=>setEdit(BLANK)}><Plus size={15}/>新增伺服器</Button></Heading>
   <ErrorBox message={error}/><Notice>外部服務會看到顧問查詢時填的條件（例如股票代號），看不到你的記帳與淨值。加入後請逐一勾選要開放的工具；對方若改了工具內容，會自動停用等你重新確認。</Notice>
   {data?.map(x=><Server key={x.id} row={x} props={props} onEdit={()=>setEdit({...BLANK,...Object.fromEntries(Object.keys(BLANK).filter(k=>k in x).map(k=>[k,x[k]])),id:x.id,secret_configured:x.secret_configured})} onTools={()=>setTools(x)}/>)}
   {data&&!data.length&&<Panel><Empty title="尚未連接外部 MCP" text="可以先從下面的範例開始，或貼上任何支援 Streamable HTTP 的 MCP 網址。"/></Panel>}

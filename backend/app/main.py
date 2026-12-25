@@ -640,9 +640,9 @@ def create_report(user=Depends(current_user),db=Depends(get_db)):
 
 
 @app.get('/api/v1/reports/{rid}/chart.png')
-def report_chart(rid:str,user=Depends(current_user),db=Depends(get_db)):
+def report_chart(rid:str,theme:Literal['light','dark']='light',narrow:bool=False,user=Depends(current_user),db=Depends(get_db)):
     from .report_charts import render_chart
-    return Response(render_chart(own_report(db,rid,user)),media_type='image/png',headers={'Cache-Control':'private, max-age=300'})
+    return Response(render_chart(own_report(db,rid,user),theme,narrow),media_type='image/png',headers={'Cache-Control':'private, max-age=300'})
 
 
 @app.post('/api/v1/reports/{rid}/send',status_code=202)

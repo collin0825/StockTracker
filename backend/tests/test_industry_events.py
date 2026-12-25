@@ -62,6 +62,9 @@ def test_local_png_and_outbox_chart_dedup(db):
  market_fixture(db);report=build_report(db,'chart-report',force_rules=True)
  from app.report_charts import render_chart
  png=render_chart(report)
+ # The website asks for the look of the page it is on, and for one column on a phone.
+ size=lambda x:(int.from_bytes(x[16:20]),int.from_bytes(x[20:24]))
+ phone=render_chart(report,'dark',narrow=True);assert render_chart(report,'dark')!=png and size(png)[0]>1700 and size(phone)[0]<1000<size(phone)[1]
  assert png.startswith(b'\x89PNG\r\n\x1a\n') and len(png)>10000
  box=create_outbox(db,report)
  assert box.parts[0]['type']=='photo' and isinstance(box.parts[1],str)

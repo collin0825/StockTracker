@@ -1,7 +1,7 @@
 #!/bin/sh
-# Uses the application in a real browser (e2e/): two people with a shared ledger, and a phone without a
-# network. Against a copy with an empty database, its own network and a throwaway password; the running
-# application is not touched. Both run at the same time.
+# Uses the application in a real browser (e2e/): two people with a shared ledger, a phone without a
+# network, and then the look of every page. Against a copy with an empty database, its own network and a throwaway password; the running
+# application is not touched. The first two run at the same time; three would leave a small machine without memory.
 # It tests the images as built: run `podman compose build api web` (or docker) first.
 #   sh scripts/test-ui.sh            screenshots of a failure go to e2e/shots
 #   KEEP=1 sh scripts/test-ui.sh     leaves the copy running to look at; the next run removes it
@@ -13,7 +13,7 @@ backend=${BACKEND_IMAGE:-localhost/twstock-backend:0.2}
 web=${WEB_IMAGE:-localhost/twstock-web:0.2}
 password=throwaway-$$
 
-clean() { "$engine" rm -f $name-household $name-offline $name-web $name-worker $name-api $name-db >/dev/null 2>&1 || true; "$engine" network rm $name >/dev/null 2>&1 || true; }
+clean() { "$engine" rm -f $name-household $name-offline $name-look $name-web $name-worker $name-api $name-db >/dev/null 2>&1 || true; "$engine" network rm $name >/dev/null 2>&1 || true; }
 finish() {
   status=$?; trap - EXIT
   if [ $status != 0 ]; then for x in api worker; do echo "--- $x"; "$engine" logs --tail 30 $name-$x 2>&1 || true; done; fi
@@ -40,5 +40,6 @@ mkdir -p e2e/shots; chmod 777 e2e/shots
 browser() { "$engine" run --name $name-$1 --network $name -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/e2e/shots:/shots" localhost/twstock-e2e node $1.js >e2e/shots/$1.log 2>&1; }
 browser household & one=$!; browser offline & two=$!
 failed=0; wait $one || failed=1; wait $two || failed=1
-cat e2e/shots/household.log e2e/shots/offline.log
+browser look || failed=1
+cat e2e/shots/household.log e2e/shots/offline.log e2e/shots/look.log
 exit $failed

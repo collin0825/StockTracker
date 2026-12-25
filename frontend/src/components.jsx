@@ -1,7 +1,8 @@
 import React,{createContext,useContext,useEffect,useRef,useState} from 'react'
 import {createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts'
 import {X,LoaderCircle,ArrowUpRight,Inbox} from 'lucide-react'
-import {api,fmt,safeUrl} from './api'
+import {api,fmt,pct,safeUrl} from './api'
+import {chartLook,tint,useTheme} from './theme'
 
 // A null path loads nothing: used for data the signed-in role may not read.
 export function useLoad(path,refresh=0){
@@ -23,35 +24,39 @@ export function Empty({title='尚無資料',text,action}){return <div className=
 export function ErrorBox({message}){return message?<div role="alert" className="notice error">{message}</div>:null}
 export function Notice({children}){return <div className="notice">{children}</div>}
 export function Panel({title,description,action,children,className=''}){return <section className={'panel '+className}>{(title||action)&&<header className="panel-head"><div><h2>{title}</h2>{description&&<p>{description}</p>}</div>{action}</header>}{children}</section>}
-export function Stat({label,value,detail}){return <div className="stat"><span>{label}</span><strong>{value}</strong>{detail&&<small>{detail}</small>}</div>}
+// Red is up and green is down; the arrow says the same without colour.
+export function Move({value,children,none='—'}){return value==null?<span className="muted">{none}</span>:<span className={'nowrap '+(value>0?'rise':value<0?'fall':'')}>{value>0?'▲ ':value<0?'▼ ':''}{children??pct(Math.abs(value))}</span>}
+export function Stat({label,value,detail,hero=false}){return <div className={'stat'+(hero?' hero':'')}><span>{label}</span><strong>{value}</strong>{detail&&<small>{detail}</small>}</div>}
 export function ExternalLink({href,children}){return <a href={safeUrl(href)} target="_blank" rel="noopener noreferrer">{children}<ArrowUpRight size={12}/></a>}
 export function Modal({title,onClose,children}){
  const ref=useRef(null)
  useEffect(()=>{ref.current.showModal();return()=>ref.current?.close()},[])
  return <dialog ref={ref} onCancel={onClose} className="modal"><header><h2>{title}</h2><button className="icon-button" aria-label="關閉" onClick={onClose}><X size={20}/></button></header>{children}</dialog>
 }
-// cards: on a phone every row becomes a small card instead of a table that scrolls sideways.
-export function DataTable({columns,rows,empty='尚無紀錄',cards=false}){return <div className="table-wrap"><table className={cards?'cards '+(cards===true?'':cards):undefined}><thead><tr>{columns.map((c,i)=><th key={i}>{c.label}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={row.id||i}>{columns.map((c,j)=><td key={j} data-label={c.label||undefined}>{c.render?c.render(row):row[c.key]}</td>)}</tr>):<tr><td colSpan={columns.length}><div className="table-empty">{empty}</div></td></tr>}</tbody></table></div>}
+// On a phone every row becomes a small card instead of a table that scrolls sideways; cards names a layout of its own.
+export function DataTable({columns,rows,empty='尚無紀錄',cards=''}){return <div className="table-wrap"><table className={'cards '+cards}><thead><tr>{columns.map((c,i)=><th key={i}>{c.label}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={row.id||i}>{columns.map((c,j)=><td key={j} data-label={c.label||undefined}><div>{c.render?c.render(row):row[c.key]}</div></td>)}</tr>):<tr><td colSpan={columns.length}><div className="table-empty">{empty}</div></td></tr>}</tbody></table></div>}
+// The averages keep their colour everywhere; the names are in styles.css.
+export const AVERAGES={ma20:'var(--line-1)',ma60:'var(--line-2)',ma120:'var(--line-3)',ma240:'var(--line-4)'}
 export function Chart({bars=[],indicators,curve,height=350,averages,hideVolume=false}){
- const ref=useRef(null)
+ const ref=useRef(null),theme=useTheme()
  useEffect(()=>{
    if(!ref.current||!(curve?.length||bars.length))return
-   const chart=createChart(ref.current,{height,layout:{background:{color:'#10151d'},textColor:'#b1c0d5',fontFamily:'system-ui'},grid:{vertLines:{color:'#1c2737'},horzLines:{color:'#263346'}},rightPriceScale:{borderColor:'#34435b'},timeScale:{borderColor:'#34435b',timeVisible:false},crosshair:{mode:0,vertLine:{color:'#7189aa',labelBackgroundColor:'#2f506c'},horzLine:{color:'#7189aa',labelBackgroundColor:'#2f506c'}}})
+   const chart=createChart(ref.current,{height,...chartLook()})
    if(curve){
-     const line=chart.addSeries(LineSeries,{color:'#55ddff',lineWidth:2,title:'策略資產'})
+     const line=chart.addSeries(LineSeries,{color:tint('--chart-line'),lineWidth:2,title:'策略資產'})
      line.setData(curve.map(x=>({time:x.date,value:Number(x.equity)})))
-     const benchmark=chart.addSeries(LineSeries,{color:'#a4adbd',lineWidth:1,lineStyle:2,title:'價格基準'})
+     const benchmark=chart.addSeries(LineSeries,{color:tint('--chart-second'),lineWidth:1,lineStyle:2,title:'價格基準'})
      benchmark.setData(curve.map(x=>({time:x.date,value:Number(x.benchmark)})))
    }else{
-     const candles=chart.addSeries(CandlestickSeries,{upColor:'#ff6b81',downColor:'#35e3aa',borderVisible:false,wickUpColor:'#ff6b81',wickDownColor:'#35e3aa'})
+     const candles=chart.addSeries(CandlestickSeries,{upColor:tint('--rise'),downColor:tint('--fall'),borderVisible:false,wickUpColor:tint('--rise'),wickDownColor:tint('--fall')})
      candles.setData(bars.map(x=>({time:x.date,open:Number(x.open),high:Number(x.high),low:Number(x.low),close:Number(x.close)})))
      candles.priceScale().applyOptions({scaleMargins:{top:.1,bottom:.25}})
      if(!hideVolume){const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:'volume'},priceScaleId:'volume'})
-     volume.setData(bars.map(x=>({time:x.date,value:Number(x.volume),color:Number(x.close)>=Number(x.open)?'#783744':'#205e50'})))
+     const up=tint('--volume-rise'),down=tint('--volume-fall');volume.setData(bars.map(x=>({time:x.date,value:Number(x.volume),color:Number(x.close)>=Number(x.open)?up:down})))
      volume.priceScale().applyOptions({scaleMargins:{top:.8,bottom:0}})}
-     for(const [key,color] of [['ma20','#ffd166'],['ma60','#79b8ff'],['ma120','#c4a3ff'],['ma240','#ff9d5c']]){
+     for(const [key,name] of Object.entries(AVERAGES)){
        if(!indicators?.[key]||!(averages||['ma20','ma60']).includes(key))continue
-       const series=chart.addSeries(LineSeries,{color,lineWidth:1,priceLineVisible:false,lastValueVisible:false})
+       const series=chart.addSeries(LineSeries,{color:tint(name.slice(4,-1)),lineWidth:2,priceLineVisible:false,lastValueVisible:false})
        series.setData(bars.flatMap((b,i)=>indicators[key][i]==null?[]:[{time:b.date,value:indicators[key][i]}]))
      }
    }
@@ -59,7 +64,7 @@ export function Chart({bars=[],indicators,curve,height=350,averages,hideVolume=f
    const observer=new ResizeObserver(entries=>chart.applyOptions({width:entries[0].contentRect.width}))
    observer.observe(ref.current)
    return()=>{observer.disconnect();chart.remove()}
- },[bars,indicators,curve,height,averages,hideVolume])
+ },[bars,indicators,curve,height,averages,hideVolume,theme])
  if(!(bars.length||curve?.length))return <Empty title="還沒有可繪製的資料" text="同步官方日線，或載入清楚標示的示範資料。"/>
  return <div className="chart" ref={ref} role="img" aria-label={curve?'策略與價格基準資金曲線':'日 K 線、成交量與均線，紅漲綠跌'}/>
 }

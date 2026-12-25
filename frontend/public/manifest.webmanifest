@@ -7,15 +7,15 @@
   "start_url": "/#wealth",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#07090d",
-  "theme_color": "#0b1017",
+  "background_color": "#f6f6f3",
+  "theme_color": "#f6f6f3",
   "icons": [
-    {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
-    {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
-    {"src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+    {"src": "/icons/v2/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/icons/v2/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/icons/v2/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
   ],
   "shortcuts": [
-    {"name": "記一筆", "url": "/#add", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192"}]},
-    {"name": "記帳總覽", "url": "/#ledger", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192"}]}
+    {"name": "記一筆", "url": "/#add", "icons": [{"src": "/icons/v2/icon-192.png", "sizes": "192x192"}]},
+    {"name": "記帳總覽", "url": "/#ledger", "icons": [{"src": "/icons/v2/icon-192.png", "sizes": "192x192"}]}
   ]
 }

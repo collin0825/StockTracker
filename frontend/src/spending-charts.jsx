@@ -3,8 +3,8 @@ import {fmt} from './api'
 
 const money=v=>'NT$'+fmt(v)
 const WEEK=['日','一','二','三','四','五','六']
-// One hue, dark → light on the dark surface; checked with an ordinal palette validator (contrast and step size).
-const STEPS=['#1757ac','#2370cd','#519ced','#9dc8f7']
+// One hue in four steps, the most spent farthest from the background; colours in styles.css.
+const STEPS=['step-1','step-2','step-3','step-4']
 
 // ---------- one cell per day ----------
 
@@ -22,18 +22,18 @@ export function SpendingCalendar({month,days,selected,onSelect,onShow}){
    {WEEK.map(w=><span key={w} className="calendar-week" aria-hidden="true">{w}</span>)}
    {Array.from({length:first},(_,i)=><span key={'b'+i}/>)}
    {Array.from({length:count},(_,i)=>{const day=`${month}-${String(i+1).padStart(2,'0')}`,x=byDay[day],level=x&&x.amount>0?steps.findIndex(t=>x.amount<=t):-1
-    return <button type="button" key={day} className={'calendar-day'+(selected===day?' chosen':'')} style={level<0?undefined:{background:STEPS[level+STEPS.length-steps.length],color:level+STEPS.length-steps.length>=2?'#0b0b0b':'#fff'}}
+    return <button type="button" key={day} className={'calendar-day'+(selected===day?' chosen':'')+(level<0?'':' '+STEPS[level+STEPS.length-steps.length])}
      aria-pressed={selected===day} aria-label={`${label(day)} ${x?`支出 ${money(x.amount)}，${x.count} 筆`:'沒有支出'}`} onPointerEnter={e=>e.pointerType==='mouse'&&setOver(day)} onFocus={()=>setOver(day)} onBlur={()=>setOver('')} onClick={()=>onSelect(selected===day?'':day)}>{i+1}</button>})}
   </div>
   <div className="calendar-foot"><span aria-live="polite">{key?<><strong>{shown?money(shown.amount):'沒有支出'}</strong> {label(key)}{shown?` · ${shown.count} 筆`:''}</>:'點一天看當天的交易'}</span>{selected&&!!byDay[selected]&&<button type="button" className="text-button" onClick={onShow}>看交易</button>}</div>
-  {!!steps.length&&<div className="calendar-scale" aria-label="顏色代表的金額">{steps.map((t,i)=><span key={t}><i style={{background:STEPS[i+STEPS.length-steps.length]}}/>≤ {fmt(t)}</span>)}</div>}
+  {!!steps.length&&<div className="calendar-scale" aria-label="顏色代表的金額">{steps.map((t,i)=><span key={t}><i className={STEPS[i+STEPS.length-steps.length]}/>≤ {fmt(t)}</span>)}</div>}
  </div>
 }
 
 // ---------- parts of the month ----------
 
 // Fixed order, checked for color blindness between neighbours; a category keeps its color from month to month.
-const HUES=['#338ced','#e76624','#00a888','#d28e05','#e24d8b','#0aac23'],OTHER='#6d7f98'
+const HUES=[1,2,3,4,5,6].map(n=>`var(--hue-${n})`),OTHER='var(--hue-other)'
 
 /** Leaf totals → at most six top-level groups and 「其他」, each with the category ids it stands for. */
 export function groupSpending(rows,categories){
@@ -51,7 +51,7 @@ export function CategoryDonut({groups,selected,onSelect}){
  let at=0;const arcs=[...groups].sort((a,b)=>a.slot-b.slot).map(g=>{const from=at;at+=g.amount/total*2*Math.PI;return [g,from,at]})
  const dim=g=>active&&active.key!==g.key?.35:1,pick=g=>onSelect(selected===g.key?'':g.key)
  return <div className="donut"><svg viewBox="0 0 200 200" role="img" aria-label={'支出分類：'+groups.map(g=>`${g.name} ${share(g)}`).join('、')} onPointerLeave={()=>setOver('')}>
-   {arcs.length===1?<circle cx="100" cy="100" r="77" fill="none" stroke={arcs[0][0].color} strokeWidth="30" onClick={()=>pick(arcs[0][0])}/>:arcs.map(([g,from,to])=><path key={g.key} d={arc(from,to)} fill={g.color} opacity={dim(g)} onPointerEnter={e=>e.pointerType==='mouse'&&setOver(g.key)} onClick={()=>pick(g)}/>)}
+   {arcs.length===1?<circle cx="100" cy="100" r="77" fill="none" style={{stroke:arcs[0][0].color}} strokeWidth="30" onClick={()=>pick(arcs[0][0])}/>:arcs.map(([g,from,to])=><path key={g.key} d={arc(from,to)} style={{fill:g.color}} opacity={dim(g)} onPointerEnter={e=>e.pointerType==='mouse'&&setOver(g.key)} onClick={()=>pick(g)}/>)}
    <text x="100" y="98" textAnchor="middle" className="donut-value">{money(active?active.amount:total)}</text><text x="100" y="118" textAnchor="middle" className="donut-label">{active?`${active.name.slice(0,8)} ${share(active)}`:'本月支出'}</text></svg>
   <ul>{groups.map(g=><li key={g.key}><button type="button" aria-pressed={selected===g.key} className={selected===g.key?'chosen':''} style={{opacity:dim(g)}} onPointerEnter={e=>e.pointerType==='mouse'&&setOver(g.key)} onPointerLeave={()=>setOver('')} onFocus={()=>setOver(g.key)} onBlur={()=>setOver('')} onClick={()=>pick(g)}><i style={{background:g.color}}/><span>{g.name}</span><b>{money(g.amount)}</b><small>{share(g)}</small></button></li>)}</ul></div>
 }
