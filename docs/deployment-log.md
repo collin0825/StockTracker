@@ -111,3 +111,22 @@ New-NetFirewallRule -DisplayName 'Wealth OS (home network and Tailscale)' -Direc
 netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=18088
 Remove-NetFirewallRule -DisplayName 'Wealth OS (home network and Tailscale)'
 ```
+
+### 6. 試搬與重開機測試（使用者要求）
+
+目的是在正式搬之前，先確認「重開機、沒人登入，網站會自己恢復」。Mac 照常執行；主機上的試用版**只有網站與資料庫，沒有排程、背景工作和 Telegram**，所以不會重複寄送。
+
+1. Mac：`podman exec twstock-research-postgres-1 pg_dump -Fc --no-privileges -U twstock twstock > database.dump`，用 `scp` 傳到主機只有 `<部署帳號>` 能讀的資料夾。
+2. 主機：用另一個專案名稱 `wos-trial` 啟動，映像是 `sha-71bde54`。匯入 6 秒，67 張表、1,202,195 筆，逐表相同；資料庫從 `f6a4c8e1b237` 升級到 `a7c3e9d1f582`。
+3. `shutdown /r /t 5`，之後不登入主機，只從 Mac 經過區網觀察：
+
+   | 時間 | 事件 |
+   | --- | --- |
+   | 20:41:25 | 主機關閉 |
+   | 20:41:50 | Windows 開機 |
+   | 20:42:07 | 網站有回應 |
+   | 20:42:31 | Ollama 有回應（接著測試向量，正常） |
+
+   沒有人登入，兩個開機工作都在執行；從 Tailscale 的位址開 18088 也有回應（在主機上測的，不是從手機）。
+
+原本想在主機上自己建置試用版，但主機用無線網卡，下載 Python 套件太慢，改用 GitHub 發佈的映像。
