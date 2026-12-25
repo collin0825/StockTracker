@@ -1,0 +1,39 @@
+# On top of compose.yaml, for the two copies on the Mac (scripts/local.sh). Their own ports, a limit on
+# the memory of every container, and none of the services that act by themselves.
+# SETTINGS and SAFE are files of settings; what SAFE says wins.
+services:
+  postgres:
+    ports: !override []
+    mem_limit: 450m
+  migrate:
+    env_file: !override ["${SETTINGS}", "${SAFE}"]
+    mem_limit: 400m
+  api:
+    env_file: !override ["${SETTINGS}", "${SAFE}"]
+    ports: !override []
+    mem_limit: 350m
+  worker-data:
+    env_file: !override ["${SETTINGS}", "${SAFE}"]
+    mem_limit: 250m
+  worker-research:
+    env_file: !override ["${SETTINGS}", "${SAFE}"]
+    mem_limit: 250m
+  worker-backtest:
+    env_file: !override ["${SETTINGS}", "${SAFE}"]
+    mem_limit: 250m
+  worker-monitor:
+    env_file: !override ["${SETTINGS}", "${SAFE}"]
+    mem_limit: 200m
+  worker-ledger:
+    env_file: !override ["${SETTINGS}", "${SAFE}"]
+    mem_limit: 250m
+  web:
+    ports: !override ["127.0.0.1:${WEB_PORT}:8080"]
+    mem_limit: 64m
+  # Schedules, the Telegram bots, backups, alerts: only the real one has these. No command starts them here.
+  scheduler: {profiles: [never], env_file: !override ["${SETTINGS}", "${SAFE}"]}
+  backup: {profiles: [never], env_file: !override ["${SETTINGS}", "${SAFE}"]}
+  mcp: {profiles: [never], env_file: !override ["${SETTINGS}", "${SAFE}"], ports: !override []}
+  webhook-gateway: {profiles: [never], ports: !override []}
+  prometheus: {profiles: [never], ports: !override []}
+  grafana: {profiles: [never], ports: !override []}

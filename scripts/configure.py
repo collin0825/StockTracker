@@ -1,10 +1,11 @@
-"""Create .env on first run; on later runs only fill generated secrets that are still empty."""
+"""Create .env, or the file that is named, on first run; on later runs only fill generated secrets that are still empty."""
 from pathlib import Path
 import secrets
 import base64
+import sys
 
 root=Path(__file__).resolve().parents[1]
-target=root/'.env'
+target=Path(sys.argv[1]) if len(sys.argv)>1 else root/'.env'
 
 
 def age_key():
@@ -44,13 +45,13 @@ if target.exists():
     if added:
         target.write_text(content);target.chmod(0o600)
         print('保留現有設定，已補上：'+'、'.join(added))
-        if 'BACKUP_ENCRYPTION_KEY' in added:print('請把 .env 的 BACKUP_ENCRYPTION_KEY 與 CREDENTIAL_ENCRYPTION_KEY 另外保管一份，否則備份救不回來（docs/backup.md）。')
-        if 'INITIAL_ADMIN_PASSWORD' in added:print('首次登入：帳號 admin，密碼見 .env 的 INITIAL_ADMIN_PASSWORD（登入後會要求變更）。')
-    else:print('.env 已存在，保留現有設定。')
+        if 'BACKUP_ENCRYPTION_KEY' in added:print('請把 '+target.name+' 的 BACKUP_ENCRYPTION_KEY 與 CREDENTIAL_ENCRYPTION_KEY 另外保管一份，否則備份救不回來（docs/backup.md）。')
+        if 'INITIAL_ADMIN_PASSWORD' in added:print('首次登入：帳號 admin，密碼見 '+target.name+' 的 INITIAL_ADMIN_PASSWORD（登入後會要求變更）。')
+    else:print(target.name+' 已存在，保留現有設定。')
 else:
     password=secrets.token_hex(24)
     content=(root/'.env.example').read_text().replace('replace-with-a-long-random-password',password)
     content,_=fill(content)
     target.write_text(content)
     target.chmod(0o600)
-    print('已建立 .env 與隨機密碼；LLM、Telegram 與自動排程均維持關閉。')
+    print('已建立 '+target.name+' 與隨機密碼；LLM、Telegram 與自動排程均維持關閉。')

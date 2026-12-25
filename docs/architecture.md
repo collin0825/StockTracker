@@ -106,6 +106,7 @@ stock-research/
 ├─ gateway/            Apple Pay 記帳的對外入口（選用）
 ├─ browser-tests/      用真的瀏覽器操作的測試
 ├─ scripts/            產生設定、測試、部署、搬家
+│  ├─ local/           在 Mac 上試用的網站
 │  └─ windows/         Windows Server 安裝
 ├─ docs/               說明文件、截圖、第三方授權
 ├─ .github/workflows/  GitHub 自動檢查
@@ -587,8 +588,10 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 | `scripts/configure.sh` | 建立 `.env` |
 | `scripts/test.sh`、`scripts/test-ui.sh` | 執行後端測試、瀏覽器測試 |
 | `scripts/test-proxy.sh` | 確認沒有人能假冒 Tailscale 身分或來源位址 |
+| `scripts/test-local.sh` | 確認試用的網站拿不到正式版的密碼與金鑰，也不會寄送訊息 |
 | `scripts/deploy.py` | 自動更新：先備份，失敗就退回上一版；也能用備份還原 |
 | `scripts/release.py` | 按「部署到主機」時執行：確認版本可以用，再把 `latest` 指過去 |
+| `scripts/local.sh`、`scripts/local/` | 在 Mac 上啟動試用的網站，見 [在 Mac 上試用](local-dev.md) |
 | `scripts/export.sh` | 搬到另一台主機時打包資料 |
 | `scripts/windows/` | Windows Server 的安裝腳本 |
 | `.github/workflows/ci.yml` | 開 PR 時自動測試，合併後打包 |
@@ -598,7 +601,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 
 **部署**：
 
-1. 功能分支開 PR 到 `dev`，GitHub 執行後端測試、前端建置與瀏覽器測試。
+1. 功能分支開 PR 到 `dev`，GitHub 執行後端測試、前端建置與瀏覽器測試。合併後，Mac 上的 dev 會自動更新，可以先試用。
 2. 開 PR 把 `dev` 合併到 `main`，由使用者同意。GitHub 產生新的容器映像，這時主機還不會更新。
 3. 使用者在 GitHub 按「部署到主機」，選定要上線的版本。
 4. 正式主機每 5 分鐘檢查一次。有選定的新版時先備份資料庫，再更新並檢查是否正常；失敗就換回上一版，新增的資料會保留。
@@ -622,12 +625,13 @@ sh scripts/test-proxy.sh                # 確認 nginx 沒有讓人假冒身分
 
 後端測試不能連外，向量用假資料代替。Podman 虛擬機不大，一次只跑一種測試。
 
-改完程式後重新打包並更新：
+改完程式後，在 `http://localhost:8288` 試用。它有自己的資料庫，不影響正式版：
 
 ```bash
-podman compose build api web
-podman compose up -d
+sh scripts/local.sh feature up
 ```
+
+合併到 `dev` 之後，Mac 上的 `http://localhost:8188` 會自動更新，用的是正式資料的副本。兩者的差別見 [在 Mac 上試用](local-dev.md)。
 
 幾個約定：
 

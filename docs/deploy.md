@@ -1,6 +1,6 @@
 # 自動部署
 
-> 正式環境是 Windows Server，安裝與搬家步驟見 [部署到 Windows Server](windows-server.md)。正式版在那裡執行，開發用的 Mac 不執行它。
+> 正式環境是 Windows Server，安裝與搬家步驟見 [部署到 Windows Server](windows-server.md)。正式版在那裡執行，開發用的 Mac 不執行它；Mac 上的試用網站見 [在 Mac 上試用](local-dev.md)。
 
 上線分成三步，**合併到 `main` 不會更新主機**：
 

@@ -29,6 +29,7 @@ feature/*  ──PR──▶  dev  ──PR──▶  main  ──tag vX.Y.Z─�
 ```
 
 - 新功能從 `dev` 切 `feature/<名稱>`，完成後開 PR 到 `dev`；CI 通過再合併。
+- 開發時在 Mac 的 `localhost:8288` 試用；合併到 `dev` 後，`localhost:8188` 會自動更新，見 [在 Mac 上試用](local-dev.md)。
 - `dev` 累積到可上線時開 PR `dev → main`；需要固定版本時在 `main` 打 `vX.Y.Z` tag。
 - **合併進 `main` 不等於上線**，要另外按「部署到主機」。不直接推送 `main` 或 `dev`。
 - PR 的 concurrency 會取消舊的執行；branch／tag push 不會被中斷，以免映像推送只做一半。

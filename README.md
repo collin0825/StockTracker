@@ -540,6 +540,7 @@ podman compose up -d
 | 主題 | 文件 |
 | --- | --- |
 | 程式怎麼運作 | [專案架構與程式說明](docs/architecture.md) |
+| 開發 | [在 Mac 上試用](docs/local-dev.md)、[GitHub 檢查](docs/github-actions.md) |
 | 部署 | [Windows Server](docs/windows-server.md)、[部署紀錄](docs/deployment-log.md)、[自動部署](docs/deploy.md)、[備份與還原](docs/backup.md) |
 | 帳號與權限 | [登入與多使用者](docs/auth.md)、[權限與共享](docs/permissions-and-sharing.md) |
 | 記帳 | [記帳說明](docs/ledger.md)、[Apple Pay 捷徑](docs/apple-pay-shortcut.md)、[Telegram](docs/telegram.md) |

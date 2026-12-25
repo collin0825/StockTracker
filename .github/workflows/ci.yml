@@ -99,6 +99,8 @@ jobs:
         run: docker run --rm --network none --entrypoint cat localhost/twstock-backend:0.2 /app/release/compose.yaml | cmp - compose.yaml
       - name: The web servers let nobody claim an identity or an address
         run: sh scripts/test-proxy.sh
+      - name: The copies for trying things out cannot act as the real one
+        run: sh scripts/test-local.sh
       - run: docker compose up -d web
       - name: The web page and the API behind it answer
         run: |
