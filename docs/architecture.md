@@ -121,7 +121,7 @@ stock-research/
 `podman compose up` 先啟動 `postgres`，再執行一次 `migrate`：
 
 1. `bootstrap.py` 用資料表擁有者的身分，執行 `backend/migrations/versions/` 裡還沒跑過的更新。
-2. 建立權限受限的資料庫角色 `wos_app`，並安裝列級權限（`core/rls.py`）。
+2. 建立權限受限的資料庫角色 `wos_app`，並安裝列級權限（`core/rls.py`）。它和第 1 步在同一個交易裡：更新失敗或中途被停掉，資料表和權限都維持原樣。
 3. `seed.py` 補上預設資料：A1–A11、41 個資料來源、兩個排程、三個事件。已經存在的不會覆蓋。
 
 `migrate` 成功後 api 才啟動；api 健康後，worker 和 scheduler 才啟動。
