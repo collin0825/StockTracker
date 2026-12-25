@@ -16,7 +16,7 @@ folder=$1
 [ ! -e "$folder" ] || [ -z "$(ls -A "$folder")" ] || fail "$folder 不是空的"
 database=$project-postgres-1
 "$engine" exec "$database" pg_isready -q -U twstock || fail '資料庫沒有在執行，請先啟動系統'
-"$engine" manifest inspect "$image:latest" >/dev/null 2>&1 || fail 'GitHub 還沒有發佈 latest 映像。先合併到 main 並等 GitHub Actions 完成，新主機才有版本可以執行'
+"$engine" manifest inspect "$image:latest" >/dev/null 2>&1 || fail 'GitHub 還沒有發佈 latest 映像。先在 GitHub 執行「部署到主機」選定版本，新主機才有版本可以執行'
 mkdir -p "$folder"
 # ExFAT and similar disks ignore permissions, so everybody on this computer could read the keys.
 chmod 755 "$folder"; before=$(ls -ld "$folder" | cut -c1-10); chmod 700 "$folder"
@@ -41,5 +41,5 @@ if command -v launchctl >/dev/null; then
   launchctl bootout "gui/$(id -u)/com.wealth-os.deploy" 2>/dev/null || true
   rm -f "$HOME/Library/LaunchAgents/com.wealth-os.deploy.plist"
 fi
-echo "已打包到 $folder（$(du -h "$folder/database.dump" | cut -f1)）。裡面有全部帳務資料與金鑰，搬完請刪除"
+echo "已打包到 ${folder}（$(du -h "$folder/database.dump" | cut -f1)）。裡面有全部帳務資料與金鑰，搬完請刪除"
 echo "這台電腦的資料沒有刪除；要改回這裡執行：$(basename "$engine") start" $services

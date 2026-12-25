@@ -1,10 +1,11 @@
 # GitHub Actions 與本機服務
 
-本版提供兩個工作流程：
+本版提供三個工作流程：
 
 | 工作流程 | 觸發 | 用途 |
 | --- | --- | --- |
 | `Wealth OS checks` | `main`／`dev` push、`v*` tag、指向 `main`／`dev` 的 PR、手動 | `backend`：遷移、模型一致性、退版再升版、測試與覆蓋率。`frontend`：Node 24 建置。`smoke`：部署腳本測試，並在空資料庫上實際啟動容器，確認網頁與 API 能用，再用瀏覽器走一次兩人共用帳本的流程（失敗時附上截圖）。push 另外以 buildx 建 `linux/amd64,linux/arm64` 映像推到 GHCR |
+| `部署到主機` | 僅手動 | 把 `main` 上的一個版本設成 `latest`，主機就會安裝它。只移動標籤，不重新建置。步驟見 [怎麼按部署](deploy.md#怎麼按部署) |
 | `Optional research batch` | 僅手動 | 透過持久化資料庫執行指定事件，預設不寄送 |
 
 映像發佈（`images` job）只在 push（不含 PR，避免 fork 程式取得寫入權限）且 `backend`、`frontend`、`smoke` 都通過後執行，以 `GITHUB_TOKEN` 推到 `ghcr.io/<owner>/<repo>/{backend,web,webhook-gateway,prometheus,grafana}`：
@@ -12,10 +13,11 @@
 | 來源 | 映像標籤 |
 | --- | --- |
 | push `dev` | `dev`、`sha-<短雜湊>` |
-| push `main` | `latest`、`main`、`sha-<短雜湊>` |
+| push `main` | `main`、`sha-<短雜湊>` |
 | tag `vX.Y.Z` | `X.Y.Z`、`X.Y` |
+| 手動執行「部署到主機」 | `latest` |
 
-五個套件目前都是公開的（映像內不含 `.env` 或任何金鑰），所以部署主機不用登入 GHCR。**發佈到 `latest` 後，已安裝部署腳本的主機會自動更新**，見 [自動部署](deploy.md) 與 [部署到 Windows Server](windows-server.md)。直接用 `podman compose up --build` 時仍使用本機建置的 `localhost/twstock-*` 映像。
+五個套件目前都是公開的（映像內不含 `.env` 或任何金鑰），所以部署主機不用登入 GHCR。**主機只安裝 `latest`，而只有「部署到主機」會改它**，見 [自動部署](deploy.md) 與 [部署到 Windows Server](windows-server.md)。直接用 `podman compose up --build` 時仍使用本機建置的 `localhost/twstock-*` 映像。
 
 標準GitHub-hosted runner可執行批次與CI，不負責常駐網站或保存正式PostgreSQL。正式網頁、API、資料庫與每日05:30／18:30交付仍由原本Podman服務及資料庫中的排程管理。
 
@@ -23,13 +25,30 @@
 
 ```
 feature/*  ──PR──▶  dev  ──PR──▶  main  ──tag vX.Y.Z──▶  版本映像
-             checks      checks＋:dev    checks＋:latest ──▶ 主機自動部署
+             checks      checks＋:dev    checks＋:main ──你按「部署到主機」──▶ :latest ──▶ 主機更新
 ```
 
 - 新功能從 `dev` 切 `feature/<名稱>`，完成後開 PR 到 `dev`；CI 通過再合併。
 - `dev` 累積到可上線時開 PR `dev → main`；需要固定版本時在 `main` 打 `vX.Y.Z` tag。
-- 建議在 GitHub → Settings → Branches（或 Rulesets）對 `main`、`dev` 開啟「Require a pull request」與必要檢查 `backend`、`frontend`、`smoke`，並禁止 force push。這是自動部署的唯一人工關卡：**合併進 `main` 就等於上線**。
+- **合併進 `main` 不等於上線**，要另外按「部署到主機」。不直接推送 `main` 或 `dev`。
 - PR 的 concurrency 會取消舊的執行；branch／tag push 不會被中斷，以免映像推送只做一半。
+
+### `main` 的保護規則
+
+在 GitHub 專案頁設定一次（用電腦）：**Settings → Rules → Rulesets → New ruleset → New branch ruleset**。
+
+| 欄位 | 設定 |
+| --- | --- |
+| Ruleset Name | `main` |
+| Enforcement status | **Active** |
+| Bypass list | 留空，這樣連管理員也不能跳過 |
+| Target branches | Add target → **Include default branch** |
+| Restrict deletions | 打勾 |
+| Require a pull request before merging | 打勾；Required approvals 維持 **0**。GitHub 不讓人核准自己開的 PR，設成 1 會沒辦法合併；你按下合併就是同意 |
+| Require status checks to pass | 打勾，加入 `backend (0)`、`backend (1)`、`backend (2)`、`frontend`、`smoke` |
+| Block force pushes | 打勾 |
+
+最後按 **Create**。`dev` 想要同樣的保護，就再建一個，目標改選 `dev`。
 
 ## 可選雲端批次
 

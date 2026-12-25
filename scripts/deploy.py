@@ -88,8 +88,8 @@ def trust():
 
 
 class Registry:
-    def __init__(self,prefix):
-        host,_,self.repo=prefix.partition('/')
+    def __init__(self,prefix,machine=None):
+        host,_,self.repo=prefix.partition('/');self.machine=machine or platform.machine()
         self.host=host;self.base=('http' if host.split(':')[0] in ('localhost','127.0.0.1') else 'https')+'://'+host;self.tokens={};self.context=trust()
 
     def get(self,name,path,accept=INDEX):
@@ -112,7 +112,7 @@ class Registry:
             if exc.code in (401,403):raise DeployError(f'{name}: GHCR 套件不是公開的，無法讀取') from None
             raise
         if 'manifests' in manifest:
-            arch={'x86_64':'amd64','aarch64':'arm64'}.get(platform.machine(),platform.machine())
+            arch={'x86_64':'amd64','aarch64':'arm64'}.get(self.machine,self.machine)
             real=[m for m in manifest['manifests'] if m.get('platform',{}).get('os')=='linux']
             chosen=next((m for m in real if m['platform']['architecture']==arch),None)
             if not chosen:raise DeployError(f'{name}:{tag} 沒有 {arch} 映像')
@@ -202,7 +202,8 @@ class Host:
         for name in IMAGES:self.run(self.engine,'pull','-q',f'{prefix}{name}:{tag}')
 
     def release_compose(self,prefix,tag):
-        text=self.run(self.engine,'run','--rm','--network','none','--entrypoint','cat',f'{prefix}backend:{tag}','/app/release/compose.yaml').stdout.decode()
+        # As root: the folder in the images up to 860a3e5 can only be entered by root.
+        text=self.run(self.engine,'run','--rm','--network','none','--user','0','--entrypoint','cat',f'{prefix}backend:{tag}','/app/release/compose.yaml').stdout.decode()
         if 'IMAGE_TAG' not in text:raise DeployError('這個版本的映像沒有附 compose.yaml')
         return text
 
