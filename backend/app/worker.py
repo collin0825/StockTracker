@@ -10,6 +10,7 @@ from .connectors import SourceRateLimited
 from .core.quota import acting_for
 
 log=logging.getLogger(__name__)
+LEASE={'prompt_trial':30}   # minutes; everything else has 10
 
 
 def run_one(queue):
@@ -18,11 +19,11 @@ def run_one(queue):
         db.execute(update(Job).where(Job.status=='running',Job.lease_until<now(),Job.attempts>=Job.max_attempts).values(status='failed',error='工作租約到期且已達重試上限',updated_at=now()))
         job=db.scalar(select(Job).where(Job.queue==queue,Job.scheduled_at<=now(),Job.attempts<Job.max_attempts,or_(Job.status=='pending',and_(Job.status=='running',Job.lease_until<now()))).order_by(Job.priority,Job.created_at).with_for_update(skip_locked=True).limit(1))
         if not job:return False
-        if job.deadline_at and job.deadline_at<now():job.status='expired';return True
+        if job.deadline_at and job.deadline_at<now():job.status='expired';job.updated_at=now();return True
         dependencies=job.payload.get('dependencies',[])
         if dependencies:
             states=db.scalars(select(Job.status).where(Job.id.in_(dependencies))).all()
-            if len(states)!=len(dependencies):job.status='failed';job.error='依賴工作不存在';return True
+            if len(states)!=len(dependencies):job.status='failed';job.error='依賴工作不存在';job.updated_at=now();return True
             partial_after=job.payload.get('allow_partial_after')
             from datetime import datetime
             partial_allowed=bool(partial_after and now()>=datetime.fromisoformat(partial_after))
@@ -33,8 +34,9 @@ def run_one(queue):
         job.error=''
         job.attempts+=1
         kind=job.kind
-        job.lease_until=now()+timedelta(minutes=10)
+        job.lease_until=now()+timedelta(minutes=LEASE.get(kind,10))
         job.updated_at=now()
+        if job.payload.get('run_id'):job.payload={**job.payload,'started_at':now().isoformat()}   # steps of a flow say how long they took
         jid=job.id
     started=time.monotonic()
     try:

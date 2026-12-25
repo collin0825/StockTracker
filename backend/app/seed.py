@@ -80,15 +80,15 @@ def seed(db):
     if not db.scalar(select(WorkflowEvent.id).limit(1)):
         all_sources=[x[0] for x in SOURCES if x[-1]]
         for eid,name,desc,agents,ids in [
-            ('event-preopen','盤前市場與產業研究','美股收盤後補齊資料，結合台股與隔夜事件。',['A1','A2','A3','A4','A5','A6','A7'],all_sources),
-            ('event-postclose','台股盤後完整整理','收盤、產業交易熱度、法人籌碼與消息。',['A1','A3','A4','A5','A6','A7'],all_sources),
-            ('event-usclose','美股收盤資料更新','美股一般收盤後更新美股及總經，不發送通知。',['A2'],['alpha_vantage','fred','sec'])]:
+            ('event-preopen','盤前研究','美股收盤後補齊資料，結合台股與隔夜事件。',['A1','A2','A3','A4','A5','A6','A7'],all_sources),
+            ('event-postclose','盤後研究','收盤、產業交易熱度、法人籌碼與消息。',['A1','A3','A4','A5','A6','A7'],all_sources),
+            ('event-usclose','美股資料更新','美股一般收盤後更新美股及總經，不發送通知。',['A2'],['alpha_vantage','fred','sec'])]:
             db.add(WorkflowEvent(id=eid,name=name,description=desc,agent_ids=agents,source_ids=ids,config={'collection_minutes':5 if eid=='event-preopen' else 10,'delivery_minutes':25 if eid=='event-preopen' else 40,'deadline_minutes':35 if eid=='event-preopen' else 50,'agent_routes':{}}))
         db.flush()
     if not db.scalar(select(Schedule.id).limit(1)):
         for eid,name,time,weekdays,trade,config in [
-            ('event-preopen','每日盤前整理','05:05',[0,1,2,3,4],True,{}),
-            ('event-postclose','每日盤後整理','17:50',[0,1,2,3,4],True,{}),
+            ('event-preopen','盤前研究','05:05',[0,1,2,3,4],True,{}),
+            ('event-postclose','盤後研究','17:50',[0,1,2,3,4],True,{}),
         ]:
             if db.get(WorkflowEvent,eid):db.add(Schedule(name=name,event_id=eid,time=time,weekdays=weekdays,trading_days_only=trade,action='event',source_ids=[],config=config))
 

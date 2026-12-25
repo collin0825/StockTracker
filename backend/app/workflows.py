@@ -1,12 +1,14 @@
 import math
 from datetime import datetime,timedelta,timezone
 from decimal import Decimal
+from time import monotonic
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 from sqlalchemy import select,func
 from sqlalchemy.dialects.postgresql import insert
 from .config import settings
 from .db import transaction,now
-from .models import Job,Agent,Source,Bar,Fact,Instrument,Report,Outbox,Backtest,TradingDay,PaperAccount,PaperOrder,Position,CashEntry,AlertRule,Alert,Event
+from .models import Job,Agent,Provider,Source,Bar,Fact,Instrument,Report,Outbox,Backtest,TradingDay,PaperAccount,PaperOrder,Position,CashEntry,AlertRule,Alert,Event
 from .data import public,json_value,latest_bars,research,screener,digest,number
 from .connectors import sync_source,client,save_fact,api_key,config_adapter
 from .schemas import BacktestRequest
@@ -16,6 +18,8 @@ from .llm_routing import analyze_routed,RouteFailed
 from .runtime import llm_flags
 from .telegram import configuration as telegram_configuration,ready as telegram_ready
 from .core.auth import system_owner
+from .modules.prompts.service import chosen
+from .flow_steps import BY_ID,as_evidence,handed_over,keep
 
 
 def enqueue(db,kind,payload=None,queue=None,dedup_key=None,priority=50,deadline=None):
@@ -66,25 +70,44 @@ def owned_by(db,model,user_id):
     return model.user_id==user_id if not owner or owner.id!=user_id else (model.user_id==user_id)|model.user_id.is_(None)
 
 
-def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_only=False,label=None,route=None,user_id=None):
+def recent_news(db,cutoff):
+    """What the model is given to sum up: the latest news known at that time."""
+    events=db.scalars(select(Event).where(Event.first_seen_at<=cutoff,(Event.published_at<=cutoff)|Event.published_at.is_(None)).order_by(Event.first_seen_at.desc()).limit(20))
+    return [{'id':x.id,'title':x.title,'summary':x.summary[:300],'source':x.source,'url':x.url} for x in events]
+
+
+def findings(db,row):
+    """What an earlier step found, as a section of a report."""
+    step=BY_ID.get(row.step);lines=['','【'+(step.heading if step and step.heading else row.name)+'】',*([step.intro] if step and step.intro else []),row.output['summary']]
+    quoted=[i for x in row.output['observations'] for i in x['evidence_ids']];titles=dict(db.execute(select(Event.id,Event.title).where(Event.id.in_(quoted))).all()) if quoted else {}
+    for x in row.output['observations']:lines+=['▸ '+x['topic']+'：'+x['summary']]+['  • 依據：'+titles[i] for i in x['evidence_ids'] if i in titles]
+    return lines
+
+
+def why_not(attempts):return next((x['why'] for x in reversed(attempts) if x.get('why')),'')
+
+
+def used_model(db,aid,attempts,provider_id=None):
+    pid=(attempts[-1].get('provider_id') if attempts else None) or provider_id or db.get(Agent,aid).provider_id;row=db.get(Provider,pid) if pid else None
+    return {'provider_id':pid or '','model':row.model if row else ''}
+
+
+def gather(db,cutoff,user_id,handed=()):
+    """Everything a report says without a model, and the evidence a model may use for the rest. `handed`: what the
+    steps before it found."""
     from .research_context import ordered_watchlist,industry_map,industry
     from .sector_analysis import market_industries
-    existing=db.get(Report,job_id)
-    if existing:return existing
-    cutoff=cutoff or now();health=quality(db,cutoff);items=[]
-    # A report contains one person's watchlist and strategies. Scheduled AI reports are the system owner's.
-    if not user_id:
-        owner=system_owner(db);user_id=owner.id if owner else None
+    health=quality(db,cutoff);items=[]
     watched=ordered_watchlist(db,user_id) if user_id else [];industries=industry_map(db,cutoff);groups={};snapshots=[];watch_series=[]
     analysis=market_industries(db,cutoff)
-    title=(label or '台股研究')+'・'+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%m/%d')
-    lines=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源與規則摘要','','【整體市場・大盤】']
+    lines=['','【整體市場・大盤】']
     index=latest_bars(db,'TWSE:TAIEX',cutoff)
     if index:
         bar=index[-1];delta=bar['close']/index[-2]['close']-1 if len(index)>1 else None
         lines.append(f'加權指數｜{bar["date"]} 收 {bar["close"]:,.2f} 點'+(f'｜{delta:+.2%}' if delta is not None else ''))
         items.append({'id':'market:'+bar['digest'][:16],'type':'market','source':bar['source'],'content':bar})
     else:lines.append('加權指數尚無資料，不以個股或示範價格代替。')
+    items+=[as_evidence(x) for x in handed]   # near the top: what does not fit into the model is left out from the end
     coverage=analysis['coverage']
     for amount in analysis.get('market_institutional_amounts',[]):
         if amount['investor'] in ('合計','三大法人合計'):lines.append(amount['market']+' 三大法人｜'+amount['date']+f' 官方淨買賣 {amount["net_twd"]/1e8:+,.2f} 億元')
@@ -134,6 +157,7 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
         lines.append('▸ '+sector+f'｜自選 {len(rows)} 檔')
         for x in rows:lines.append('  • '+x['instrument']['code']+' '+x['instrument']['name']+(f'｜{x["date"]} 收 {x["close"]:,.2f}'+(f'（{x["change"]:+.2%}）' if x['change'] is not None else '') if x['close'] is not None else '｜等待歷史資料'))
     if not watched:lines.append('尚未加入自選股；上方整體產業分析仍照常產生。加入後自動安排三年歷史。')
+    for row in handed:lines+=findings(db,row)
     lines+=['','【產業與全球消息】'];event_groups={}
     for event in analysis['events']:
         category=event['industries'][0];event_groups.setdefault(category,[]).append(event)
@@ -155,26 +179,44 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
     for group in strategy_analysis['strategies']:
         for candidate in group['rows']:
             items.append({'id':'candidate:'+group['strategy_id']+':'+candidate['instrument']['id'],'type':'strategy_candidate','content':{'strategy':group['name'],'instrument':candidate['instrument'],'industry':candidate['industry'],'score':candidate['score'],'reasons':candidate['reasons'],'missing':candidate['missing']}})
-    llm_result=None;route_attempts=[]
+    return SimpleNamespace(lines=lines,items=items,health=health,index=index,sectors=sectors,analysis=analysis,sources=sources,snapshots=snapshots,groups=groups,watch_series=watch_series,strategy_analysis=strategy_analysis,strategy_chart=strategy_chart)
+
+
+def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_only=False,label=None,route=None,user_id=None,payload=None):
+    """`payload`: of the job, when it is a step of a flow."""
+    existing=db.get(Report,job_id)
+    if existing:return existing
+    cutoff=cutoff or now()
+    # A report contains one person's watchlist and strategies. Scheduled AI reports are the system owner's.
+    if not user_id:
+        owner=system_owner(db);user_id=owner.id if owner else None
+    payload=payload or {};handed=handed_over(db,payload,user_id);found=gather(db,cutoff,user_id,handed);items=found.items
+    title=(label or '台股研究')+'・'+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%m/%d')
+    lines=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源與規則摘要',*found.lines]
+    llm_result=None;route_attempts=[];prompt=None;started=monotonic()
     if (llm_flags(db)['enabled'] or local_only or route) and not force_rules:
+        prompt=chosen(db,'report',payload.get('event_id'))
         try:
-            llm_result,route_attempts=analyze_routed('A6',{'items':items},route=route,provider_id=provider_id,local_only=local_only)
+            llm_result,route_attempts=analyze_routed('A6',{'items':items},route=route,provider_id=provider_id,local_only=local_only,system_prompt=prompt)
             used_local=route_attempts[-1]['location']=='local' if route_attempts else local_only
             lines[2]='模式：'+('地端模型研判' if used_local else '雲端模型研判')
             lines+=['','【AI 綜合研判】',llm_result['summary']]
             for finding in llm_result['observations']:lines+=['▸ '+finding['topic']+'：'+finding['summary'],'反向觀察：'+'；'.join(finding['counterpoints']),'失效條件：'+finding['invalidation']]
             if llm_result['missing_data']:lines.append('待補資料：'+'；'.join(llm_result['missing_data']))
         except ValueError as exc:
-            if isinstance(exc,RouteFailed):route_attempts=exc.attempts
+            route_attempts=exc.attempts if isinstance(exc,RouteFailed) else [{'status':'failed','reason':str(exc),'why':getattr(exc,'why',str(exc))}]
             lines[2]='模式：來源與規則摘要（AI 未通過驗證）'
             lines.append('AI 未完成或輸出驗證失敗，已使用規則報告；詳細原因見模型用量。')
-    market_snapshot={k:v for k,v in analysis.items() if k!='stocks'}
-    chart_sectors=[{k:v for k,v in row.items() if k!='news'} for row in sectors]
-    source_snapshot=[{'id':s.id,'name':s.name,'url':s.url,'status':s.status,'last_success_at':s.last_success_at,'key_required':bool(s.key_ref)} for s in sources]
+    market_snapshot={k:v for k,v in found.analysis.items() if k!='stocks'}
+    chart_sectors=[{k:v for k,v in row.items() if k!='news'} for row in found.sectors]
+    source_snapshot=[{'id':s.id,'name':s.name,'url':s.url,'status':s.status,'last_success_at':s.last_success_at,'key_required':bool(s.key_ref)} for s in found.sources]
     report=Report(id=job_id,user_id=user_id,title=title,cutoff=cutoff,status='ai_reviewed' if llm_result else 'rules_only',content='\n'.join(lines),
-        evidence=json_value({'quality':health,'items':items,'watchlist_snapshot':snapshots,'industries':groups,'market_analysis':market_snapshot,
-        'strategy_analysis':strategy_analysis,'charts':{'strategy_candidates':strategy_chart,'index':index[-60:],'sectors':chart_sectors,'watchlist':watch_series},'source_snapshot':source_snapshot,'route':route,'route_attempts':route_attempts,'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
-    db.add(report);db.flush();return report
+        evidence=json_value({'quality':found.health,'items':items,'watchlist_snapshot':found.snapshots,'industries':found.groups,'market_analysis':market_snapshot,
+        **({'prompt':prompt.ref} if prompt else {}),'steps':[{'step':x.step,'name':x.name,'output':x.output,'prompt':x.prompt,'model':x.model} for x in handed],
+        'strategy_analysis':found.strategy_analysis,'charts':{'strategy_candidates':found.strategy_chart,'index':found.index[-60:],'sectors':chart_sectors,'watchlist':found.watch_series},'source_snapshot':source_snapshot,'route':route,'route_attempts':route_attempts,'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
+    db.add(report);db.flush()
+    if prompt:keep(db,payload,'ok' if llm_result else 'fallback',llm_result,'' if llm_result else why_not(route_attempts),monotonic()-started,**used_model(db,'A6',route_attempts,provider_id),prompt=prompt.ref,job_id=job_id,user_id=user_id)
+    return report
 
 
 def create_outbox(db,report):
@@ -317,6 +359,9 @@ def handle_job(db,job):
         from .strategy_api import create_draft
         from .strategy_schema import DraftRequest
         return create_draft(db,DraftRequest.model_validate({k:v for k,v in p.items() if k!='user_id'}),p.get('user_id'))
+    if job.kind=='prompt_trial':
+        from .modules.prompts.trial import run
+        return run(db,job)
     if job.kind=='source_sync':return sync_source(db,p['source_id'],p)
     if job.kind=='history_plan':
         from .history import plan_history
@@ -342,15 +387,16 @@ def handle_job(db,job):
         db.flush()
         return {'backtest_id':test.id}
     if job.kind=='report':
-        report=build_report(db,job.id,datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else None,p.get('force_rules',False),p.get('provider_id'),p.get('local_only',False),label=p.get('report_label'),route=p.get('route'),user_id=p.get('user_id'))
-        if p.get('send_after') and telegram_ready(telegram_configuration(db,report_owner(db,report))):enqueue(db,'send_report',{'report_id':report.id,**({'user_id':p['user_id']} if p.get('user_id') else {})},queue='monitor',priority=0,deadline=job.deadline_at)
-        return {'report_id':report.id,'status':report.status}
+        report=build_report(db,job.id,datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else None,p.get('force_rules',False),p.get('provider_id'),p.get('local_only',False),label=p.get('report_label'),route=p.get('route'),user_id=p.get('user_id'),payload=p)
+        if p.get('send_after') and telegram_ready(telegram_configuration(db,report_owner(db,report))):enqueue(db,'send_report',{'report_id':report.id,**{k:p[k] for k in ('user_id','run_id','run','step','event_id','scheduled_agent') if p.get(k)}},queue='monitor',priority=0,deadline=job.deadline_at)
+        why=why_not(report.evidence.get('route_attempts') or []) if report.status=='rules_only' else ''
+        return {'report_id':report.id,'status':report.status,**({'why':why} if why else {})}
     if job.kind=='send_report':
         rid=p.get('report_id')
         if p.get('from_job'):
             dependency=db.get(Job,p['from_job']);rid=dependency.result.get('report_id') if dependency else None
         report=db.get(Report,rid) if rid else None
-        if not report and p.get('from_job'):report=build_report(db,job.id,force_rules=True,label='盤前／盤後備援研究')
+        if not report and p.get('from_job'):report=build_report(db,job.id,force_rules=True,label='盤前／盤後備援研究',payload=p)
         if not report and p.get('latest_report_date'):
             start=datetime.fromisoformat(p['latest_report_date']).replace(tzinfo=ZoneInfo('Asia/Taipei'))
             owner=system_owner(db)
@@ -361,19 +407,21 @@ def handle_job(db,job):
     if job.kind=='monitor_quote':return monitor_quote(db,p)
     if job.kind=='event_digest':
         cutoff=datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else now()
-        events=db.scalars(select(Event).where(Event.first_seen_at<=cutoff,(Event.published_at<=cutoff)|Event.published_at.is_(None)).order_by(Event.first_seen_at.desc()).limit(20)).all()
-        items=[{'id':x.id,'title':x.title,'summary':x.summary[:300],'source':x.source,'url':x.url} for x in events]
+        items=recent_news(db,cutoff);why='這個角色的 AI 沒有開啟';attempts=[];result=prompt=None;started=monotonic()
         summary={'mode':'rules','input_cutoff':cutoff.isoformat(),'items':items,'note':'來源摘要；未執行 LLM'}
         agent=db.get(Agent,'A3')
         if (llm_flags(db)['enabled'] or p.get('local_only') or p.get('route')) and agent and agent.llm_enabled:
+            prompt=chosen(db,'digest',p.get('event_id'))
             try:
-                result,attempts=analyze_routed('A3',{'items':items},route=p.get('route'),provider_id=p.get('provider_id'),local_only=p.get('local_only',False))
-                summary={'mode':'llm','input_cutoff':cutoff.isoformat(),'items':items,'analysis':result,'route_attempts':attempts}
+                result,attempts=analyze_routed('A3',{'items':items},route=p.get('route'),provider_id=p.get('provider_id'),local_only=p.get('local_only',False),system_prompt=prompt)
+                summary={'mode':'llm','input_cutoff':cutoff.isoformat(),'items':items,'analysis':result,'route_attempts':attempts};why=''
             except ValueError as exc:
-                summary['note']='模型未配置或驗證失敗，保留來源摘要'
-                if isinstance(exc,RouteFailed):summary['route_attempts']=exc.attempts
+                summary['note']='模型未配置或驗證失敗，保留來源摘要';why=getattr(exc,'why','') or str(exc)
+                if isinstance(exc,RouteFailed):summary['route_attempts']=attempts=exc.attempts
+            summary['prompt']=prompt.ref
         save_fact(db,'A3','global_event_digest',summary)
-        return {'mode':summary['mode'],'events':len(items),'dependencies':[x.id for x in db.scalars(select(Job).where(Job.id.in_(p.get('dependencies',[])))) if x.status!='succeeded']}
+        keep(db,p,'ok' if result else 'fallback',result,why,monotonic()-started,**used_model(db,'A3',attempts,p.get('provider_id')),prompt=prompt.ref if prompt else None,job_id=job.id)
+        return {'mode':summary['mode'],'events':len(items),**({'why':why} if why else {}),'dependencies':[x.id for x in db.scalars(select(Job).where(Job.id.in_(p.get('dependencies',[])))) if x.status!='succeeded']}
     if job.kind=='paper_process':return process_paper(db,p['account_id'])
     if job.kind=='agent_run':
         agent=db.get(Agent,p['agent_id'])

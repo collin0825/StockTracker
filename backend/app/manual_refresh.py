@@ -4,21 +4,24 @@ from .connectors import HISTORY,api_key
 from .data import public,json_value
 
 
-def start_refresh(db):
+def start_refresh(db,flow_id=None):
+    """One report by hand, from the chosen flow; the one before the opening when nobody chose."""
     from .workflows import enqueue
     active=db.scalar(select(Job).where(Job.kind=='report',Job.status.in_(['pending','running']),Job.payload['manual_run'].as_boolean().is_(True)).order_by(Job.created_at.desc()).limit(1))
     if active:return status(db,active.id)
     from .models import WorkflowEvent
-    if db.get(WorkflowEvent,'event-preopen'):
+    if flow_id and not db.get(WorkflowEvent,flow_id):raise ValueError('找不到選擇的流程')
+    flow_id=flow_id or 'event-preopen'
+    if db.get(WorkflowEvent,flow_id):
         from .agent_schedule import dispatch_event
         from types import SimpleNamespace
         from uuid import uuid4
         from .db import now
-        schedule=SimpleNamespace(id='manual:'+str(uuid4()),event_id='event-preopen',timezone='Asia/Taipei',time=now().strftime('%H:%M'))
+        schedule=SimpleNamespace(id='manual:'+str(uuid4()),event_id=flow_id,timezone='Asia/Taipei',time=now().strftime('%H:%M'))
         ids=dispatch_event(db,schedule,now(),manual=True)
         rows=[db.get(Job,jid) for jid in ids]
         report=next((x for x in rows if x.kind=='report'),None)
-        if not report:raise ValueError('盤前研究事件未啟用或沒有A6，請在Agent與事件管理檢查')
+        if not report:raise ValueError('這個流程已停用，或沒有「綜合研判」這一步，不會產生報告')
         digest=next((x for x in rows if x.kind=='event_digest'),None)
         report.payload={**report.payload,'manual_run':True,'collection_jobs':[x.id for x in rows if x.kind=='source_sync'],'digest_job':digest.id if digest else None,'send_after':False}
         return status(db,report.id)

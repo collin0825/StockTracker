@@ -8,6 +8,7 @@ class RouteFailed(ValueError):
     def __init__(self,attempts):
         self.attempts=attempts
         super().__init__('排程指定模型未完成，保留規則摘要；詳見模型用量與路由紀錄')
+        self.why=attempts[-1].get('why','') if attempts else ''
 
 
 def schedule_route(config):
@@ -33,7 +34,7 @@ def analyze_routed(agent_id,evidence,route=None,provider_id=None,local_only=Fals
             attempts.append({'location':location,'provider_id':pid,'status':'ok'})
             return result,attempts
         except ValueError as exc:
-            attempts.append({'location':location,'provider_id':pid,'status':'failed','reason':str(exc)})
+            attempts.append({'location':location,'provider_id':pid,'status':'failed','reason':str(exc),'why':getattr(exc,'why',str(exc))})
             if len(attempts)<len(targets):
                 from .core.metrics import LLM_FALLBACK,module_for
                 LLM_FALLBACK.labels(module_for(agent_id),location).inc()

@@ -212,6 +212,10 @@ class SourceInput(Strict):
         return self
 
 
+class RefreshInput(Strict):
+    flow_id: str | None=Field(None,max_length=36)
+
+
 class ScheduleInput(Strict):
     name: str = Field(min_length=1,max_length=100)
     event_id: str | None = None

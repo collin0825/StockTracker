@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .config import settings
 from .db import get_db,Session,now
 from .models import Instrument,Bar,Source,Agent,Provider,Budget,Usage,Job,Backtest,PaperAccount,PaperOrder,Position,CashEntry,AlertRule,Alert,Report,Outbox,Note,Event,TradingDay,Schedule,AppSetting,WorkflowEvent
-from .schemas import BacktestRequest,ProviderInput,AgentPatch,AccountInput,OrderInput,RuleInput,QuoteInput,NoteInput,SourceInput,ScheduleInput,MarketQuoteInput,SecretInput,HistoryRequest,ModelListInput,LLMFlagsInput,RetentionInput,WorkflowEventInput,BackupInput,SchedulerInput
+from .schemas import RefreshInput,BacktestRequest,ProviderInput,AgentPatch,AccountInput,OrderInput,RuleInput,QuoteInput,NoteInput,SourceInput,ScheduleInput,MarketQuoteInput,SecretInput,HistoryRequest,ModelListInput,LLMFlagsInput,RetentionInput,WorkflowEventInput,BackupInput,SchedulerInput
 from .data import public,json_value,research,screener,latest_bars
 from .workflows import enqueue,quality,process_paper,create_outbox,owned_by,report_owner
 from .seed import seed,seed_demo
@@ -42,9 +42,8 @@ from .telegram import configuration as telegram_configuration,public_configurati
 from .retention import state as retention_state
 from .source_guide import free_key_guide
 from .sector_analysis import market_industries
-
-
-LLM_AGENTS=('A3','A6','A9','A10','A11')
+from .modules.prompts.catalogue import LLM_AGENTS
+from .research_runs import role_view
 
 
 @asynccontextmanager
@@ -64,6 +63,8 @@ from .modules.flows.router import router as flows_router
 from .modules.scan.router import router as scan_router
 from .modules.statements.router import router as statement_router
 from .modules.wealth.router import router as wealth_router,market_router as rag_router
+from .modules.prompts.router import router as prompt_router
+from .research_api import router as research_router
 from .core.metrics import MetricsMiddleware,metrics_response,register_database_collector
 app.include_router(auth_router)
 app.include_router(signup_router)
@@ -71,7 +72,7 @@ app.include_router(spaces_router)
 app.include_router(strategy_router)
 app.include_router(telegram_router)
 app.include_router(external_mcp_router)
-for module_router in (ledger_router,scan_router,statement_router,reminder_router,flows_router,webhook_router,wealth_router,rag_router):app.include_router(module_router)
+for module_router in (ledger_router,scan_router,statement_router,reminder_router,flows_router,webhook_router,wealth_router,rag_router,prompt_router,research_router):app.include_router(module_router)
 register_database_collector()
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(CORSMiddleware,allow_origins=settings().cors_origins.split(','),allow_credentials=False,allow_methods=['GET','POST','PATCH','PUT','DELETE'],allow_headers=['Authorization','Content-Type','Idempotency-Key','X-Requested-With'])
@@ -217,8 +218,8 @@ def job_view(row,user):
 
 
 @app.post('/api/v1/research/refresh',status_code=202)
-def research_refresh(db=Depends(get_db)):
-    result=start_refresh(db)
+def research_refresh(data:RefreshInput|None=None,db=Depends(get_db)):
+    result=start_refresh(db,data.flow_id if data else None)
     db.commit()
     return result
 
@@ -366,7 +367,9 @@ def backtest_detail(bid:str,user=Depends(current_user),db=Depends(get_db)):
 
 
 @app.get('/api/v1/agents')
-def agents(db=Depends(get_db)):return [public(x) for x in db.scalars(select(Agent).order_by(Agent.id))]
+def agents(db=Depends(get_db)):
+    """`uses_llm` is the list of the program (modules/prompts/catalogue.py); when a role last worked comes from the jobs."""
+    return json_value([{**public(x),**role_view(db,x),'uses_llm':x.id in LLM_AGENTS} for x in db.scalars(select(Agent).order_by(Agent.id))])
 
 
 @app.patch('/api/v1/agents/{aid}')
@@ -645,6 +648,7 @@ def cancel(jid:str,user=Depends(current_user),db=Depends(get_db)):
     row=own_job(db,jid,user,change=True)
     if row.status!='pending':raise ValueError('只能取消尚未開始的工作')
     row.status='cancelled'
+    row.updated_at=now()
     db.commit()
     return json_value(job_view(row,user))
 

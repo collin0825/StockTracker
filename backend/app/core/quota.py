@@ -28,6 +28,9 @@ KEY='ai_quota'
 CLASSIFY_AGENT='A9'
 AI_JOBS=('wealth_ask','rag_ask','strategy_draft')
 HISTORY_JOBS_PER_DAY=30
+# Calls made to try out a prompt (modules/prompts/trial.py) are no calls of a person or of the reports.
+TRIAL=Usage.detail['trial'].astext=='true'
+REAL=Usage.detail['trial'].astext.is_(None)
 _ACTING:ContextVar[str|None]=ContextVar('ai_acting_user',default=None)
 
 
@@ -72,7 +75,7 @@ def used(db,user_id):
     since=now()-timedelta(days=1);local=now().astimezone(TZ)
     month=datetime(local.year,local.month,1,tzinfo=TZ)
     classify=func.count().filter(Usage.agent_id==CLASSIFY_AGENT)
-    total,classified=db.execute(select(func.count(),classify).where(Usage.user_id==user_id,Usage.created_at>=since)).one()
+    total,classified=db.execute(select(func.count(),classify).where(Usage.user_id==user_id,Usage.created_at>=since,REAL)).one()
     spent=db.scalar(select(func.coalesce(func.sum(func.coalesce(Usage.actual_cost,Usage.reserved_cost)),0)).where(Usage.user_id==user_id,Usage.created_at>=month))
     return {'daily_calls':total-classified,'classify_calls':classified,'monthly_usd':Decimal(spent)}
 

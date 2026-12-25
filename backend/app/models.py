@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
-from sqlalchemy import String, Text, DateTime, Date, Numeric, Integer, BigInteger, Boolean, ForeignKey, UniqueConstraint, Index
+from sqlalchemy import String, Text, DateTime, Date, Numeric, Integer, BigInteger, Boolean, ForeignKey, UniqueConstraint, Index, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, now
@@ -228,6 +228,8 @@ class Usage(Base):
 
 class Job(Base):
     __tablename__ = 'jobs'
+    # All jobs of one run of a flow, without reading the whole table.
+    __table_args__ = (Index('ix_jobs_run', text("(payload ->> 'run_id'::text)"), postgresql_where=text("(payload ->> 'run_id'::text) IS NOT NULL")),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     kind: Mapped[str] = mapped_column(String(40), index=True)
     queue: Mapped[str] = mapped_column(String(30), index=True)
@@ -342,6 +344,29 @@ class Report(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class StepResult(Base):
+    """What one step of a run hands over to the next (flow_steps.py). `output`: summary, observations with the
+    numbers of their evidence, missing_data."""
+    __tablename__ = 'run_step_results'
+    __table_args__ = (UniqueConstraint('run_id','step'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    run_id: Mapped[str] = mapped_column(String(36))
+    step: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(String(100), default='')
+    agent: Mapped[str] = mapped_column(String(40), default='')
+    job_id: Mapped[str] = mapped_column(String(36), default='')
+    # Whose watchlist and strategies it is about; NULL when it only rests on public data.
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(String(20))
+    output: Mapped[dict] = mapped_column(JSONB, default=dict)
+    why: Mapped[str] = mapped_column(Text, default='')
+    seconds: Mapped[Decimal] = mapped_column(Numeric(10, 1), default=0)
+    provider_id: Mapped[str] = mapped_column(String(36), default='')
+    model: Mapped[str] = mapped_column(String(150), default='')
+    prompt: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
 class Outbox(Base):
     __tablename__ = 'notification_outbox'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -416,4 +441,5 @@ from .modules.reminders import models as _reminder_models  # noqa: E402,F401
 from .modules.wealth import models as _wealth_models  # noqa: E402,F401
 from .modules.market import models as _market_models  # noqa: E402,F401
 from .modules.flows import models as _flow_models  # noqa: E402,F401
+from .modules.prompts import models as _prompt_models  # noqa: E402,F401
 from .core import models as _core_models  # noqa: E402,F401
