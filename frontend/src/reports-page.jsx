@@ -1,10 +1,11 @@
 // 研究報告：what was sent, or would be, to this person: the market, the industries, their own shares and strategies.
-import React,{useEffect,useState} from 'react'
+import React,{useContext,useEffect,useState} from 'react'
 import {ArrowRight,ChevronDown,Download,FileText,Send} from 'lucide-react'
 import {News} from './research-pages'
 import {short} from './flows-page'
 import {dateTime,fetchBlob,fmt,pct,post,waitJob} from './api'
 import {Badge,Button,Can,DataTable,Empty,ErrorBox,ExternalLink,Failed,FirstOf,Heading,Item,Loading,Move,Panel,Stat,useLoad} from './components'
+import {Route} from './site'
 import {useTheme} from './theme'
 import {ManualRefresh} from './manual-refresh'
 
@@ -43,7 +44,7 @@ function KeyGuide({guide,go}){
  return <details className="disclosure"><summary>免費 API 金鑰 · {guide.entries.filter(x=>!x.configured).length} 項選配還沒設定</summary><div className="padded"><p>{guide.note}</p><p className="muted small">不用金鑰就有的：{guide.no_key_sources.join('、')}</p></div><DataTable rows={guide.entries} columns={[{label:'來源',render:x=><><strong>{x.name.toUpperCase()}</strong><small className="block muted">{x.reference}</small></>},{label:'補強內容',key:'purpose'},{label:'免費限制',key:'limits'},{label:'狀態',render:x=><Badge status={x.configured?'ok':''}>{x.configured?'已設定':x.priority}</Badge>},{label:'申請',render:x=><ExternalLink href={x.url}>官方說明</ExternalLink>}]}/><div className="padded"><Button secondary onClick={()=>go('settings/admin/sources')}>到資料來源設定金鑰</Button></div></details>
 }
 export function Reports(props){
- const admin=props.me?.role==='admin',{data,error}=useLoad('/reports',props.refresh),{data:guide}=useLoad(admin?'/sources/key-guide':null,props.refresh),[selected,setSelected]=useState('')
+ const admin=props.me?.role==='admin',{data,error}=useLoad('/reports',props.refresh),{data:guide}=useLoad(admin?'/sources/key-guide':null,props.refresh),{tab}=useContext(Route),[selected,setSelected]=useState(tab)   // `research/reports/<id>`: the report of one run
  const report=data?.reports.find(x=>x.id===selected)||data?.reports[0],seen=report?.evidence||{},market=seen.market_analysis,watch=seen.watchlist_snapshot||[],strategies=seen.strategy_analysis?.strategies||[],tries=seen.route_attempts||[]
  // The text as it was sent. Its first lines say which report it is; after them comes what a model wrote, then what the rules found.
  const parsed=sections(report?.content),about=x=>parsed.filter(s=>s.title&&x.test(s.title)),facts=/^(報告 |模式：|AI 未完成)/,head=parsed[0]?.title===''?parsed[0].lines:[],said=[{title:'',lines:head.filter(x=>x!==report.title&&!facts.test(x)).join('\n').trim().split('\n')},...about(/AI|研判|結論/)].filter(x=>x.lines.some(Boolean)),rest=parsed.filter(x=>x.title&&!/AI|研判|結論|自選|資料來源|資料品質|產業籌碼|策略候選/.test(x.title))
@@ -55,7 +56,7 @@ export function Reports(props){
   {(report||admin)&&<Panel className="bar-card">{report&&<Choice report={report} reports={data.reports} pick={setSelected}/>}
    <div className="row-actions">{admin&&<Button busy={props.busy} secondary onClick={generate}><FileText size={15}/>產生規則預覽</Button>}{report&&<Can needs="research:write">{props.system?.telegram_enabled?<Button className="yuzu" disabled={props.busy} onClick={()=>props.act(async()=>waitJob(await post('/reports/'+report.id+'/send')),'Telegram 已處理').catch(()=>{})}><Send size={14}/>發送此報告</Button>:<Button secondary onClick={()=>props.go('settings/telegram')}>設定 Telegram 才能發送</Button>}</Can>}</div></Panel>}
   {!report?<Panel><Empty title="還沒有報告" text={admin?'產生規則預覽就能看整體市場，不用先加自選股或設定模型。':'設定自己的 Telegram 機器人之後，每次排程都會用你的自選股和策略產生一份報告，也會保存在這裡。'} action={!admin&&<Button secondary onClick={()=>props.go('settings/telegram')}>設定我的 Telegram</Button>}/></Panel>:<>
-   {wanted&&<div className="notice warn strip"><span>這份報告沒有 AI 摘要，內容是規則整理的結果。{why&&`原因：${why}`}</span>{admin&&<Button secondary onClick={()=>props.go('ai/flows')}>查看執行紀錄 <ArrowRight size={14}/></Button>}</div>}
+   {wanted&&<div className="notice warn strip"><span>這份報告沒有 AI 摘要，內容是規則整理的結果。{why&&`原因：${why}`}</span>{admin&&<Button secondary onClick={()=>props.go('ai/logs')}>查看執行紀錄 <ArrowRight size={14}/></Button>}</div>}
    <div className="stats-row"><Stat label="全市場普通股" value={market?fmt(market.coverage.priced)+' 檔':'—'}/><Stat label="行情日期" value={market?[...new Set(Object.values(market.sessions))].join('、'):'—'}/><Stat label="同日法人涵蓋" value={market?fmt(market.coverage.institutional)+' 檔':'—'}/><Stat label="我的自選股" value={watch.length+' 檔'}/></div>
    {!!said.length&&<Panel title="研究摘要"><div className="report-body"><Prose items={said}/></div></Panel>}
    <div className="two-columns">

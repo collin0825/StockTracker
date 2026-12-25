@@ -2,7 +2,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Camera,FileUp,LoaderCircle,Pencil,Plus,Upload} from 'lucide-react'
 import {api,post,put} from './api'
-import {Badge,Button,Check,ErrorBox,Field,Panel} from './components'
+import {Button,Check,ErrorBox,Field,Panel} from './components'
 import {smaller} from './receipt'
 import {shown} from './split-panel'
 

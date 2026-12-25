@@ -11,7 +11,8 @@ import {LeavePanel,RegisterForm,SignupSettings,TailscaleSignIn,WaysIn,strongEnou
 const MODULE=[['research','台股研究','行情、自選股、策略、報告'],['ledger','記帳','交易、分類、預算、對帳'],['wealth','淨值與持股','總資產、實盤持股']]
 // users.disabled_scopes in words, for the user list.
 const switchedOff=u=>[...MODULE.flatMap(([k,n])=>u.disabled_scopes.includes(k+':read')?['沒有'+n]:u.disabled_scopes.includes(k+':write')&&u.role!=='viewer'?[n+'唯讀']:[]),...(u.disabled_scopes.includes('ai:use')&&u.role!=='viewer'?['沒有 AI']:[])]
-const EVENT={login:'登入',logout:'登出',password_change:'變更密碼',password_reset:'管理員重設密碼',user_created:'建立帳號',user_updated:'更新帳號',user_deleted:'刪除帳號',token_created:'建立存取權杖',register:'自己註冊',signup_link:'開啟註冊連結',invite:'查看邀請',confirm:'確認身分',identity_linked:'綁定 Tailscale',identity_removed:'解除 Tailscale 綁定',signup_settings:'變更註冊與登入方式',signup_link_created:'產生註冊連結',signup_link_revoked:'撤銷註冊連結'}
+const EVENT={login:'登入',logout:'登出',password_change:'變更密碼',password_reset:'管理員重設密碼',user_created:'建立帳號',user_updated:'更新帳號',user_deleted:'刪除帳號',token_created:'建立存取權杖',register:'自己註冊',signup_link:'開啟註冊連結',invite:'查看邀請',confirm:'確認身分',identity_linked:'綁定 Tailscale',identity_removed:'解除 Tailscale 綁定',signup_settings:'變更註冊與登入方式',signup_link_created:'產生註冊連結',signup_link_revoked:'撤銷註冊連結',
+ flow_created:'新增研究流程',flow_changed:'修改研究流程',flow_deleted:'刪除研究流程',flow_draft:'儲存流程草稿',flow_activated:'啟用流程版本',role_created:'新增 AI 角色',role_changed:'修改 AI 角色',role_archived:'封存 AI 角色',role_restored:'取回 AI 角色',role_deleted:'刪除 AI 角色',prompt_draft:'儲存 Prompt 草稿',prompt_activated:'啟用 Prompt 版本',prompt_default:'恢復預設 Prompt'}
 // How somebody signed in, or what allowed them to make an account.
 const HOW={link:'註冊連結',invite:'家庭邀請',open:'開放註冊',tailscale:'Tailscale 自動註冊'},WAY={password:'密碼',tailscale:'Tailscale'}
 const wayOf=x=>[HOW[x.how],WAY[x.method]].filter(Boolean).join('，')
@@ -114,7 +115,7 @@ function Tokens({act,refresh,spaces}){
 function Events({path,refresh,showUser}){
  const [failed,setFailed]=useState(false)
  const {data,error}=useLoad(path+(showUser&&failed?'?failed_only=true':''),refresh)
- return <Panel title="登入紀錄" description="保留登入成功與失敗、密碼與帳號異動，用來發現可疑嘗試。" action={showUser&&<Check checked={failed} onChange={e=>setFailed(e.target.checked)}>只看失敗</Check>}>
+ return <Panel title="登入紀錄" description="登入成功與失敗、密碼與帳號異動，以及流程、角色和 prompt 的修改。" action={showUser&&<Check checked={failed} onChange={e=>setFailed(e.target.checked)}>只看失敗</Check>}>
   <ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'時間',render:x=>dateTime(x.created_at)},...(showUser?[{label:'帳號',key:'username'}]:[]),{label:'事件',render:x=><span>{EVENT[x.event]||x.event}{wayOf(x)&&<small className="block muted">{wayOf(x)}</small>}</span>},{label:'結果',render:x=><Badge status={x.success?'ok':'failed'}>{x.success?'成功':REASON[x.reason]||x.reason||'失敗'}</Badge>},{label:'來源',render:x=><span>{x.ip||'—'}<small className="block muted">{device(x.user_agent)}</small></span>}]}/></Panel>
 }
 

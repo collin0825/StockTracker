@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react'
 import {Send} from 'lucide-react'
 import {api,post,put,dateTime} from './api'
-import {ask,Heading,Button,Field,Badge,ErrorBox,Notice,Panel,useLoad} from './components'
+import {ask,Heading,Button,Field,Badge,ErrorBox,Panel,useLoad} from './components'
 import {ConnectFlow,ago,usePolling} from './telegram-connect'
 
 const LEVEL={critical:['嚴重','failed'],warning:['警告',''],info:['提醒','']}

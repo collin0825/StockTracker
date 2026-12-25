@@ -114,7 +114,7 @@ export function Chart({bars=[],indicators,curve,height=350,averages,hideVolume=f
      const benchmark=chart.addSeries(LineSeries,{color:tint('--chart-second'),lineWidth:1,lineStyle:2,title:'持有不動',priceFormat:whole})
      benchmark.setData(curve.map(x=>({time:x.date,value:Number(x.benchmark)})))
    }else{
-     const candles=chart.addSeries(CandlestickSeries,{upColor:tint('--rise'),downColor:tint('--fall'),borderVisible:false,wickUpColor:tint('--rise'),wickDownColor:tint('--fall')})
+     const candles=chart.addSeries(CandlestickSeries,{priceLineColor:tint('--chart-second'),upColor:tint('--rise'),downColor:tint('--fall'),borderVisible:false,wickUpColor:tint('--rise'),wickDownColor:tint('--fall')})
      candles.setData(bars.map(x=>({time:x.date,open:Number(x.open),high:Number(x.high),low:Number(x.low),close:Number(x.close)})))
      candles.priceScale().applyOptions({scaleMargins:{top:.1,bottom:.25}})
      if(!hideVolume){const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:'volume'},priceScaleId:'volume'})

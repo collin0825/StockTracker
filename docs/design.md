@@ -4,7 +4,7 @@
 
 ![手機](screenshots/phone.jpg)
 
-> **進度**：整站新版分五階段實作。已完成：A 外框（導覽、網址、顏色與字級、共用元件、登入頁）、B 首頁、記帳與提醒、C 研究。接下來：D AI 與流程 → E 設定。還沒輪到的頁面已經在新外框裡，內容排版仍是舊的，功能都在。
+> **進度**：整站新版分五階段實作。已完成：A 外框（導覽、網址、顏色與字級、共用元件、登入頁）、B 首頁、記帳與提醒、C 研究、D AI 與流程。接下來：E 設定。還沒輪到的頁面已經在新外框裡，內容排版仍是舊的，功能都在。
 
 ## 1. 三個原則
 
@@ -30,8 +30,10 @@
 | 研究 | 研究總覽 | `#research` | `#overview` |
 | | 個股研究 | `#research/stock` | `#research`（見下） |
 | | 籌碼流向、策略管理、條件選股、策略成績單、策略回測、模擬帳戶、條件監控、研究報告 | `#research/flows`、`strategies`、`screener`、`scorecard`、`backtests`、`paper`、`monitor`、`reports` | 同名，沒有 `research/` |
-| AI 與流程 | 流程 | `#ai/flows` | `#agents` |
-| | 排程（D 階段併入流程與設定） | `#ai/settings` | `#schedules` |
+| AI 與流程 | 流程；編排一個流程 | `#ai/flows`；`#ai/flows/流程/edit` | `#agents`、`#schedules` |
+| | 角色 | `#ai/roles`、`#ai/roles/角色` | |
+| | 執行紀錄 | `#ai/logs`、`#ai/logs/哪一次` | |
+| | 設定（暫停全部、補跑、次數） | `#ai/settings` | |
 | 設定 | 記帳設定 | `#settings/ledger` | `#ledger-settings` |
 | | 帳號與登入、我的 Telegram | `#settings/account`、`#settings/telegram` | `#account`、`#telegram` |
 | | 系統管理：資料來源與網站、模型與成本、外部 MCP、Telegram 機器人、資料庫與保存、使用者管理 | `#settings/admin/sources`、`models`、`mcp`、`bots`、`storage`、`users` | 同名；機器人是 `#telegram-bots` |
@@ -106,7 +108,16 @@
 
 深淺色預設跟著裝置。側邊欄或「更多」可以直接切換，「設定 → 帳號與登入 → 外觀」可以改回跟隨系統。選擇**只留在那台裝置**，沒有存到帳號。`index.html` 在畫出畫面之前就決定深淺，所以不會先閃一下白色。
 
-## 6. 字級、觸控與圖表
+## 6. 流程的編排頁
+
+- 1180px 以上分三欄：可以加入的步驟、流程、選中方塊的設定。方塊用滑鼠拖拉，或用鍵盤：空白鍵拿起、上下鍵選位置、空白鍵放下、Esc 取消、Enter 打開設定。
+- 比較窄的畫面不拖拉。「＋ 加入」和方塊設定從下方滑出，用「上一層」「下一層」「往前」「往後」與「放在」選位置。拖拉能做的事，按鈕全部都能做。
+- 拿起方塊時，只有可以放的位置會亮起來；放在不能放的地方，方塊回到原位並說明原因。
+- 位置的規則集中在 `frontend/src/ai-layout.js`，不含畫面；真正的檢查在後端（`backend/app/modules/compose/layout.py`）。
+- 拖拉用 `@dnd-kit/core`，只有打開編排頁才下載。沒有用它的 `sortable`：每個方塊本身就是可以放的位置，放上去就排在它前面。
+- 還沒存成草稿就離開，會先問。
+
+## 7. 字級、觸控與圖表
 
 - 任何寬度下文字至少 12px，圖表裡的字也是；對比至少 4.5:1（24px 以上 3:1）。金額、股價、日期用等寬數字。
 - 960px 以下，可以點的東西至少 44×44px；句子中間的連結除外。
@@ -114,7 +125,7 @@
 - 圖表依容器的實際寬度重畫，不整張縮放。K 線與淨值用 Lightweight Charts。
 - 不用外部字型與 CDN，手機沒有網路也能開。
 
-## 7. 檢查
+## 8. 檢查
 
 `sh scripts/test-ui.sh` 用真的瀏覽器操作整個網站，GitHub 每次檢查都會跑。`browser-tests/look.js` 用一個假的家庭（`life.js`）與假市場（`market.py`）打開每一頁：
 
@@ -122,6 +133,6 @@
 - 系統管理員、一般使用者、只能查看、關閉研究的家人：選單與按鈕對不對。
 - 所有舊網址；上一頁與重新整理留在同一個分頁；深淺色記得住。
 
-`SEE=1 sh scripts/test-ui.sh look` 會把每一頁的截圖留在 `browser-tests/shots`（檔名是 `see-寬度-主題-頁面.png`）。**數字通過不代表好看，改版面後要自己看過截圖。** 其他部分：`household`（兩個人共用帳本）、`offline`（沒有網路時記帳）、`practice`（一個人在電腦、一個人在手機把研究頁的每個功能用過一次，再確認一般使用者和只能查看的人看不到不能用的按鈕）、`signup`（註冊與 Tailscale）、`receipt`（拍照記帳）、`statement`（帳單匯入）。
+`SEE=1 sh scripts/test-ui.sh look` 會把每一頁的截圖留在 `browser-tests/shots`（檔名是 `see-寬度-主題-頁面.png`）。**數字通過不代表好看，改版面後要自己看過截圖。** 其他部分：`household`（兩個人共用帳本）、`offline`（沒有網路時記帳）、`practice`（一個人在電腦、一個人在手機把研究頁的每個功能用過一次，再確認一般使用者和只能查看的人看不到不能用的按鈕）、`flows`（複製一個流程，用滑鼠、鍵盤與手機按鈕編排，建立角色、試跑、啟用、改時間、改 prompt、執行一次；模型是假的，在測試裡回答）、`signup`（註冊與 Tailscale）、`receipt`（拍照記帳）、`statement`（帳單匯入）。
 
 尚未在真的手機上看過：iPhone 主畫面 App 的狀態列顏色，以及已經加到主畫面的舊圖示（iOS 要移除後重新加入才會換）。

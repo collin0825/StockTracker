@@ -443,7 +443,11 @@ if enqueue_job and tx.status=='pending':
 | `practice-pages.jsx` | 不用真錢的三頁：策略回測、模擬帳戶、條件監控 |
 | `reports-page.jsx` | 研究報告 |
 | `flows-page.jsx` | 籌碼流向頁，以及個股頁的「籌碼」區 |
-| `settings-pages.jsx`、`workflow-events.jsx`、`event-schedules.jsx`、`routing-fields.jsx` | 資料來源、模型、Agent、排程 |
+| `ai-flows-page.jsx`、`ai-times.jsx` | 流程清單、名稱與時間、新增流程 |
+| `ai-editor.jsx`、`ai-block.jsx`、`ai-layout.js` | 編排頁（打開時才下載）、方塊的設定、方塊可以放在哪裡的規則 |
+| `ai-roles-page.jsx`、`ai-role-form.jsx`、`ai-prompt.jsx` | 角色頁、新增角色、prompt 的草稿、試跑與啟用 |
+| `ai-logs-page.jsx`、`ai-settings-page.jsx`、`ai-parts.jsx` | 執行紀錄、暫停與補跑、四頁共用的小元件 |
+| `settings-pages.jsx`、`routing-fields.jsx` | 資料來源、模型、背景工作、選模型的欄位 |
 | `mcp-page.jsx`、`storage-page.jsx`、`backup-panel.jsx` | 外部 MCP、容量、備份 |
 | `account-pages.jsx`、`install-app.jsx` | 登入與使用者管理、安裝到手機 |
 | `telegram-page.jsx`、`telegram-bots-page.jsx`、`telegram-connect.jsx` | 個人的 Telegram 設定、管理員的開通與告警 bot、連接步驟 |
@@ -528,7 +532,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 
 | 帳號角色 | 可以做的事 |
 | --- | --- |
-| 系統管理員 | 全部功能，加上帳號、模型、來源與排程管理 |
+| 系統管理員 | 全部功能，加上帳號、模型、來源與研究流程 |
 | 一般使用者 | 自己的記帳、淨值、研究、AI 與 Telegram |
 | 只能查看 | 只能看，不能記帳、改自選股或使用 AI |
 

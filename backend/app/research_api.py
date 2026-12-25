@@ -1,4 +1,4 @@
-"""Flows, their steps and their runs, for the page 自動研究流程. Administrators only."""
+"""Flows, their steps and their runs, for the pages of 「AI 與流程」. Administrators only."""
 from fastapi import APIRouter,Depends,HTTPException,Query
 from . import research_runs as R
 from .core.auth import current_user

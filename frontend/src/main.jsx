@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react'
+import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowUpRight,RefreshCw,X} from 'lucide-react'
 import {api,post,workOn} from './api'
@@ -14,8 +14,10 @@ import {Telegram} from './telegram-page'
 import {ExternalMcp} from './mcp-page'
 import {Storage} from './storage-page'
 import {Reports} from './reports-page'
-import {AgentEvents} from './workflow-events'
-import {EventSchedules} from './event-schedules'
+import {AiFlows} from './ai-flows-page'
+import {AiRoles} from './ai-roles-page'
+import {AiLogs} from './ai-logs-page'
+import {AiSettings} from './ai-settings-page'
 import {Home} from './home-page'
 import {Ledger,Review,Imports,Advisor,LedgerSettings} from './ledger-pages'
 import {Reminders} from './reminders-page'
@@ -30,7 +32,7 @@ import './styles.css'
 
 const VIEW={home:Home,ledger:Ledger,'ledger/review':Review,'ledger/imports':Imports,'ledger/family':Family,'ledger/advisor':Advisor,reminders:Reminders,
  research:Overview,'research/stock':Research,'research/flows':Flows,'research/strategies':Strategies,'research/screener':StrategyScreener,'research/scorecard':StrategyScorecard,'research/backtests':Backtests,'research/paper':Paper,'research/monitor':Monitor,'research/reports':Reports,
- 'ai/flows':AgentEvents,'ai/settings':EventSchedules,'settings/ledger':LedgerSettings,'settings/account':Account,'settings/telegram':Telegram,
+ 'ai/flows':AiFlows,'ai/roles':AiRoles,'ai/logs':AiLogs,'ai/settings':AiSettings,'settings/ledger':LedgerSettings,'settings/account':Account,'settings/telegram':Telegram,
  'settings/admin/sources':Sources,'settings/admin/models':Models,'settings/admin/mcp':ExternalMcp,'settings/admin/bots':TelegramBots,'settings/admin/storage':Storage,'settings/admin/users':Users}
 // What the role in the open ledger decides, not only the account.
 const ROLE_RIGHTS=['add','edit_own','edit_any','manage','own']
@@ -67,7 +69,12 @@ function Workspace({me,onLogout}){
  const {data:instruments}=useLoad(me.scopes.includes('research:read')?'/instruments?limit=3000':null,refresh)
 
  // ---------- where one is: the address decides, so back, forward and loading again all lead to the same page ----------
- useEffect(()=>{const fn=()=>{if(takeInvitation())setInvited(sessionStorage.getItem('invitation'));takeSignup();noAccountNeeded();setHash(location.hash.slice(1))};noAccountNeeded();window.addEventListener('hashchange',fn);return()=>window.removeEventListener('hashchange',fn)},[])
+ const guard=useRef(new Set()),at=useRef(hash);at.current=hash
+ useEffect(()=>{const fn=()=>{
+  const next=location.hash.slice(1),[lost]=guard.current   // something is not saved: back to where it is, and ask first
+  if(lost&&next!==at.current){history.replaceState(null,'','#'+at.current);ask(lost.text,{title:'還有沒儲存的修改',yes:'離開，不儲存',danger:true}).then(ok=>{if(ok){guard.current.clear();location.hash=next}});return}
+  if(takeInvitation())setInvited(sessionStorage.getItem('invitation'));takeSignup();noAccountNeeded();setHash(location.hash.slice(1))};
+  noAccountNeeded();window.addEventListener('hashchange',fn);return()=>window.removeEventListener('hashchange',fn)},[])
  const scope=x=>me.scopes.includes(x),can=x=>ROLE_RIGHTS.includes(x)?scope('ledger:write')&&space.can.includes(x):scope(x)&&(x!=='wealth:write'||space.can.includes('manage')),open=p=>!p.needs||can(p.needs)
  const sections=SECTIONS.map(s=>({...s,pages:s.pages.filter(open)})).filter(s=>s.pages.length),first=sections[0].pages[0]
  const quick=hash==='add',asked=place(quick?'ledger':hash),named=asked.page,page=named&&open(named)?named:named&&named.id!=='home'?null:asked.group?.find(open)||first,section=page?sections.find(s=>s.id===page.section.id):sections.find(s=>s.id===named.section.id)
@@ -96,7 +103,7 @@ function Workspace({me,onLogout}){
  const add=mayRecord?()=>setAdding(true):null,props={refresh,act,busy,instruments:instruments||[],selected,setSelected,system,due,go,me,spaces:shared,enter,add:()=>setAdding(true)}
  const books={space,spaces:shared,me,enter},frame={sections,current:section?.id,todo,books,me,onLogout,add},View=page&&VIEW[page.id]
  const readOnly=page?.changes&&!can(page.changes)&&(about&&!space.personal&&scope('ledger:write')?`你在「${space.name}」的角色只能查看這一頁，不能新增或修改。`:'你的帳號只能查看這一頁，不能新增或修改。')
- return <Rights.Provider value={can}><Space.Provider value={space}><Route.Provider value={{page,tab:page===named?asked.tab:'',go}}><Again.Provider value={again}><div className="app-shell"><Sidebar {...frame}/><div className="main-shell">
+ return <Rights.Provider value={can}><Space.Provider value={space}><Route.Provider value={{page,tab:page===named?asked.tab:'',go,guard}}><Again.Provider value={again}><div className="app-shell"><Sidebar {...frame}/><div className="main-shell">
   <TopBar title={page?.name||'不能使用'} books={about&&books} todo={todo} reminders={scope('ledger:read')&&section?.id!=='reminders'} refresh={again}/>
   {about&&!space.personal&&<SharedRibbon {...books}/>}
   <main className="content"><Waiting me={me} ledgers={writable} act={act} sync={()=>sync(true)} sending={sending}/>

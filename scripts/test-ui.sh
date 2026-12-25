@@ -1,13 +1,13 @@
 #!/bin/sh
 # Uses the application in a real browser (browser-tests/): two people with a shared ledger, a phone without a
-# network, then the look of every page, the research pages at work, and people who make their own account, then photographed receipts and card
+# network, then the look of every page, the research pages and the flows at work, and people who make their own account, then photographed receipts and card
 # statements. Against a copy with an empty database, its own network and a throwaway password; the running
 # application is not touched. Two run at the same time, and the one that opens every page alone: a small machine that
 # also runs the application would be left without memory. For the same reason every container here has a limit, and the
 # system ends these first.
 # It tests the images as built: run `podman compose build api web` (or docker) first.
 #   sh scripts/test-ui.sh            screenshots of a failure go to browser-tests/shots
-#   sh scripts/test-ui.sh look    only this part (household, offline, look, practice, signup, receipt, statement)
+#   sh scripts/test-ui.sh look    only this part (household, offline, look, practice, flows, signup, receipt, statement)
 #   SEE=1 sh scripts/test-ui.sh look   keeps a picture of every page in browser-tests/shots
 #   KEEP=1 sh scripts/test-ui.sh     leaves the copy running to look at; the next run removes it
 set -eu
@@ -18,7 +18,7 @@ backend=${BACKEND_IMAGE:-localhost/twstock-backend:0.2}
 web=${WEB_IMAGE:-localhost/twstock-web:0.2}
 password=throwaway-$$
 
-clean() { "$engine" rm -f $name-household $name-offline $name-look $name-signup $name-receipt $name-statement $name-practice $name-web $name-worker $name-research $name-api $name-db >/dev/null 2>&1 || true; "$engine" network rm $name >/dev/null 2>&1 || true; }
+clean() { "$engine" rm -f $name-household $name-offline $name-look $name-signup $name-receipt $name-statement $name-practice $name-flows $name-web $name-worker $name-research $name-api $name-db >/dev/null 2>&1 || true; "$engine" network rm $name >/dev/null 2>&1 || true; }
 finish() {
   status=$?; trap - EXIT
   if [ $status != 0 ]; then for x in api worker research; do echo "--- $x"; "$engine" logs --tail 30 $name-$x 2>&1 || true; done; fi
@@ -52,11 +52,11 @@ mkdir -p browser-tests/shots; chmod 777 browser-tests/shots
 "$engine" run --rm -i --network none -v "$PWD/browser-tests/shots:/shots" "$backend" python - <browser-tests/receipts.py
 "$engine" run --rm -i --network none -v "$PWD/browser-tests/shots:/shots" "$backend" python - <browser-tests/statements.py
 browser() { "$engine" run --memory ${2:-850m} --memory-swap ${2:-850m} --oom-score-adj 1000 --name $name-$1 --network $name -e SEE -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/browser-tests/shots:/shots" localhost/twstock-browser-tests node $1.js >browser-tests/shots/$1.log 2>&1; }
-failed=0; parts=${*:-household offline look practice signup receipt statement}
+failed=0; parts=${*:-household offline look practice flows signup receipt statement}
 if [ $# = 0 ]; then
   browser household & one=$!; browser offline & two=$!
   wait $one || failed=1; wait $two || failed=1
-  for x in look practice signup receipt statement; do browser $x 1200m || failed=1; done   # these open many pages, and the last two both set up the model that reads
+  for x in look practice flows signup receipt statement; do browser $x 1200m || failed=1; done   # these open many pages, and the last two both set up the model that reads
 else for x in $parts; do browser "$x" 1200m || failed=1; done; fi
 for x in $parts; do cat browser-tests/shots/$x.log; done
 # Receipts and statements are never on a disk, not even for the moment of an upload.

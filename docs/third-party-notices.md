@@ -15,6 +15,8 @@ Noto Sans TC（Google Fonts）用於本機PNG圖表，採SIL Open Font License�
 
 [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) 用於讀取帳單 PDF，採 Apache License 2.0 或 BSD-3-Clause。它的安裝檔內含 [PDFium](https://pdfium.googlesource.com/pdfium/)（BSD-3-Clause 與 Apache License 2.0）和 PDFium 用到的 FreeType、libjpeg-turbo、OpenJPEG、Little CMS、ICU、libpng、libtiff、zlib 等套件，都是寬鬆授權，沒有 GPL 或 AGPL；全文合併在 [pypdfium2-LICENSES](licenses/pypdfium2-LICENSES.txt)。只收 Linux（glibc）安裝檔用到的部分；映像檔裡另有套件附的完整原件。
 
+[dnd kit](https://github.com/clauderic/dnd-kit)（@dnd-kit/core、accessibility、utilities）用於編排頁的拖拉，採 MIT；全文見 [dnd-kit-MIT](licenses/dnd-kit-MIT.txt)。它用到的 [tslib](https://github.com/microsoft/tslib) 採 0BSD；全文見 [tslib-0BSD](licenses/tslib-0BSD.txt)。只有打開編排頁時才會下載。
+
 Matplotlib及其相依授權依各套件分發內容。
 
 

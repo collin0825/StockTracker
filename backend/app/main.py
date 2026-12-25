@@ -387,7 +387,7 @@ def agents(db=Depends(get_db)):
 def patch_agent(aid:str,data:AgentPatch,db=Depends(get_db)):
     agent=db.get(Agent,aid)
     if not agent:raise HTTPException(404,'找不到 Agent')
-    if db.get(ResearchRole,aid):raise HTTPException(409,'自訂的角色請在「自動研究流程」的角色設定修改')
+    if db.get(ResearchRole,aid):raise HTTPException(409,'自訂的角色請在「AI 與流程 → 角色」修改')
     updates=data.model_dump(exclude_unset=True)
     if any(v is None for k,v in updates.items() if k!='provider_id'):raise ValueError('設定值不可為 null')
     if updates.get('llm_enabled') and aid not in LLM_AGENTS:raise ValueError('此角色使用程式，不支援 LLM 綁定')

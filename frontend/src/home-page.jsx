@@ -1,8 +1,8 @@
 // The first page: what one owns, what has to be done next, the money of this month, shares, and accounts.
 import React,{useContext,useMemo,useState} from 'react'
-import {ArrowRight,Check as CheckIcon,PiggyBank,Plus} from 'lucide-react'
+import {ArrowRight,Check as CheckIcon,PiggyBank} from 'lucide-react'
 import {fmt,pct,post} from './api'
-import {Badge,Button,Can,Empty,ErrorBox,Failed,Heading,Loading,Move,Notice,Panel,Rights,Space,TabBar,useLoad,useWidth} from './components'
+import {Button,Can,Empty,ErrorBox,Failed,Heading,Loading,Move,Panel,Rights,Space,useLoad,useWidth} from './components'
 import {AccountIcon,AccountNote,Amount,Bar,BudgetBars,HiddenPart,SIGN,SharedAccount,Unconverted,kindLabel,money} from './money'
 import {accountsOf,amountText,doneWord,left,short,usePaid,weekday} from './reminders-page'
 import {colorIn,groupSpending} from './spending-charts'
@@ -86,7 +86,7 @@ function Next({props,review}){
  return <section className="next" aria-label="接下來需要處理"><header className="section-head"><h2>接下來需要處理</h2>{!!bills.length&&<button type="button" className="text-button" onClick={()=>props.go('reminders')}>全部提醒{bills.length>most?`（${bills.length} 件 7 天內到期）`:''}<ArrowRight size={15}/></button>}</header><div className="todos">
   {bills.slice(0,most).map(x=><Todo key={x.id} tone={x.state==='overdue'?'late':'soon'} mark={short(x.due_on)} small={weekday(x.due_on)} title={<>{x.name}{x.amount!=null&&<> <span className="nowrap">{amountText(x.amount,x.currency)}</span></>}</>} text={left(x.days_left)+(x.rhythm?' · '+x.rhythm:'')}><Button needs="ledger:write" secondary disabled={props.busy||!accounts} onClick={()=>paid(x)}><CheckIcon size={15}/>{doneWord(x)}</Button></Todo>)}
   {sort&&<Todo mark={review} title={`${review} 筆待審核`} text="確認一次，之後同一個商家會自動分類" onClick={()=>props.go('ledger/review')}><span className="todo-go">去確認</span></Todo>}
-  {without.map(f=><Todo key={f.id} tone="late" mark="AI" title={`${f.name}寄出的是沒有 AI 的版本`} text={f.last_sent.rule||f.last_sent.why} onClick={()=>props.go('ai/flows')}><span className="todo-go">看原因</span></Todo>)}
+  {without.map(f=><Todo key={f.id} tone="late" mark="AI" title={`${f.name}寄出的是沒有 AI 的版本`} text={f.last_sent.rule||f.last_sent.why} onClick={()=>props.go('ai/logs/'+f.last_sent.run_id)}><span className="todo-go">看原因</span></Todo>)}
  </div>{dialog}</section>
 }
 

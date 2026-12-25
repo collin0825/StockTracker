@@ -16,7 +16,7 @@ export async function api(path, options={}) {
   if(response.status===401&&!path.startsWith('/auth/login'))window.dispatchEvent(new Event('auth-required'))
   if(response.status===403&&data?.detail?.code==='password_change_required')window.dispatchEvent(new Event('password-change-required'))
   if(response.status===404&&data?.detail==='找不到這個空間')window.dispatchEvent(new Event('space-gone'))   // removed, or the ledger was closed, while this page was open
-  if(!response.ok)throw Object.assign(new Error(detailText(data.detail)),{status:response.status,code:data?.detail?.code})
+  if(!response.ok)throw Object.assign(new Error(detailText(data.detail)),{status:response.status,code:data?.detail?.code,detail:data?.detail})
   return data
 }
 export const post=(path,data={})=>api(path,{method:'POST',body:JSON.stringify(data)})

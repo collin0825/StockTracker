@@ -1,20 +1,14 @@
-import React,{useState,useEffect} from 'react'
-import {Plus,Pencil,Play,RefreshCw,Link2,Globe,Database,Bot,Clock,CheckCircle2,Copy,Settings,ShieldCheck,Wallet} from 'lucide-react'
+import React,{useState} from 'react'
+import {Plus,Pencil,RefreshCw,Globe,Database,Bot,Copy} from 'lucide-react'
 import {api,post,put,patch,waitJob,fmt,dateTime} from './api'
-import {Heading,Button,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Stat,ExternalLink,Modal,DataTable,useLoad} from './components'
+import {Heading,Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,ExternalLink,Modal,DataTable,useLoad} from './components'
 
 const cleanConfig=(config)=>Object.fromEntries(Object.entries(config||{}).filter(([key])=>!key.startsWith('_')))
-function Jobs({refresh,act}){
- const {data}=useLoad('/jobs',refresh)
- return <Panel title="背景工作紀錄" description="保留來源、錯誤、執行狀態與重跑結果"><DataTable rows={data||[]} columns={[{label:'時間',render:x=>dateTime(x.created_at)},{label:'工作',render:x=><span>{x.kind}<small className="block muted">{x.payload.source_id||x.payload.agent_id||(x.redacted?'其他使用者的工作，內容不顯示':'')}</small></span>},{label:'狀態',render:x=><Badge status={x.status}/>},{label:'結果／錯誤',render:x=>x.error||x.result.message||x.result.status||'—'},{label:'操作',render:x=>x.status==='failed'&&x.kind!=='send_report'?<Button ghost onClick={()=>act(async()=>waitJob(await post('/jobs/'+x.id+'/retry')),'重跑完成').catch(()=>{})}>重跑</Button>:x.status==='pending'?<Button ghost onClick={()=>act(()=>post('/jobs/'+x.id+'/cancel'),'工作已取消').catch(()=>{})}>取消</Button>:null}]}/></Panel>
+export function Jobs({refresh,act,plain}){
+ const {data}=useLoad('/jobs',refresh),table=<DataTable rows={data} columns={[{label:'時間',render:x=>dateTime(x.created_at)},{label:'工作',render:x=><span>{x.kind}<small className="block muted">{x.payload.source_id||x.payload.agent_id||(x.redacted?'其他使用者的工作，內容不顯示':'')}</small></span>},{label:'狀態',render:x=><Badge status={x.status}/>},{label:'結果／錯誤',render:x=>x.error||x.result.message||x.result.status||'—'},{label:'操作',render:x=>x.status==='failed'&&x.kind!=='send_report'?<Button ghost onClick={()=>act(async()=>waitJob(await post('/jobs/'+x.id+'/retry')),'重跑完成').catch(()=>{})}>重跑</Button>:x.status==='pending'?<Button ghost onClick={()=>act(()=>post('/jobs/'+x.id+'/cancel'),'工作已取消').catch(()=>{})}>取消</Button>:null}]}/>
+ return plain?table:<Panel title="背景工作">{table}</Panel>
 }
 
-export function Agents(props){
- const {data,error}=useLoad('/agents',props.refresh),{data:providers}=useLoad('/llm/providers',props.refresh)
- return <><Heading/><Notice>{props.system?.llm_enabled?'全域推論已開啟；只有啟用並綁定模型的角色可呼叫模型。':'全域推論關閉時不呼叫雲端；明確指定的地端事件仍依事件設定執行。模型與配額可先保存。'}</Notice><ErrorBox message={error}/><div className="agent-grid">{data?.map(x=><Panel key={x.id}><div className="agent-head"><span className="agent-number">{x.id}</span><Check checked={x.enabled} onChange={e=>props.act(()=>patch('/agents/'+x.id,{enabled:e.target.checked}),'Agent 狀態已更新').catch(()=>{})}>啟用</Check></div><div className="agent-body"><h2>{x.name}</h2><p>{x.description}</p><div className="agent-mode"><Bot size={15}/>{['A3','A6','A9','A10'].includes(x.id)?'事件使用各自路由；單獨執行依下方預設':'確定性程式 · 不使用 LLM'}</div>{['A3','A6','A9','A10'].includes(x.id)&&<Field label="單獨執行的預設模型"><select value={x.provider_id||''} onChange={e=>props.act(()=>patch('/agents/'+x.id,{provider_id:e.target.value||null}),'模型綁定已保存').catch(()=>{})}><option value="">尚未綁定</option>{providers?.map(p=><option key={p.id} value={p.id}>{p.name} · {p.model||'未設定模型'}</option>)}</select></Field>}{['A3','A6','A9','A10'].includes(x.id)&&<div className="form-grid"><Field label="24 小時呼叫上限"><input type="number" min="1" max="1000" defaultValue={x.config.max_calls||4} onBlur={e=>{const value=+e.target.value;if(value!==(x.config.max_calls||4))props.act(()=>patch('/agents/'+x.id,{config:{...x.config,max_calls:value}}),'角色配額已保存').catch(()=>{})}}/></Field><Field label="每日付費上限 USD"><input type="number" min="0" step=".01" defaultValue={x.config.daily_budget||0} onBlur={e=>{const value=+e.target.value;if(value!==(x.config.daily_budget||0))props.act(()=>patch('/agents/'+x.id,{config:{...x.config,daily_budget:value}}),'角色預算已保存').catch(()=>{})}}/></Field></div>}{['A3','A6','A9','A10'].includes(x.id)&&<Check checked={x.llm_enabled} onChange={e=>props.act(()=>patch('/agents/'+x.id,{llm_enabled:e.target.checked}),'LLM 角色設定已保存；全域開關仍獨立控制').catch(()=>{})}>允許此角色使用模型</Check>}</div><div className="agent-footer"><Badge status={x.last_status}/><Button ghost disabled={!x.enabled||props.busy} onClick={()=>props.act(async()=>waitJob(await post('/agents/'+x.id+'/runs')),'Agent 工作已完成').catch(()=>{})}><Play size={14}/>執行</Button></div></Panel>)}</div><Jobs {...props}/></>
-}
-
-const emptySource={name:'',group:'TW',url:'',access:'api',enabled:false,key_ref:'',license_url:'',cost_tier:'free',config:{adapter:'json_bars',root_path:'data',market:'CUSTOM',mapping:{code:'symbol',name:'name',date:'date',open:'open',high:'high',low:'low',close:'close',volume:'volume'}}}
 function SourceEditor({source,adapters,onClose,onSave,busy}){
  const [form,setForm]=useState({...source,config:cleanConfig(source.config)}),[config,setConfig]=useState(JSON.stringify(cleanConfig(source.config),null,2)),[error,setError]=useState(''),[secret,setSecret]=useState('')
  const set=(key,value)=>setForm(x=>({...x,[key]:value}))
