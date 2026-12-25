@@ -48,7 +48,7 @@ def runs(revision):
 
 def checked(found,tag):
     if not found:raise DeployError(f'{tag} 沒有在 main 上檢查過，不能部署。一次合併好幾個提交時，只有最後一個會檢查')
-    if found[0]['status']!='completed':raise DeployError(f'{tag} 還在檢查，等它完成再按一次（約 15 到 20 分鐘）')
+    if found[0]['status']!='completed':raise DeployError(f'{tag} 還在檢查，等它完成再按一次（約 6 到 15 分鐘）')
     if found[0]['conclusion']!='success':raise DeployError(f'{tag} 的檢查沒有通過，不能部署')
 
 
