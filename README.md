@@ -83,7 +83,7 @@ podman compose up -d --force-recreate
 
 **Mac 重新開機後**，先執行 `podman machine start`，再啟動服務。用 Podman Desktop 啟動時，要先到「系統設定 → 隱私權與安全性 → 區域網路」打開 Podman Desktop，否則連不到區網裡的模型主機。
 
-正式主機的安裝見 [部署到 Windows Server](docs/windows-server.md)。
+正式主機的安裝見 [部署到 Windows Server](docs/windows-server.md)，實際執行過的指令與日常操作見 [部署紀錄](docs/deployment-log.md)。
 
 ## 2. 第一次設定
 
@@ -540,7 +540,7 @@ podman compose up -d
 | 主題 | 文件 |
 | --- | --- |
 | 程式怎麼運作 | [專案架構與程式說明](docs/architecture.md) |
-| 部署 | [Windows Server](docs/windows-server.md)、[自動部署](docs/deploy.md)、[備份與還原](docs/backup.md) |
+| 部署 | [Windows Server](docs/windows-server.md)、[部署紀錄](docs/deployment-log.md)、[自動部署](docs/deploy.md)、[備份與還原](docs/backup.md) |
 | 帳號與權限 | [登入與多使用者](docs/auth.md)、[權限與共享](docs/permissions-and-sharing.md) |
 | 記帳 | [記帳說明](docs/ledger.md)、[Apple Pay 捷徑](docs/apple-pay-shortcut.md)、[Telegram](docs/telegram.md) |
 | 研究 | [策略研究](docs/strategy-research.md)、[籌碼流向](docs/institutional-flows.md)、[事件與排程](docs/events-and-schedules.md) |
