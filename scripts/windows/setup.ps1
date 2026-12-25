@@ -9,7 +9,7 @@ Run it from the folder made by scripts/export.sh to move the data as well. In a 
 database.dump it only prepares the machine. See docs/windows-server.md.
 #>
 [CmdletBinding()]
-param([string]$Distro = 'wealth-os', [string]$Image = 'Ubuntu-24.04', [string]$Location = '')
+param([string]$Distro = 'wealth-os', [string]$Image = 'Ubuntu-24.04', [string]$Location = '', [string]$Memory = '6GB')
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'   # wsl.exe writes UTF-16 otherwise
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -32,8 +32,20 @@ if ([int]$os.BuildNumber -lt $minimum) { Stop-Setup '這個版本沒有 WSL2（�
 $wsl = Join-Path $env:ProgramFiles 'WSL\wsl.exe'
 if (-not (Test-Path $wsl)) {
     Write-Host '安裝 WSL…'
-    & "$env:SystemRoot\System32\wsl.exe" --install --no-distribution
-    if (-not (Test-Path $wsl)) { & "$env:SystemRoot\System32\wsl.exe" --update --web-download }
+    # "wsl --install" only prints a hint and ends when there is no desktop, as over SSH. Microsoft's package installs either way.
+    [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+    $kind = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $asset = (Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/microsoft/WSL/releases/latest').assets | Where-Object { $_.name -like "*.$kind.msi" } | Select-Object -First 1
+    if (-not $asset) { Stop-Setup '找不到 WSL 的安裝檔' }
+    $package = Join-Path $env:TEMP $asset.name
+    $ProgressPreference = 'SilentlyContinue'   # the progress bar makes the download many times slower
+    Invoke-WebRequest -UseBasicParsing $asset.browser_download_url -OutFile $package
+    $signature = Get-AuthenticodeSignature $package
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { Stop-Setup 'WSL 安裝檔的簽章不是微軟的，沒有安裝' }
+    Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -NoRestart -WarningAction SilentlyContinue | Out-Null
+    $done = Start-Process msiexec.exe -ArgumentList '/i', "`"$package`"", '/qn', '/norestart' -Wait -PassThru
+    Remove-Item $package
+    if ($done.ExitCode -notin 0, 3010 -or -not (Test-Path $wsl)) { Stop-Setup "安裝 WSL 失敗（代碼 $($done.ExitCode)）" }
     Write-Host '請重新開機，再執行一次這個程式。' -ForegroundColor Yellow
     exit 3010
 }
@@ -50,6 +62,8 @@ foreach ($want in @(@('general', 'instanceIdleTimeout'), @('wsl2', 'vmIdleTimeou
     if ($at -lt 0) { $lines.Insert($section + 1, "$($want[1])=-1"); $changed = $true }
     elseif ($lines[$at] -notmatch '=\s*-1\s*$') { $lines[$at] = "$($want[1])=-1"; $changed = $true }
 }
+# WSL may take half of the memory otherwise, also from a model server on the same computer. A limit already there stays.
+if (-not ($lines -match '^\s*memory\s*=')) { $lines.Insert($lines.FindIndex({ param($x) $x.Trim() -eq '[wsl2]' }) + 1, "memory=$Memory"); $changed = $true }
 if ($changed) {
     if (Test-Path $file) { Copy-Item $file "$file.before-wealth-os" -Force }
     [IO.File]::WriteAllLines($file, $lines)
