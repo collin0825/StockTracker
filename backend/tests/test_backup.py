@@ -119,7 +119,7 @@ def test_page_button_settings_and_metrics(db,place):
     from app.core.metrics import DatabaseCollector
     def metric(name):return next(m.samples for m in DatabaseCollector().collect() if m.name==name)
     with TestClient(app) as c:
-        empty=c.get('/api/v1/settings/backup').json();assert empty['last'] is None and empty['policy']=={'time':'04:00','daily':7,'weekly':4} and empty['offsite'] is False
+        empty=c.get('/api/v1/settings/backup').json();assert empty['last'] is None and empty['policy']=={'often':'daily','weekday':6,'time':'04:00','daily':7,'weekly':4} and empty['offsite'] is False
         assert metric('database_backup_age_seconds')==[]
         one,two=(c.post('/api/v1/backup').json() for _ in range(2));assert one['id']==two['id'] and one['queue']=='backup'
         make(manual=True);page=c.get('/api/v1/settings/backup').json()
@@ -128,6 +128,36 @@ def test_page_button_settings_and_metrics(db,place):
         assert 0<=metric('database_backup_age_seconds')[0].value<60 and metric('database_backup_size_bytes')[0].value==page['last']['bytes']
         assert c.put('/api/v1/settings/backup',json={'time':'04:30','daily':10,'weekly':0}).json()['policy']['daily']==10
         assert c.put('/api/v1/settings/backup',json={'time':'25:00'}).status_code==422 and c.put('/api/v1/settings/backup',json={'daily':0}).status_code==422
+
+
+def test_how_often_and_when_it_is_late(db,monkeypatch):
+    from datetime import datetime,timezone
+    from app.core.metrics import DatabaseCollector
+    def metric(name):db.commit();return [round(s.value/3600,1) for m in DatabaseCollector().collect() if m.name==name for s in m.samples]
+    limit=lambda:metric('database_backup_overdue_after_seconds');clock=[datetime(2026,12,25,2,0,tzinfo=timezone.utc)];monkeypatch.setattr(backup,'now',lambda:clock[0])   # Friday, 10:00 in Taipei
+    def later(**kw):clock[0]+=timedelta(**kw)
+    with TestClient(app) as c:
+        def choose(**kw):r=c.put('/api/v1/settings/backup',json=kw);assert r.status_code==200,r.text;return r.json()
+        with transaction() as s:backup.locked(s,backup.STATE).value={'since':'2026-11-01T00:00:00+00:00','last':{'at':(clock[0]-timedelta(hours=6)).isoformat(),'bytes':1}}
+        assert c.get('/api/v1/settings/backup').json()['next']=='2026-12-26T04:00:00+08:00' and limit()==[26]
+        week=choose(often='weekly',weekday=6);assert week['next']=='2026-12-27T04:00:00+08:00' and week['policy']['daily']==7 and limit()==[7*24+2+6]   # counted from the change
+        off=choose(often='off');later(days=400);off=c.get('/api/v1/settings/backup').json();assert off['next'] is None and not off['overdue'] and limit()==[]
+        assert not choose(often='daily')['overdue'];later(hours=25);assert not c.get('/api/v1/settings/backup').json()['overdue']   # switched on again: not late at once
+        later(hours=2);assert c.get('/api/v1/settings/backup').json()['overdue']
+        assert choose(daily=9)['overdue'] and choose(time='05:00')['overdue'] is False   # keeping more does not start a new wait, another time does
+        assert c.put('/api/v1/settings/backup',json={'often':'weekly','weekly':1}).status_code==422 and c.put('/api/v1/settings/backup',json={'often':'hourly'}).status_code==422
+
+
+def test_what_stays_with_each_rhythm(db,place,monkeypatch):
+    monkeypatch.setattr(backup,'write',lambda target,recipient:target.write_bytes(b'x') and {});monkeypatch.setattr(backup,'check',lambda path:None);monkeypatch.setattr(backup,'public_key',lambda secret:'x')
+    old=[f'wealth-os-2026{m:02}{d:02}-040000-daily.dump.age' for m,d in ((10,4),(10,11),(10,18),(10,25),(11,1),(11,2),(11,3))]
+    def left(**rule):
+        for p in place.iterdir():p.unlink()
+        for n in old:(place/n).write_bytes(b'x')
+        with transaction() as s:backup.update(s,rule)
+        make(manual=rule['often']=='off');return sorted(p.name[14:18] for p in place.iterdir() if p.name in old)
+    assert left(often='off')==['1004','1011','1018','1025','1101','1102','1103']   # nothing made automatically is deleted
+    assert left(often='weekly',weekly=3)==['1101','1103'] and len(left(often='daily',weekly=4))==7   # with the new one: three weeks
 
 
 def test_before_the_first_backup_the_wait_is_counted(db):

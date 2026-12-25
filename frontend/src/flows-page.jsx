@@ -107,8 +107,8 @@ function Stocks({data,open}){
 // The first ten, and the rest when asked for.
 function Rows({rows,unit,...props}){const [all,setAll]=useState(false);return <><DataTable {...props} rows={all?rows:rows.slice(0,10)}/>{rows.length>10&&<div className="panel-bottom"><span>{all?`全部 ${rows.length} ${unit}`:`前 10 ${unit}，共 ${rows.length} ${unit}`}</span><button onClick={()=>setAll(!all)}>{all?'只看前 10':'看全部'}</button></div>}</>}
 
-function Missing({sessions,progress,needs,children}){
- return <Empty title={`還差 ${needs} 個交易日的資料`} text={`${children}目前連續的有 ${sessions.have} 天${sessions.gap?`，缺的是 ${dayLong(sessions.gap)}`:''}。${progress.waiting?`背景正在補抓，還有 ${progress.waiting} 個工作。`:'系統每晚會自動補抓。'}${progress.failed?`有 ${progress.failed} 個工作沒有成功，隔天會再試。`:''}`}/>
+function Missing({sessions,progress,needs,why=''}){
+ return <Empty title={`還差 ${needs} 個交易日的資料`} text={`${why}目前連續的有 ${sessions.have} 天${sessions.gap?`，缺的是 ${dayLong(sessions.gap)}`:''}。${progress.waiting?`背景正在補抓，還有 ${progress.waiting} 個工作。`:'系統每晚會自動補抓。'}${progress.failed?`有 ${progress.failed} 個工作沒有成功，隔天會再試。`:''}`}/>
 }
 
 export function Flows(props){
@@ -119,11 +119,11 @@ export function Flows(props){
    {s&&!s.ready&&!data.progress.waiting&&props.me?.role==='admin'&&<Button secondary busy={props.busy} onClick={()=>props.act(()=>post('/sources/twse_institutional_history/sync'),'已開始在背景補抓，完成後會顯示在這裡').catch(()=>{})}><Download size={15}/>現在補抓</Button>}</Heading>
   <ErrorBox message={error}/>
   {data&&<><div className="tabs page-tabs" role="group" aria-label="買賣的人">{WHO.map(([id,label])=><button key={id} aria-pressed={who===id} className={who===id?'active':''} onClick={()=>setWho(id)}>{label}</button>)}</div>
-   <div className={loading?'flow-loading':''}><div className="flow-layout"><Panel title={`產業買賣超｜${data.who_name}`} description={s.ready?`${day(s.first)}–${day(s.last)}，${s.need} 個交易日。點泡泡或清單看細節。`:''}>
+   <div className={loading?'flow-loading':''}><div className={s.ready?'flow-layout':''}><Panel title={`產業買賣超｜${data.who_name}`} description={s.ready?`${day(s.first)}–${day(s.last)}，${s.need} 個交易日。點泡泡或清單看細節。`:''}>
      {s.ready?<><Bubbles groups={data.groups} quadrants={data.quadrants} selected={selected} onSelect={id=>choose(id,true)} who={data.who_name}/>
       <ul className="flow-legend"><li><i className="bought"/>近 20 日買超</li><li><i className="sold"/>近 20 日賣超</li><li><i className="sizes"/>越大，近 20 日金額越大</li></ul>
       <p className="flow-how">力道：近 5 日平均比近 20 日平均多或少多少，以這 20 日裡平常一天的買賣超當作 1 倍。橫軸越外側刻度越密，大小產業才能放在同一張圖。</p></>
-      :<Missing sessions={s} progress={data.progress} needs={s.missing}>要有 {s.need} 個連續交易日才能比較，資料不夠就先不畫。</Missing>}</Panel>
+      :<Missing sessions={s} progress={data.progress} needs={s.missing} why={`要有 ${s.need} 個連續交易日才能比較，資料不夠就先不畫。`}/>}</Panel>
      {s.ready&&<div ref={detail}><Panel title="產業細節">{group?<Group group={group} dates={s.dates} quadrants={data.quadrants} open={open}/>:<Empty title="選一個產業" text="點圖上的泡泡，或下面清單裡的名稱。"/>}</Panel></div>}</div>
     {s.ready&&<Panel title="產業清單" description="和圖上相同的數字，近 5 日金額大的在前面。"><Rows rows={data.groups} unit="個產業" cards="flow-cards flow-industries" columns={[
       {label:'產業',render:g=><button className={'stock-link flow-pick'+(g.id===selected?' chosen':'')} aria-pressed={g.id===selected} onClick={()=>choose(g.id===selected?'':g.id,true)}><i className={'flow-dot '+(g.sum20>0?'bought':g.sum20<0?'sold':'')}/>{g.name}</button>},

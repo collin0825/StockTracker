@@ -203,6 +203,17 @@ def test_one_backup_however_long_it_was_off(db):
     upkeep(on(MON+4,4,0));assert len(jobs(db,'database_backup'))==2
 
 
+def test_backups_every_week_or_never(db):
+    def often(**rule):db.merge(AppSetting(key='backup',value=rule));db.commit()
+    often(often='weekly',weekday=2);upkeep(on(MON,3,0))
+    for day in range(MON,MON+7):upkeep(on(day,4,0))
+    only,=jobs(db,'database_backup');assert '2026-11-04' in only.dedup_key                            # Wednesday
+    upkeep(on(MON+12,9,0));assert len(jobs(db,'database_backup'))==2                                   # was off on that Wednesday
+    often(often='off');upkeep(on(MON+13,3,0));upkeep(on(MON+16,9,0));assert len(jobs(db,'database_backup'))==2
+    often(often='daily');upkeep(on(MON+16,9,1));assert len(jobs(db,'database_backup'))==2              # not made up for while it was off
+    upkeep(on(MON+17,4,0));assert len(jobs(db,'database_backup'))==3
+
+
 def test_another_backup_time_starts_from_now(db):
     upkeep(on(MON,3,0));db.add(AppSetting(key='backup',value={'time':'02:00'}));db.commit()
     upkeep(on(MON,3,1));assert jobs(db,'database_backup')==[]

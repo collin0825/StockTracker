@@ -21,6 +21,7 @@ function audit(){
     if(!words||e.closest('script,style,option,:disabled,.chart')||!e.checkVisibility({opacityProperty:true,visibilityProperty:true}))continue
     const range=document.createRange();range.selectNodeContents(texts.currentNode);const box=range.getBoundingClientRect()
     if(!box.width||box.right<=0||box.left>=innerWidth)continue
+    if(/undefined|NaN|\[object|,\d+,(?!\d)/.test(words))found.add(`「${words.slice(0,40)}」 is not for people`)
     const style=getComputedStyle(e),size=parseFloat(style.fontSize),layers=[];let seen=1,behind=[255,255,255,1]
     for(let p=e;p;p=p===dialog?null:p.parentElement){const s=getComputedStyle(p),c=numbers(s.backgroundColor);seen*=Number(s.opacity);if(c[3]>0)layers.push(c);if(c[3]===1)break}
     // Writing inside a shape of a drawing is read against that shape.

@@ -38,8 +38,9 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "資料庫備份失敗；先前的備份都還在"}
       - alert: BackupOverdue
+        # The limit follows the settings (daily, weekly) and is missing while automatic backups are off.
         # After a long time off the missed backup runs first; only when that does not help is it an alert.
-        expr: database_backup_age_seconds > 26 * 3600
+        expr: database_backup_age_seconds > database_backup_overdue_after_seconds
         for: 10m
         labels: {severity: warning}
         annotations: {summary: "已經 {{ $value | humanizeDuration }} 沒有成功的資料庫備份"}

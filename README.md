@@ -32,7 +32,7 @@
 
 **自動部署**：合併進 `main` 後，主機自動備份資料庫、更新，失敗時自動回復上一版。見 [自動部署](docs/deploy.md) 與 [部署到 Windows Server](docs/windows-server.md)。
 
-**備份與補跑**：每天自動備份並加密，異常時送告警；主機關機時錯過的排程，恢復後會補做一次。見 [備份與還原](docs/backup.md) 與 [排程](docs/events-and-schedules.md)。
+**備份與補跑**：每天或每週自動備份並加密（也可以關閉），異常時送告警；主機關機時錯過的排程，恢復後會補做一次。見 [備份與還原](docs/backup.md) 與 [排程](docs/events-and-schedules.md)。
 
 **接下來**：手機優先與家庭共享，見 [下一個里程碑](docs/next-milestone.md) 與 [權限與共享架構](docs/permissions-and-sharing.md)。
 
@@ -316,7 +316,7 @@ npm run dev
 
 ## 備份
 
-每天 04:00 自動備份整個資料庫，加密後存放在 `~/.wealth-os/backups/daily/`，保留 7 天與 4 週。「資料庫與保存」可以看狀態或立即備份。**`.env` 的 `BACKUP_ENCRYPTION_KEY` 與 `CREDENTIAL_ENCRYPTION_KEY` 要另外保管一份，少了它們備份打不開。** 還原步驟與演練方式見 [備份與還原](docs/backup.md)。
+預設每天 04:00 自動備份整個資料庫，加密後存放在 `~/.wealth-os/backups/daily/`，保留 7 天與 4 週。「資料庫與保存」可以看狀態、立即備份，或改成每週、關閉。**`.env` 的 `BACKUP_ENCRYPTION_KEY` 與 `CREDENTIAL_ENCRYPTION_KEY` 要另外保管一份，少了它們備份打不開。** 還原步驟與演練方式見 [備份與還原](docs/backup.md)。
 
 ## 授權資訊
 

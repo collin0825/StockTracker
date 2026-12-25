@@ -78,6 +78,8 @@ class RetentionInput(Strict):
 
 
 class BackupInput(Strict):
+    often: Literal['daily','weekly','off'] = 'daily'
+    weekday: int = Field(6,ge=0,le=6)   # Monday is 0
     time: str = Field('04:00',pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
     daily: int = Field(7,ge=2,le=60)
     weekly: int = Field(4,ge=0,le=52)

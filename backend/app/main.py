@@ -301,8 +301,7 @@ def backup_settings(db=Depends(get_db)):return backup.state(db)
 
 @app.put('/api/v1/settings/backup')
 def backup_update(data:BackupInput,db=Depends(get_db)):
-    from .core.catchup import locked
-    locked(db,'backup').value=data.model_dump();db.commit();return backup.state(db)
+    backup.update(db,data.model_dump(exclude_unset=True));db.commit();return backup.state(db)
 
 
 @app.post('/api/v1/backup',status_code=202)

@@ -19,14 +19,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import date,timedelta
+from datetime import date,datetime,timedelta
 from pathlib import Path
 from sqlalchemy import NullPool,create_engine,select,text
 from sqlalchemy.exc import DBAPIError
 from ..config import settings
 from ..db import OWNER_URL,now,owner_engine,transaction
 from ..models import AppSetting,Job
-from .catchup import TZ,at,locked
+from .catchup import TZ,daily,locked
 
 log=logging.getLogger(__name__)
 TOOLS=Path('/opt/postgres')   # pg_dump and pg_restore of the server's own version, see backend/Dockerfile
@@ -38,8 +38,40 @@ ROWS="""select schemaname||'.'||tablename,(xpath('/row/c/text()',query_to_xml(fo
  from pg_tables where schemaname not in ('pg_catalog','information_schema') order by 1"""
 
 
+OVERDUE={'daily':timedelta(hours=26),'weekly':timedelta(days=7,hours=2)}   # `off`: only by hand, nothing is expected
+
+
 def policy(db):
-    row=db.get(AppSetting,'backup');return {'time':'04:00','daily':7,'weekly':4,**(row.value if row else {})}
+    row=db.get(AppSetting,'backup');return {'often':'daily','weekday':6,'time':'04:00','daily':7,'weekly':4,**(row.value if row else {})}
+
+
+def update(db,changes):
+    """Another rhythm counts from now on: it must not look overdue because the one before was slower, or off."""
+    before=policy(db);rule={**before,**changes}
+    if rule['often']=='weekly' and rule['weekly']<2:raise ValueError('每週備份至少要保留 2 週')
+    locked(db,'backup').value=rule
+    if rhythm(rule)!=rhythm(before):row=locked(db,STATE);row.value={**row.value,'since':now().isoformat()}
+    return rule
+
+
+def rhythm(rule):return None if rule['often']=='off' else f"{rule['weekday']} {rule['time']}" if rule['often']=='weekly' else rule['time']
+
+
+def planned(rule):
+    """times(start,end) for the clock of core/catchup.py."""
+    every=daily(rule['time']);return every if rule['often']=='daily' else lambda start,end:[t for t in every(start,end) if t.weekday()==rule['weekday']]
+
+
+def overdue_after(rule,known):
+    """The age in seconds from which the last backup is too old, or None when none is expected."""
+    if rule['often']=='off':return None
+    last=known.get('last');waited=datetime.fromisoformat(known['since'])-datetime.fromisoformat(last['at']) if last and known.get('since') else timedelta()
+    return (OVERDUE[rule['often']]+max(waited,timedelta())).total_seconds()
+
+
+def age(known):
+    """Seconds since the last good backup; before the first one, since backups are expected."""
+    start=known['last']['at'] if known.get('last') else known.get('since');return start and (now()-datetime.fromisoformat(start)).total_seconds()
 
 
 def size(n):return f'{n/2**30:.1f} GB' if n>=2**30 else f'{n/2**20:.0f} MB'
@@ -141,8 +173,8 @@ def make(db,manual=False):
         rows=write(partial,public_key(secret));check(partial)
         partial.replace(place/name)
     finally:partial.unlink(missing_ok=True)
-    rule=policy(db)
-    for old in outdated([p.name for p in files()],rule['daily'],rule['weekly']):(place/old).unlink()
+    rule=policy(db);keep={'daily':(rule['daily'],rule['weekly']),'weekly':(0,rule['weekly']),'off':(10**6,0)}[rule['often']]   # switched off: what was made automatically stays
+    for old in outdated([p.name for p in files()],*keep):(place/old).unlink()
     usage=shutil.disk_usage(place);kept=files();done={'at':stamp.isoformat(),'name':name,'bytes':(place/name).stat().st_size,'seconds':round(time.monotonic()-started,1),'manual':manual,'rows':sum(rows.values())}
     locked(db,STATE).value={**before,'last':done,'tables':rows,'key':fingerprint(secret),'free':usage.free,'total':usage.total,
         'files':[{'name':p.name,'bytes':p.stat().st_size,'kind':NAME.fullmatch(p.name)[3]} for p in kept]}
@@ -168,9 +200,10 @@ def request(db):
 
 
 def state(db):
-    s=load(db);rule=policy(db);stamp=now();today=at(stamp.astimezone(TZ).date(),rule['time'])
+    s=load(db);rule=policy(db);stamp=now();limit=overdue_after(rule,s);old=age(s)
+    coming=None if rule['often']=='off' else next(t for t in planned(rule)(stamp,stamp+timedelta(days=8)) if t>stamp)
     job=db.scalar(select(Job).where(Job.kind==KIND).order_by(Job.created_at.desc()).limit(1))
-    return {'policy':rule,'next':(today if today>stamp else today+timedelta(days=1)).isoformat(),'offsite':settings().backup_offsite,
+    return {'policy':rule,'next':coming and coming.isoformat(),'overdue':bool(limit and old and old>limit),'offsite':settings().backup_offsite,
         **{k:s.get(k) for k in ('last','free','total','key')},'files':s.get('files',[]),'manual_kept':MANUAL,
         'job':{'id':job.id,'status':job.status,'error':job.error,'at':job.updated_at.isoformat()} if job else None}
 

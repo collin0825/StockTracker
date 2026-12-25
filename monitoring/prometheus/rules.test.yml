@@ -42,6 +42,7 @@ tests:
     interval: 5m
     input_series:
       - {series: 'database_backup_age_seconds', values: '93000+300x20'}          # 25 h 50 min and counting
+      - {series: 'database_backup_overdue_after_seconds', values: '93600x20'}    # made every day
       - {series: 'jobs_failed_recent{kind="database_backup"}', values: '0x5 1x15'}
       - {series: 'database_backup_free_bytes{service="backup"}', values: '40e9x10 200e6x10'}
       - {series: 'database_backup_size_bytes{service="api"}', values: '85e6x20'}
@@ -64,8 +65,22 @@ tests:
       - {series: 'database_backup_free_bytes{service="backup"}', values: '5e9x20'}
       - {series: 'database_backup_size_bytes{service="api"}', values: '2e9x20'}
       - {series: 'database_backup_age_seconds', values: '3600x20'}
+      - {series: 'database_backup_overdue_after_seconds', values: '93600x20'}
     alert_rule_test:
       - eval_time: 30m
         alertname: BackupSpaceLow
         exp_alerts: [{exp_labels: {severity: warning}, exp_annotations: {summary: "備份位置剩餘空間不足，只剩 4.657GiB"}}]
+      - {eval_time: 60m, alertname: BackupOverdue, exp_alerts: []}
+  - name: three days are fine when backups are made every week
+    interval: 5m
+    input_series:
+      - {series: 'database_backup_age_seconds', values: '259200x20'}
+      - {series: 'database_backup_overdue_after_seconds', values: '612000x20'}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: BackupOverdue, exp_alerts: []}
+  - name: automatic backups are off, so there is no limit
+    interval: 5m
+    input_series:
+      - {series: 'database_backup_age_seconds', values: '9e6x20'}
+    alert_rule_test:
       - {eval_time: 60m, alertname: BackupOverdue, exp_alerts: []}

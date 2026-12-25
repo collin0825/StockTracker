@@ -42,6 +42,13 @@ try{
     const mine=(await who.api(`/instruments/${top.id}/flows`)).summary.foreign.sum5;check(mine===top.shares5&&(await who.text('.flow-people')).includes(Math.round(Math.abs(mine)/1000).toLocaleString('en-US')),`${who.name}: the stock shows the same five days`)
   }
 
+  // The same page before enough days are there: says what is missing and draws nothing.
+  const facts=await desk.api('/market/flows'),few={...facts,groups:[],sessions:{...facts.sessions,have:17,missing:3,ready:false,gap:facts.sessions.first},progress:{waiting:4,failed:1}},early=await person('early',360)
+  await early.api('/auth/login','POST',{username:'helper',password:process.env.INITIAL_ADMIN_PASSWORD});await early.page.setRequestInterception(true)
+  early.page.on('request',r=>r.url().includes('/market/flows')?r.respond({contentType:'application/json',body:JSON.stringify(few)}):r.continue())
+  await early.reload();await early.open('flows');await early.sees(['還差 3 個交易日的資料','要有 20 個連續交易日','目前連續的有 17 天','還有 4 個工作'],'told how many days are missing')
+  const odd=await early.looks('few days');check(!odd.length&&!await early.page.$('.flow-chart'),`early: nothing is drawn${odd.map(x=>'\n       '+x).join('')}`)
+
   // ---------- the choice ----------
   const me=await person('choice',1280);await me.page.emulateMediaFeatures([{name:'prefers-color-scheme',value:'dark'}])
   check((await now(me)).theme==='dark','follows the device at first')

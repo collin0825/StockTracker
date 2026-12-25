@@ -100,7 +100,7 @@ wsl -d wealth-os -u root -- python3 /root/.wealth-os/deploy.py rollback
 wsl -d wealth-os -u root -- tail -f /root/.wealth-os/deploy.log
 ```
 
-設定檔是 `/root/.wealth-os/.env`。部署前的備份在 `/root/.wealth-os/backups/`，每天的自動備份在底下的 `daily/`。兩者都和資料庫在同一台機器上，而且在 WSL 的虛擬硬碟裡；建議把每天的備份改放到另一顆硬碟，例如在設定檔加上 `BACKUP_DIR=/mnt/d/WealthOS-Backups`，並另外保管兩把金鑰（見 [備份與還原](backup.md)）。其他行為見 [自動部署](deploy.md)。
+設定檔是 `/root/.wealth-os/.env`。部署前的備份在 `/root/.wealth-os/backups/`，每天的自動備份在底下的 `daily/`。兩者都和資料庫在同一台機器上，而且在 WSL 的虛擬硬碟裡；建議把每天的備份改放到另一顆硬碟，例如在設定檔加上 `BACKUP_DIR=/mnt/d/WealthOS-Backups`，並另外保管兩把金鑰。自動備份預設每天一次，可以在「資料庫與保存」改成每週或關閉（見 [備份與還原](backup.md)）。其他行為見 [自動部署](deploy.md)。
 
 ## `setup.ps1` 對 Windows 做了什麼
 

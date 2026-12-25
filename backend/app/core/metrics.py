@@ -6,7 +6,6 @@ only the API registers, so queue depth and source health are reported exactly on
 """
 import logging
 import time
-from datetime import datetime
 from prometheus_client import Counter,Histogram,REGISTRY,CONTENT_TYPE_LATEST,generate_latest,start_http_server
 from prometheus_client.core import GaugeMetricFamily
 
@@ -50,6 +49,7 @@ class DatabaseCollector:
     def collect(self):
         from sqlalchemy import text
         from ..db import Session
+        from . import backup
         from .rls import everything
         depth=GaugeMetricFamily('jobs_queue_depth','Jobs waiting or running',labels=['queue','status'])
         oldest=GaugeMetricFamily('jobs_oldest_pending_seconds','Age of the oldest runnable pending job',labels=['queue'])
@@ -62,6 +62,7 @@ class DatabaseCollector:
         chunks=GaugeMetricFamily('market_document_chunks','RAG chunks',labels=['embedded'])
         usage=GaugeMetricFamily('llm_usage_cost_usd_today','LLM spend today (Asia/Taipei) from llm_usage',labels=['model'])
         backup_age=GaugeMetricFamily('database_backup_age_seconds','Time since the last good backup (before the first one: since backups are expected)')
+        backup_limit=GaugeMetricFamily('database_backup_overdue_after_seconds','Age from which the last backup is too old; missing while automatic backups are off')
         backup_size=GaugeMetricFamily('database_backup_size_bytes','Size of the last good backup')
         up=GaugeMetricFamily('wealth_os_database_up','Database reachable from the API')
         try:
@@ -78,15 +79,15 @@ class DatabaseCollector:
                 for embedded,n in db.execute(text('select embedding is not null,count(*) from ledger.merchant_memory group by 1')):memory.add_metric([str(bool(embedded)).lower()],n)
                 for embedded,n in db.execute(text('select embedding is not null,count(*) from document_chunks group by 1')):chunks.add_metric([str(bool(embedded)).lower()],n)
                 for model,cost in db.execute(text("select model,coalesce(sum(coalesce(actual_cost,reserved_cost)),0) from llm_usage where created_at>=date_trunc('day',now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' group by 1")):usage.add_metric([model or 'unknown'],float(cost))
-                backup=db.scalar(text("select value from app_settings where key='backup_state'")) or {}
-                last=backup.get('last')
-                if last or backup.get('since'):backup_age.add_metric([],time.time()-datetime.fromisoformat(last['at'] if last else backup['since']).timestamp())
-                if last:backup_size.add_metric([],last['bytes'])
+                known=backup.load(db);limit=backup.overdue_after(backup.policy(db),known);old=backup.age(known)
+                if old:backup_age.add_metric([],old)
+                if limit:backup_limit.add_metric([],limit)
+                if known.get('last'):backup_size.add_metric([],known['last']['bytes'])
             up.add_metric([],1)
         except Exception as exc:
             log.warning('metrics collector: %s',type(exc).__name__)
             up.add_metric([],0)
-        yield from (depth,oldest,failed,recent,source,success,review,memory,chunks,usage,backup_age,backup_size,up)
+        yield from (depth,oldest,failed,recent,source,success,review,memory,chunks,usage,backup_age,backup_limit,backup_size,up)
 
 
 _collector_registered=False

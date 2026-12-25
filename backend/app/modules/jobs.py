@@ -134,7 +134,7 @@ def budget_alert(db,user_id):
 def maintenance(db,stamp):
     """Called from the scheduler loop every 15 s; every enqueue is de-duplicated per slot. What happens once a
     day is made up for when the computer was off at that time (core/catchup.py)."""
-    from ..core.backup import begin,policy
+    from ..core import backup
     tw=stamp.astimezone(TZ);slot=tw.strftime('%Y%m%d%H')+f'{tw.minute//10}'
     if tw.minute%10==0:
         enqueue(db,'rag_index',{},queue='ledger',dedup_key='maintenance:rag_index:'+slot,priority=70)
@@ -147,14 +147,14 @@ def maintenance(db,stamp):
     def anywhere(question):
         with rls.everything(db):return question(db)
     from ..telegram import recipients
-    people=[uid for uid,_ in recipients(db,'budget_alerts')];backup_time=policy(db)['time'];begin(db,stamp)
+    people=[uid for uid,_ in recipients(db,'budget_alerts')];rule=backup.policy(db);backup.begin(db,stamp)
     with catchup.Clock(db,stamp,'upkeep') as clock:
         def due(name,clock_time,title,**kw):return clock.due(name,clock_time,catchup.daily(clock_time),title,**kw)
         rates=anywhere(fx.needed) and due('fx','17:30','匯率更新');budgets=people and due('budget_alert','21:00','預算提醒')
         worth=due('net_worth','23:50','淨值快照',too_late=PAST_DAY)
-        backup=due('database_backup',backup_time,'資料庫備份',limit=None)   # however long the computer was off, one is worth making
+        copy=rule['often']!='off' and clock.due('database_backup',backup.rhythm(rule),backup.planned(rule),'資料庫備份',limit=None)   # however long the computer was off, one is worth making
     day=lambda x:x.planned.astimezone(TZ).date().isoformat()
-    if backup:enqueue(db,'database_backup',{},queue='backup',dedup_key=f'maintenance:database_backup:{day(backup)}:{backup_time}',priority=10)
+    if copy:enqueue(db,'database_backup',{},queue='backup',dedup_key=f"maintenance:database_backup:{day(copy)}:{rule['time']}",priority=10)
     if rates:enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+day(rates),priority=40)
     elif tw.minute in (0,30) and anywhere(fx.pending):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+slot,priority=40)
     if worth:enqueue(db,'net_worth_snapshot',{'day':day(worth)},queue='ledger',dedup_key='maintenance:net_worth:'+day(worth),priority=50)

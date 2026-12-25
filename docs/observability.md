@@ -33,7 +33,7 @@ podman compose up -d --build prometheus grafana
 - 外部連線：`external_mcp_calls_total{server,status}`、`system_alert_messages_total{result}`
 - 登入：`auth_login_total{result,method}`。`method` 是 password 或 tailscale；`result` 是 success、bad_password、bad_password_locked、locked、unknown_user、inactive、no_password、ip_throttled，以及 Tailscale 的 no_identity、not_linked、admin_identity
 - 記帳：`ledger_webhook_total{status}`、`ledger_classification_source_total{source}`、`ledger_classification_override_total`、`ledger_reconcile_lines_total`
-- 備份：`database_backup_age_seconds`、`database_backup_size_bytes`（由 API 提供）、`database_backup_free_bytes`（由 `backup` 服務量測）
+- 備份：`database_backup_age_seconds`、`database_backup_overdue_after_seconds`（多久算逾期，隨備份頻率改變，關閉時沒有這個指標）、`database_backup_size_bytes`（由 API 提供）、`database_backup_free_bytes`（由 `backup` 服務量測）
 - 資料庫（每次被抓取時查詢）：`jobs_queue_depth`、`jobs_oldest_pending_seconds`、`jobs_failed_24h`、`jobs_failed_recent{kind}`、`market_source_sync_status`、`ledger_transactions{status}`、`ledger_merchant_memory{embedded}`、`market_document_chunks{embedded}`、`llm_usage_cost_usd_today`、`wealth_os_database_up`
 
 ## 送到手機的系統告警
@@ -63,7 +63,7 @@ Podman／網站停止 ──► 這台主機的 launchd 監看程式 ──► �
 | 嚴重 | `MonitoringDown` | Prometheus 約 2.5 分鐘沒有回應（由告警執行緒判斷） |
 | 警告 | `ReportOrNoticeFailed` | 報告、寄送或預算提醒工作失敗 |
 | 警告 | `BackupFailed` | 有一次資料庫備份失敗 |
-| 警告 | `BackupOverdue` | 超過 26 小時沒有成功的備份，持續 10 分鐘（開機後會先補做） |
+| 警告 | `BackupOverdue` | 每天備份時超過 26 小時、每週備份時超過 7 天 2 小時沒有成功的備份，持續 10 分鐘（開機後會先補做；關閉自動備份時不告警） |
 | 警告 | `BackupSpaceLow` | 備份位置放不下 3 份備份，或少於 2 GB |
 | 警告 | `JobsFailing` | 同一種工作 30 分鐘內失敗超過 5 次 |
 | 警告 | `ApiErrors` | 10 分鐘內 HTTP 5xx 超過 5 次 |
