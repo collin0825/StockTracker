@@ -47,6 +47,7 @@ try{
   await mei.open('reminders');await mei.press('新增提醒','main');await mei.fill('dialog input','房租');await mei.fill('dialog input[type=number]','15000');await mei.fill('dialog select','monthly',1);await mei.press('保存','dialog');await mei.done()
   await mei.sees(['房租','NT$15,000','今天到期','還沒有連接 Telegram'],'made a reminder');await mei.open('wealth');await mei.sees(['7 天內到期','房租'],'it is on the overview');await mei.press('已繳','main')
   await mei.open('reminders');await mei.sees(['上一期','已繳 NT$15,000'],'paid, and the next month is waiting');await mei.press('復原','main');await mei.sees('今天到期','taken back')
+  await mei.press('新增提醒','main');await mei.fill('dialog input','水費');await mei.fill('dialog input[type=date]','2027-12-31');await mei.fill('dialog select','bimonthly',1);await mei.sees('之後都在雙月到期','says which months');await mei.press('保存','dialog');await mei.done();await mei.sees(['水費','每兩個月的月底（雙月）'],'every two months')
   await anna.ledger();await anna.open('ledger-settings');await anna.press('新增帳戶','main');await anna.fill('dialog input','測試卡');await anna.fill('dialog select','credit_card');await anna.fill('dialog input[type=number]','15',2)
   await anna.page.evaluate(()=>[...document.querySelectorAll('dialog label')].find(l=>l.innerText.includes('提醒我繳款')).querySelector('input').click());await anna.press('保存','dialog');await anna.done()
   await anna.open('reminders');await anna.sees(['測試卡費','每月 15 日'],'the switch on the card made a reminder');await anna.never('房租','and those of others are not here');await anna.open('ledger');await anna.ledger(home)

@@ -45,7 +45,7 @@ class SentenceText(BaseModel):
     date:str=Field(max_length=40,description='句子裡說日期的那幾個字')
     time:str=Field(max_length=40,description='句子裡說幾點的那幾個字')
     amount:str=Field(max_length=40,description='句子裡說金額的那幾個字')
-    repeat:str=Field(max_length=40,description='句子裡說多久重複一次的那幾個字')
+    repeat:str=Field(max_length=40,description='句子裡說多久重複一次的那幾個字，例如「每個月」「兩個月一次」')
     days:str=Field(max_length=40,description='句子裡說提前幾天的那幾個字')
 
 

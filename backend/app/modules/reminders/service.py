@@ -7,6 +7,7 @@ Whatever was missed while the computer was off is due together: the newest is se
 written down. `reminder_events` has one row for each moment of each period, and that row, not a clock,
 is what keeps two schedulers or a restart from sending it twice.
 """
+import logging
 from datetime import date,datetime,timedelta
 from decimal import Decimal
 from sqlalchemy import delete,or_,select
@@ -28,6 +29,7 @@ SAME_PERIOD=15                  # days between two due dates that are about the 
 NEAR=timedelta(days=5)          # a payment reaches the statement a few days later
 WEEKDAY='一二三四五六日'
 LIMIT=200
+log=logging.getLogger(__name__)
 
 
 def today(stamp):return stamp.astimezone(TZ).date()
@@ -36,9 +38,11 @@ def money(value,currency=fx.BASE):
 def day_text(day,now):return (f'{day:%Y/%m/%d}' if day.year!=now.year else f'{day:%m/%d}')+f'（{WEEKDAY[day.weekday()]}）'
 def title(r):return r.name+(f' {money(r.amount,r.currency)}' if r.amount is not None else '')
 def is_payment(r):return r.kind=='card' or r.amount is not None or any(c in r.name for c in ('費','稅','租','貸','繳','帳單','保險','罰單','學費'))
+def of_month(day):return '的月底' if day==31 else f' {day} 日'
 def rhythm(r):
     if r.repeat=='weekly':return '每週'+WEEKDAY[r.cycle_on.weekday()]
     if r.repeat=='monthly':return '每月底' if r.anchor_day==31 else f'每月 {r.anchor_day} 日'
+    if r.repeat=='bimonthly':return f'每兩個月{of_month(r.anchor_day)}（{"單" if r.cycle_on.month%2 else "雙"}月）'
     if r.repeat=='yearly':return f'每年 {r.cycle_on.month}/{r.cycle_on.day}'
     return ''
 
@@ -239,6 +243,19 @@ def apply_bill(db,r,due,amount,stamp,detail=None):
 
 # ---------- sending ----------
 
+def _tick(db,r,stamp,listening):
+    start=r.next_at;queued=0
+    while r.status=='active' and (settle(db,r,stamp) or r.repeat!='none' and turn(r)<=stamp and close(db,r,stamp,'missed')):start=stamp-timedelta(days=400)   # of a new period: everything up to now
+    passed=[s for t,s in moments(r) if start<=t<=stamp] if r.status=='active' else []
+    schedule(r,stamp)
+    for step in passed:
+        newest=step==passed[-1];send=newest and r.user_id in listening
+        new=db.execute(insert(ReminderEvent).values(reminder_id=r.id,due_on=r.due_on,step=step,result='queued' if send else 'skipped',note='' if send or not newest else '沒有連接 Telegram，或關閉了這種通知',detail={},at=stamp).on_conflict_do_nothing()).rowcount
+        if new and send:
+            queued+=1;enqueue(db,'reminder_send',{'reminder_id':r.id,'due_on':r.due_on.isoformat(),'step':step,'user_id':r.user_id},queue='ledger',priority=5,dedup_key=f'reminder:{r.id}:{r.due_on}:{step}')
+    db.flush();return queued
+
+
 def tick(db,stamp):
     """Everything whose moment has come. Called every 15 seconds, by as many schedulers as there are."""
     from ...telegram import recipients
@@ -247,16 +264,10 @@ def tick(db,stamp):
         rows=db.scalars(select(Reminder).where(Reminder.status=='active',Reminder.next_at<=stamp).order_by(Reminder.next_at).limit(LIMIT).with_for_update(skip_locked=True)).all()
         listening={uid for uid,_ in recipients(db,'reminders')} if rows else set()
         for r in rows:
-            start=r.next_at
-            while r.status=='active' and (settle(db,r,stamp) or r.repeat!='none' and turn(r)<=stamp and close(db,r,stamp,'missed')):start=stamp-timedelta(days=400)   # of a new period: everything up to now
-            passed=[s for t,s in moments(r) if start<=t<=stamp] if r.status=='active' else []
-            schedule(r,stamp)
-            for step in passed:
-                newest=step==passed[-1];send=newest and r.user_id in listening
-                new=db.execute(insert(ReminderEvent).values(reminder_id=r.id,due_on=r.due_on,step=step,result='queued' if send else 'skipped',note='' if send or not newest else '沒有連接 Telegram，或關閉了這種通知',detail={},at=stamp).on_conflict_do_nothing()).rowcount
-                if new and send:
-                    queued+=1;enqueue(db,'reminder_send',{'reminder_id':r.id,'due_on':r.due_on.isoformat(),'step':step,'user_id':r.user_id},queue='ledger',priority=5,dedup_key=f'reminder:{r.id}:{r.due_on}:{step}')
-        db.flush()
+            try:
+                with db.begin_nested():queued+=_tick(db,r,stamp,listening)
+            except Exception as exc:   # one that cannot be worked out (made by a newer release) must not silence the others
+                log.warning('Reminder skipped for an hour: %s',type(exc).__name__);db.refresh(r);r.next_at=stamp+timedelta(hours=1);db.flush()
     return queued
 
 

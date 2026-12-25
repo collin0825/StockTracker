@@ -7,7 +7,7 @@ import {Badge,Button,Can,Check,Empty,ErrorBox,Field,Modal,Notice,Panel,useLoad} 
 import {CURRENCIES} from './quick-entry'
 import {Heading} from './research-pages'
 
-const REPEATS={none:'不重複',weekly:'每週',monthly:'每月',yearly:'每年'},DAYS=[0,1,2,3,5,7,14],FROM={text:'傳訊息設定',photo:'傳照片設定'}
+const REPEATS={none:'不重複',weekly:'每週',monthly:'每月',bimonthly:'每兩個月',yearly:'每年'},DAYS=[0,1,2,3,5,7,14],FROM={text:'傳訊息設定',photo:'傳照片設定'}
 const plain=d=>new Date(d+'T00:00:00'),short=d=>{const x=plain(d);return `${x.getMonth()+1}/${x.getDate()}`},weekday=d=>'週'+'日一二三四五六'[plain(d).getDay()]
 const today=()=>new Date(Date.now()+8*3600e3).toISOString().slice(0,10)
 const lastOfMonth=d=>{const x=plain(d);x.setDate(x.getDate()+1);return x.getDate()===1}
@@ -22,7 +22,7 @@ const accountsOf=me=>'/ledger/accounts?space='+encodeURIComponent(me.id)
 function ReminderForm({initial,accounts,act,onClose}){
  const [form,setForm]=useState(()=>initial?{...initial,amount:initial.amount??''}:{name:'',account_id:null,amount:'',currency:'TWD',due_on:today(),repeat:'none',remind_at:'09:00',days_before:[3,0],anchor_day:null}),[chosen,choose]=useState(!!initial),[error,setError]=useState(''),[busy,setBusy]=useState(false)
  const set=changes=>{setError('');setForm(f=>({...f,...changes}))},cards=accounts.filter(a=>a.kind==='credit_card'&&!a.shared_by&&(!a.archived||a.id===form.account_id)),card=cards.find(a=>a.id===form.account_id)
- const byMonth=form.repeat==='monthly'||form.repeat==='yearly',days=[...new Set([...DAYS,...form.days_before])].sort((a,b)=>a-b)
+ const months=form.repeat==='monthly'||form.repeat==='bimonthly',byMonth=months||form.repeat==='yearly',days=[...new Set([...DAYS,...form.days_before])].sort((a,b)=>a-b)
  async function save(e){
   e.preventDefault()
   if(!form.days_before.length){setError('請至少選一天');return}
@@ -33,8 +33,8 @@ function ReminderForm({initial,accounts,act,onClose}){
   <Field label="名稱"><input required maxLength={100} value={form.name} placeholder="例如：房租、電話費、國泰卡費" onChange={e=>set({name:e.target.value})}/></Field>
   {!!cards.length&&<Field label="哪張信用卡（可不選）" hint={initial?.follows_card?'這是帳戶設定裡「提醒我繳款」建立的提醒，不能改成別張卡':card?'記了一筆轉到這張卡、金額足夠的轉帳，就會自動視為已繳':''}><select disabled={!!initial?.follows_card} value={form.account_id||''} onChange={e=>{const a=cards.find(x=>x.id===e.target.value);set({account_id:a?.id||null,...a?{currency:a.currency,...form.name?{}:{name:a.name+(a.name.endsWith('卡')?'費':' 卡費')}}:{}})}}><option value="">不是信用卡</option>{cards.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>}
   <div className="form-grid"><Field label="金額（可不填）"><input type="number" inputMode="decimal" step="0.01" min="0" value={form.amount} onChange={e=>set({amount:e.target.value})}/></Field><Field label="幣別"><select value={form.currency} onChange={e=>set({currency:e.target.value})}>{CURRENCIES.map(c=><option key={c} value={c}>{c}</option>)}</select></Field></div>
-  <div className="form-grid"><Field label={form.repeat==='none'?'到期日':'下一次到期日'}><input required type="date" value={form.due_on} onChange={e=>set({due_on:e.target.value,anchor_day:null})}/></Field><Field label="重複"><select disabled={!!initial?.follows_card} value={form.repeat} onChange={e=>set({repeat:e.target.value,anchor_day:null,...chosen?{}:{days_before:e.target.value==='weekly'?[0]:[3,0]}})}>{Object.entries(REPEATS).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></Field></div>
-  {form.repeat==='monthly'&&form.due_on&&lastOfMonth(form.due_on)&&plain(form.due_on).getDate()<31&&<Check checked={form.anchor_day===31} onChange={e=>set({anchor_day:e.target.checked?31:null})}>每個月都是最後一天</Check>}
+  <div className="form-grid"><Field label={form.repeat==='none'?'到期日':'下一次到期日'} hint={form.repeat==='bimonthly'&&form.due_on?`之後都在${plain(form.due_on).getMonth()%2?'雙':'單'}月到期`:''}><input required type="date" value={form.due_on} onChange={e=>set({due_on:e.target.value,anchor_day:null})}/></Field><Field label="重複"><select disabled={!!initial?.follows_card} value={form.repeat} onChange={e=>set({repeat:e.target.value,anchor_day:null,...chosen?{}:{days_before:e.target.value==='weekly'?[0]:[3,0]}})}>{Object.entries(REPEATS).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></Field></div>
+  {months&&form.due_on&&lastOfMonth(form.due_on)&&plain(form.due_on).getDate()<31&&<Check checked={form.anchor_day===31} onChange={e=>set({anchor_day:e.target.checked?31:null})}>{form.repeat==='monthly'?'每個月都是最後一天':'每次都是當月的最後一天'}</Check>}
   <div className="field"><span>哪幾天提醒（可多選）</span><div className="day-choice" role="group" aria-label="哪幾天提醒">{days.map(n=>{const on=form.days_before.includes(n);return <button type="button" key={n} aria-pressed={on} className={on?'active':''} onClick={()=>{choose(true);set({days_before:on?form.days_before.filter(x=>x!==n):[...form.days_before,n]})}}>{before(n)}</button>})}</div></div>
   <Field label="幾點提醒"><input required type="time" value={form.remind_at} onChange={e=>set({remind_at:e.target.value})}/></Field>
   <div className="modal-actions"><Button type="submit" busy={busy}>保存</Button></div></form></Modal>

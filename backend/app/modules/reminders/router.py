@@ -25,7 +25,7 @@ class ReminderInput(Strict):
     currency:str=Field('TWD',pattern=r'^[A-Z]{3}$')
     due_on:date
     anchor_day:int|None=Field(None,ge=1,le=31)   # 31 with a due date at the end of a month: always the last day
-    repeat:Literal['none','weekly','monthly','yearly']='none'
+    repeat:Literal['none','weekly','monthly','bimonthly','yearly']='none'
     remind_at:str=Field('09:00',pattern=r'^([01]\d|2[0-3]):[0-5]\d$')
     days_before:list[int]=Field(default_factory=lambda:[3,0],min_length=1,max_length=8)
 

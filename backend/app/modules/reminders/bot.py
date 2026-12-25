@@ -21,9 +21,9 @@ ANSWER_MINUTES=30
 PHOTO_MINUTES=10
 LISTED=20
 EXAMPLE='例如：\n提醒我 1/5 繳國泰卡費 12846\n每個月 5 號提醒我繳房租 15000\n下週五早上九點提醒我繳電話費\n\n也可以傳帳單的照片，說明寫「帳單提醒」。'
-FIELDS={'date':('日期','哪一天？\n例如：1/8、下週五、每月 5 號'),'time':('時間','幾點提醒？\n例如：早上 9 點、20:30'),'amount':('金額','多少錢？\n例如：12846'),'name':('名稱','要提醒你什麼？\n例如：國泰卡費')}
+FIELDS={'date':('日期','哪一天？\n例如：1/8、下週五、每月 5 號'),'month':('月份','下一次是哪個月？'),'time':('時間','幾點提醒？\n例如：早上 9 點、20:30'),'amount':('金額','多少錢？\n例如：12846'),'name':('名稱','要提醒你什麼？\n例如：國泰卡費')}
 DAY_CHOICES=(7,3,1,0)
-REPEAT_NAMES={'none':'不重複','weekly':'每週','monthly':'每月','yearly':'每年'}
+REPEAT_NAMES={'none':'不重複','weekly':'每週','monthly':'每月','bimonthly':'每兩個月','yearly':'每年'}
 
 
 def _key(user_id):return 'tg_expect:'+user_id
@@ -90,7 +90,7 @@ def use(db,r,seen,stamp):
     if account and (seen.card or account.name in r.name):r.account_id=account.id
     r.kind='card' if seen.card or r.account_id else 'other'
     if seen.due:service.set_due(r,seen.due,seen.anchor)
-    r.detail={**r.detail,'missing':list(seen.missing),'either':list(seen.either),**({'over':seen.over.isoformat()} if seen.over else {})}
+    r.detail={**r.detail,'missing':list(seen.missing),**({'day':seen.anchor} if 'month' in seen.missing else {}),'either':list(seen.either),**({'over':seen.over.isoformat()} if seen.over else {})}
 
 
 def expect(db,user_id,rid,name,stamp):
@@ -100,6 +100,11 @@ def expect(db,user_id,rid,name,stamp):
     db.flush()
 
 
+def soon(r,anchor,stamp):
+    """The first such day of a month whose hour is still to come."""
+    day=today(stamp);first=words.first_from(day,'monthly',anchor);return words.following(first,'monthly',anchor) if at(first,r.remind_at)<=stamp else first
+
+
 def question(db,r,name,stamp):
     """(text, buttons) for one open point; a typed answer is understood for a while."""
     key=short(r.id);cancel=[button('取消','rn:'+key)] if r.status=='draft' else [button('返回','re:'+key)];either=r.detail.get('either') if name=='time' else None
@@ -107,8 +112,12 @@ def question(db,r,name,stamp):
         mine=reader.cards(db,r.user_id);return f'{service.title(r)}\n\n這是哪一張卡的帳單？',rows([button(a.name[:30],f'ra:{key}:{short(a.id)}') for a in mine[:12]],2)+[[button('不連到信用卡',f'ra:{key}:-')],cancel]
     if name=='days':
         have=set(r.days_before);return describe(db,r,stamp)+'\n\n什麼時候提醒？可以選好幾個。',[[button(('✓ ' if d in have else '')+_days(d),f'rv:{key}:d:{d}') for d in sorted({*DAY_CHOICES,*have},reverse=True)][:8],[button('改好了','re:'+key)]]
-    if name=='repeat':return describe(db,r,stamp)+'\n\n多久一次？',[[button(('✓ ' if r.repeat==k else '')+text,f'rv:{key}:r:{k[0]}') for k,text in REPEAT_NAMES.items()],[button('返回','re:'+key)]]
+    if name=='repeat':return describe(db,r,stamp)+'\n\n多久一次？',[*rows([button(('✓ ' if r.repeat==k else '')+text,f'rv:{key}:r:{k[0]}') for k,text in REPEAT_NAMES.items()],3),[button('返回','re:'+key)]]
     expect(db,r.user_id,r.id,name,stamp);text=FIELDS[name][1]
+    if name=='month':
+        first=soon(r,r.detail['day'],stamp);both=(first,words.following(first,'monthly',r.detail['day']))
+        return service.title(r)+('\n\n' if r.name else '')+f'每兩個月{service.of_month(r.detail["day"])}。'+text,[[button(f'{d.month} 月（{d:%m/%d}）',f'rv:{key}:m:{d.month}') for d in both],cancel]
+    if name=='date' and r.repeat=='bimonthly':text='下一次是哪一天？請連月份一起寫。\n例如：1/8'
     if name=='date' and r.detail.get('over'):text=f'{r.detail["over"].replace("-","/")} 已經過了。'+text
     if name=='amount':cancel=[button('不填金額',f'rv:{key}:a:-'),*cancel]
     if either:hour=int(either[0][:2]);return f'{service.title(r)}\n\n{hour} 點是早上還是下午？',[[button(f'早上 {either[0]}',f'rv:{key}:t:{either[0].replace(":","")}'),button(f'下午 {either[1]}',f'rv:{key}:t:{either[1].replace(":","")}')],cancel]
@@ -188,14 +197,20 @@ class Flow:
 
     def fill(self,db,r,name,text):
         if name=='date':
-            seen=words.answer_date(text,self.local)
+            seen=words.answer_date(text,self.local,r.repeat)
             if not seen:return False
+            if r.follows_card and seen.repeat not in ('none','monthly'):raise Refused('這是信用卡帳戶每月的繳款提醒，不能改成其他頻率。')
             if seen.repeat!='none':r.repeat=seen.repeat
-            service.set_due(r,seen.due,seen.anchor)
+            if seen.due:service.set_due(r,seen.due,seen.anchor)
+            else:r.detail={**r.detail,'missing':['month',*r.detail.get('missing',[])],'day':seen.anchor}
             if seen.time:r.remind_at=seen.time
             if seen.days is not None:r.days_before=list(seen.days)
             if seen.either:r.detail={**r.detail,'missing':[*r.detail.get('missing',[]),'time'],'either':list(seen.either)}
             moved(db,r)
+        elif name=='month':
+            seen=words.answer_month(text,self.local,r.detail.get('day') or 1)
+            if not seen:return False
+            self.begin(db,r,*seen)
         elif name=='time':
             clock,either=words.answer_time(text)
             if either:r.detail={**r.detail,'either':list(either)};return 'which'
@@ -210,10 +225,15 @@ class Flow:
             r.name=text.strip()[:100]
         return True
 
+    def begin(self,db,r,due,anchor):
+        """The first time of something of every two months."""
+        while at(due,r.remind_at)<=self.stamp:due=words.following(due,'bimonthly',anchor)
+        service.set_due(r,due,anchor);r.detail={k:v for k,v in r.detail.items() if k!='day'};moved(db,r)
+
     def after(self,db,r,name):
         r.detail={**r.detail,'missing':[m for m in r.detail.get('missing',[]) if m!=name]}
         if r.status=='draft':r.updated_at=self.stamp;db.flush();return present(db,r,self.stamp)
-        service.touch(db,r,self.stamp);return menu(db,r,self.stamp)
+        service.touch(db,r,self.stamp);left=r.detail['missing'];return question(db,r,left[0],self.stamp) if left else menu(db,r,self.stamp)
 
     def list(self):
         with transaction() as db:self.chat.person(db,'ledger:read');answer=list_view(db,self.chat.user_id,self.stamp)
@@ -276,7 +296,9 @@ class Flow:
             if answer:self.chat.show(*answer)
 
     def on_ro(self,db,r,_):return manage(db,r,self.stamp)
-    def on_re(self,db,r,_):return menu(db,r,self.stamp) if not r.detail.get('missing') else present(db,r,self.stamp)
+    def on_re(self,db,r,_):
+        if r.status!='draft' and r.detail.get('missing'):r.detail={k:v for k,v in r.detail.items() if k not in ('missing','either','day')}   # back, without an answer
+        return menu(db,r,self.stamp) if not r.detail.get('missing') else present(db,r,self.stamp)
     def on_rf(self,db,r,name):return question(db,r,name,self.stamp) if name in (*FIELDS,'days','repeat','account') else None
 
     def on_rv(self,db,r,more):
@@ -285,10 +307,15 @@ class Flow:
             if not value.isdigit() or int(value)>words.MAX_DAYS:return None
             chosen=set(r.days_before)^{int(value)};r.days_before=sorted(chosen or {int(value)},reverse=True);self.save(db,r);return question(db,r,'days',self.stamp)
         if name=='r':
-            r.repeat=next((k for k in words.REPEATS if k[0]==value),r.repeat)
+            wanted=next((k for k in words.REPEATS if k[0]==value),r.repeat)
+            if r.follows_card and wanted!='monthly':raise Refused('這是信用卡帳戶每月的繳款提醒，不能改成其他頻率。')
+            r.repeat=wanted
+            if 'month' in r.detail.get('missing',[]) and r.repeat!='bimonthly':r.detail={**r.detail,'missing':['date' if m=='month' else m for m in r.detail['missing']]}
             if r.due_on:r.cycle_on=r.due_on;r.anchor_day=r.anchor_day or r.due_on.day
             self.save(db,r);return question(db,r,'repeat',self.stamp)
         if name=='t' and len(value)==4 and value.isdigit() and int(value[:2])<24 and int(value[2:])<60:r.remind_at=value[:2]+':'+value[2:];r.detail={k:v for k,v in r.detail.items() if k!='either'};return self.after(db,r,'time')
+        if name=='m' and value.isdigit() and 1<=int(value)<=12 and r.repeat=='bimonthly' and r.detail.get('day'):
+            day=r.detail['day'];self.begin(db,r,words.two_monthly(today(self.stamp),int(value),day),day);return self.after(db,r,'month')
         if name=='a':r.amount=None;return self.after(db,r,'amount')
 
     def save(self,db,r):

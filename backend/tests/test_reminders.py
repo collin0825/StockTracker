@@ -60,6 +60,17 @@ def said(text,now=NOW):
     ('提醒我 1/10 繳電話費 0912345678',('電話費 0912345678',None,'2027-01-10','none',None,None)),   # no amount starts with 0
     ('明天提醒我買 2 盒牛奶',('買 2 盒牛奶',None,'2026-12-26','none',None,None)),
     ('幫我設定提醒 2/28 iPhone 15 分期 1,500元',('iPhone 15 分期','1500','2027-02-28','none',None,None)),
+    ('每兩個月提醒我 1/5 繳水費',('水費',None,'2027-01-05','bimonthly',None,None)),
+    ('水費兩個月一期，下一期 1/20 提醒我',('水費',None,'2027-01-20','bimonthly',None,None)),
+    ('從下個月 5 號開始，隔月提醒我繳電費 1,200 元',('電費','1200','2027-01-05','bimonthly',None,None)),
+    ('提醒我 2/28 繳電費，每 2 個月一次，前一天提醒我',('電費',None,'2027-02-28','bimonthly',None,(1,))),
+    ('每逢單月 5 號提醒我繳水費',('水費',None,'2027-01-05','bimonthly',None,None)),
+    ('雙月 25 號早上8點提醒我繳水費',('水費',None,'2027-02-25','bimonthly','08:00',None)),   # today, and the hour is over
+    ('雙月底提醒我繳管理費',('管理費',None,'2026-12-31','bimonthly',None,None)),
+    ('11/5 繳水費，兩個月一次，記得提醒我',('水費',None,'2027-01-05','bimonthly',None,None)),   # that one is over: the next of the same rhythm
+    ('提醒我兩個月換一次濾心，下次 4/10',('換濾心',None,'2027-04-10','bimonthly',None,None)),
+    ('國泰帳單月底提醒我繳',('國泰帳單',None,'2026-12-31','none',None,None)),   # not 單月
+    ('兩個月後提醒我回診',('回診',None,'2027-02-25','none',None,None)),
     ('3點提醒我開會',('開會',None,'2026-12-25','none','15:00',None)),   # three in the morning is over today
     ('/remind 1/5 繳卡費 12846',('卡費','12846','2027-01-05','none',None,None)),
 ])
@@ -74,12 +85,31 @@ def test_the_calendar():
     assert [words.read(f'1/8 {part}{hour}點提醒我開會',NOW).time for part,hour in (('早上','8'),('中午','12'),('下午','1'),('晚上','十一'),('凌晨','12'),('','21'),('','08'))]==['08:00','12:00','13:00','23:00','00:00','21:00','08:00']
 
 
+def test_every_two_months():
+    def times(day,anchor,n):
+        out=[]
+        for _ in range(n):day=words.following(day,'bimonthly',anchor);out.append(str(day))
+        return out
+    assert times(date(2026,11,5),5,3)==['2027-01-05','2027-03-05','2027-05-05'] and times(date(2026,12,31),31,4)==['2027-02-28','2027-04-30','2027-06-30','2027-08-31'] and times(date(2027,12,30),30,2)==['2028-02-29','2028-04-30']
+    first=lambda today,anchor,month:str(words.first_from(today,'bimonthly',anchor,month))
+    assert [first(date(2026,12,25),5,1),first(date(2026,12,25),5,2),first(date(2026,12,25),31,12),first(date(2027,1,31),31,11),first(date(2027,1,6),5,3),first(date(2028,2,29),31,4)]==['2027-01-05','2027-02-05','2026-12-31','2027-01-31','2027-03-05','2028-02-29']
+    near=lambda month,day=5,today=NOW.date():str(words.two_monthly(today,month,day));assert [near(1),near(11),near(10),near(4),near(12,31)]==['2027-01-05','2027-01-05','2027-02-05','2027-04-05','2026-12-31']
+    for line,anchor in [('每兩個月 5 號提醒我繳水費',5),('兩個月一次，十號提醒我繳水費',10),('隔月月底提醒我繳水費',31),('每兩個月的最後一天提醒我繳水費',31),('每兩個月的第一天提醒我繳水費',1),('每隔一個月 8 號提醒我繳水費',8)]:
+        r=words.read(line,NOW);assert (r.name,r.due,r.anchor,r.repeat,r.missing,r.problem)==('水費',None,anchor,'bimonthly',['month'],''),line   # of which month is asked
+    for line in ['每兩個月提醒我繳水費','兩個月一次提醒我繳水費','隔月提醒我繳水費','每二個月週五提醒我繳水費','單月 2/5 提醒我繳水費','每兩個月 2/30 提醒我繳水費']:r=words.read(line,NOW);assert (r.name,r.due,r.repeat,r.missing)==('水費',None,'bimonthly',['date']),line
+    assert all('每兩個月或每年' in words.read(line,NOW).problem for line in ['每三個月提醒我繳水費','每隔兩個月提醒我繳水費','每季提醒我繳水費']) and not words.read('提醒我續訂雙月刊 1/5',NOW).problem
+    answer=lambda text,anchor=5,at=NOW:(found:=words.answer_month(text,at,anchor)) and str(found[0])
+    assert [answer(t) for t in ('1月','二月','3','下個月','下下個月','單月','雙月','2/8','11 月')]==['2027-01-05','2027-02-05','2027-03-05','2027-01-05','2027-02-05','2027-01-05','2027-02-05','2027-02-08','2027-01-05'] and answer('2月',31)=='2027-02-28'
+    assert [answer(t) for t in ('午餐 120','13月','提醒我 1/5 繳電費','8 號','好')]==[None]*5
+    r=words.parts('水費兩個月繳一次',NOW,repeat='兩個月繳一次',name='水費',date='');assert (r.repeat,r.missing)==('bimonthly',['date'])
+
+
 def test_what_is_open_is_named_and_not_guessed():
     read=lambda t:words.read(t,NOW)
     assert read('提醒我繳電話費').missing==['date'] and read('1/5 提醒我').missing==['name'] and read('今天提醒我繳電話費').missing==['time']
     three=read('明天3點提醒我開會');assert three.missing==['time'] and three.either==('03:00','15:00') and three.time is None
     past=read('提醒我 2026/12/1 繳卡費');assert past.missing==['date'] and past.over==date(2026,12,1) and read('這週三提醒我交報告').missing==['date']
-    assert '每週、每月或每年' in read('每天提醒我吃藥').problem and read('每兩個月提醒我繳水費').problem and '一個日期' in read('提醒我 1/5 繳國泰卡費，1/8 繳中信卡費').problem and '30 天' in read('1/5 繳卡費，前 60 天提醒我').problem
+    assert '每兩個月或每年' in read('每天提醒我吃藥').problem and '一個日期' in read('提醒我 1/5 繳國泰卡費，1/8 繳中信卡費').problem and '30 天' in read('1/5 繳卡費，前 60 天提醒我').problem
     assert not read('提醒我過年前繳卡費').sure and not read('國泰的帳單大概這個月二十八號左右要交錢，別忘了喔，一萬二').sure
 
 
@@ -180,7 +210,34 @@ def test_a_question_is_asked_and_other_messages_still_work(db,phone,clock):
     phone.send('提醒我繳瓦斯費');clock.to(2026,12,25,11,31);assert '看不懂' in phone.send('五號') and rows(db)[2].status=='draft'   # half an hour later it is a new message
     clock.to(2026,12,28,9);service.tidy(db,clock.now);db.commit();assert len(rows(db))==2
     # Several lines: each is what it is.
-    phone.send('晚餐 300\n每週五提醒我倒垃圾\n每天提醒我吃藥\n飲料 50');assert [t.merchant_raw for t in booked(db)]==['午餐','晚餐','飲料'] and rows(db)[-1].name=='倒垃圾' and '每週、每月或每年' in str(phone.messages)
+    phone.send('晚餐 300\n每週五提醒我倒垃圾\n每天提醒我吃藥\n飲料 50');assert [t.merchant_raw for t in booked(db)]==['午餐','晚餐','飲料'] and rows(db)[-1].name=='倒垃圾' and '每兩個月或每年' in str(phone.messages)
+
+
+def test_the_month_of_every_two_months_is_asked(db,phone,clock):
+    assert '下一次是哪個月' in phone.send('每兩個月 5 號提醒我繳水費 600') and [b['text'] for b in phone.buttons()]==['1 月（01/05）','2 月（02/05）','取消'] and rows(db)[0].status=='draft'
+    assert '每兩個月 5 日（雙月），下一次 2027/02/05（五）' in phone.press('2 月');r,=rows(db);assert (r.status,r.repeat,r.due_on,r.anchor_day,r.amount,r.next_at)==('active','bimonthly',date(2027,2,5),5,600,at(date(2027,2,2),'09:00')) and 'day' not in r.detail
+    tick(db,clock,2027,2,5,9,0);assert '下一次：04/05（一）' in phone.press('已繳') and rows(db)[0].due_on==date(2027,4,5);clock.to(2026,12,25,10,30)
+    # Nothing but the rhythm: the day, then the month. An expense in between is an expense.
+    assert '請連月份一起寫' in phone.send('隔月提醒我繳電費') and '每兩個月的月底。下一次是哪個月' in phone.send('月底') and '已記支出 120 元' in phone.send('午餐 120') and '每兩個月的月底（單月），下一次 2027/01/31' in phone.send('一月')
+    assert '（雙月），下一次 2027/02/08' in phone.send('每兩個月提醒我繳瓦斯費') + phone.send('2/8') and len(rows(db))==3
+    # Today is the day, and its hour is over: the next one is offered.
+    phone.send('每兩個月 25 號提醒我繳管理費');assert [b['text'] for b in phone.buttons()][:2]==['1 月（01/25）','2 月（02/25）'];phone.press('取消')
+    # A reminder that is there gets the rhythm, and then another day: its month is asked, the old date stays until then.
+    phone.send('提醒我 1/10 繳第四台費');phone.press('修改');phone.press('重複');phone.press('每兩個月');assert '每兩個月 10 日（單月），下一次 2027/01/10' in phone.last
+    phone.press('返回');phone.press('日期');assert '下一次是哪個月' in phone.send('12 號') and rows(db)[-1].due_on==date(2027,1,10);phone.press('返回');assert '改哪一項' in phone.last and rows(db)[-1].due_on==date(2027,1,10)
+    phone.press('日期');phone.send('12 號 3點');phone.press('1 月');assert '早上還是下午' in phone.last;phone.press('下午');r=rows(db)[-1];assert (r.due_on,r.anchor_day,r.remind_at,r.next_at)==(date(2027,1,12),12,'15:00',at(date(2027,1,9),'15:00')) and '改哪一項' in phone.last
+
+
+def test_a_period_of_two_months_that_nobody_answered(db,phone,clock):
+    r=make(db,date(2026,12,31),anchor=31,repeat='bimonthly',days=[3,0]);tick(db,clock,2026,12,31,9,0);tick(db,clock,2027,1,1,9,0);assert '昨天到期' in phone.last;before=len(phone.messages)
+    tick(db,clock,2027,1,31,9,0);assert len(phone.messages)==before and rows(db)[0].due_on==date(2026,12,31)   # January is not its month
+    tick(db,clock,2027,2,25,9,0);assert '3 天後到期：02/28' in phone.last and (r:=rows(db)[0]).due_on==date(2027,2,28) and r.anchor_day==31
+    tick(db,clock,2027,2,28,9,0);phone.press('已繳');assert rows(db)[0].due_on==date(2027,4,30)
+
+
+def test_one_that_cannot_be_worked_out_does_not_silence_the_others(db,phone,clock):
+    odd=make(db,date(2026,12,28),name='新版才有的頻率',days=[0]);make(db,date(2026,12,28),name='買花',amount=None,days=[0]);odd.repeat='someday';db.commit()   # after going back to an older release
+    tick(db,clock,2026,12,28,9,0);assert '買花' in phone.last and '新版' not in str(phone.messages) and next(r for r in rows(db) if r.repeat=='someday').next_at==at(date(2026,12,28),'10:00')
 
 
 def test_a_repeated_update_sets_it_up_once(db,phone,clock):
@@ -349,6 +406,7 @@ def test_the_switch_on_a_card_is_one_reminder(db,phone,clock):
     listed=lambda:next(a for a in web.get('/api/v1/ledger/accounts').json() if a['id']==aid)['remind_due'];save=lambda **k:web.put('/api/v1/ledger/accounts/'+aid,json={**base,**k},headers=H)
     assert listed() and save(due_day=8).status_code==200;r,=rows(db);assert (r.due_on,r.anchor_day)==(date(2027,1,8),8)   # follows without being asked again
     save(due_day=8,remind_due=False);assert not listed() and rows(db)[0].status=='paused';save(due_day=31,remind_due=True);r,=rows(db);assert (r.status,r.due_on,r.anchor_day)==('active',date(2026,12,31),31)
+    phone.send('提醒清單');phone.press('1. 國泰卡費');phone.press('修改');phone.press('重複');phone.press('每兩個月');assert '不能改成其他頻率' in phone.last and rows(db)[0].repeat=='monthly'
     # The other way round: a new date in the reminder is the new due day of the card.
     phone.send('提醒清單');phone.press('1. 國泰卡費');phone.press('修改');phone.press('日期');phone.send('每月 12 號');r,=rows(db);assert r.due_on==date(2027,1,12) and db.get(LedgerAccount,aid).due_day==12
     save(due_day=12,archived=True);assert rows(db)[0].status=='paused'
@@ -362,6 +420,7 @@ def test_the_website(db,clock):
     url=API+'/'+made['id'];bad=lambda **k:web.post(API,json=item(**k),headers=H).status_code
     assert [bad(due_on='2026-12-24'),bad(due_on='2040-01-01'),bad(remind_at='25:00'),bad(days_before=[60]),bad(name=' '),bad(account_id='x'),bad(anchor_day=31)]==[422]*7
     assert web.put(url,json=item(due_on='2027-01-31',anchor_day=31),headers=H).json()['rhythm']=='每月底'
+    two=web.post(API,json=item(name='水費',due_on='2027-02-28',anchor_day=31,repeat='bimonthly'),headers=H).json();assert two['rhythm']=='每兩個月的月底（雙月）' and web.post(f'{API}/{two["id"]}/paid',json={'due_on':'2027-02-28'},headers=H).json()['due_on']=='2027-04-30' and web.delete(f'{API}/{two["id"]}',headers=H).status_code==200
     clock.to(2027,1,31,8);paid=web.post(url+'/paid',json={'due_on':'2027-01-31'},headers=H).json();assert paid['due_on']=='2027-02-28' and paid['last']['result']=='paid'
     assert web.post(url+'/paid',json={'due_on':'2027-01-31'},headers=H).json()['due_on']=='2027-02-28' and web.post(url+'/undo',json={'due_on':'2027-01-31'},headers=H).json()['due_on']=='2027-01-31'
     assert web.post(url+'/status',json={'status':'paused'},headers=H).json()['state']=='paused' and web.post(url+'/status',json={'status':'active'},headers=H).json()['state']=='soon'

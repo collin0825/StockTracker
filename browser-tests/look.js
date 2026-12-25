@@ -33,7 +33,7 @@ try{
   const me=await person('choice',1280);await me.page.emulateMediaFeatures([{name:'prefers-color-scheme',value:'dark'}])
   check((await now(me)).theme==='dark','follows the device at first')
   await me.api('/auth/login','POST',{username:'helper',password:process.env.INITIAL_ADMIN_PASSWORD});await me.reload();await me.open('wealth');await me.page.waitForSelector('.chart canvas')
-  const corner=()=>me.page.evaluate(()=>[...document.querySelector('.chart canvas').getContext('2d').getImageData(3,3,1,1).data].slice(0,3).join())
+  const corner=()=>me.page.evaluate(()=>{const c=document.querySelector('.chart canvas');return c&&[...c.getContext('2d').getImageData(3,3,1,1).data].slice(0,3).join()})   // null until the page has drawn it
   check(await me.until(async()=>await corner()==='30,30,34'),'the chart is dark as well')
   await me.open('account');await me.press('淺色');let x=await now(me)
   check(x.theme==='light'&&x.back==='rgb(246, 246, 243)'&&x.bars==='#f6f6f3,#f6f6f3','light on a dark device, with the bar of the phone')
