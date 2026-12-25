@@ -26,5 +26,5 @@ def report_section(db,cutoff,user_id):
     for row in context['observations']:
         if row['quality']=='available' and row['change'] is not None:lines.append(f'▸ {row["instrument_id"]}｜{row["date"]}｜{row["change"]:+.2%}')
         else:lines.append('▸ '+row['instrument_id']+'：'+('資料過期' if row['quality']=='stale' else '尚無資料'))
-    lines.append('夜盤：'+context['night_session']['status']+'；未到齊時不推估開盤。')
+    lines.append('夜盤：'+{'available':'已更新','stale':'資料較舊','missing':'尚無資料'}[context['night_session']['status']]+'；未到齊時不推估開盤。')
     return lines,json_value({'session':str(session),'strategies':groups,'preopen_context':context}),chart[:8]

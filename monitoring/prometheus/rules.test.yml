@@ -16,6 +16,16 @@ tests:
       - eval_time: 4m
         alertname: DatabaseDown
         exp_alerts: [{exp_labels: {severity: critical}, exp_annotations: {summary: "資料庫無法連線，所有功能都會受影響"}}]
+  - name: ledger tables without their row rules, until they are back
+    interval: 30s
+    input_series:
+      - {series: 'database_tables_without_row_rules{service="api"}', values: '0x4 18x6 0x10'}
+    alert_rule_test:
+      - {eval_time: 2m, alertname: RowRulesMissing, exp_alerts: []}
+      - eval_time: 4m
+        alertname: RowRulesMissing
+        exp_alerts: [{exp_labels: {severity: critical, service: api}, exp_annotations: {summary: "資料庫有 18 張帳本資料表少了隔離規則，目前只剩程式自己的權限檢查；請在主機重新執行一次 migrate（docs/deploy.md）"}}]
+      - {eval_time: 7m, alertname: RowRulesMissing, exp_alerts: []}
   - name: the first failed report counts, a few failed syncs do not
     interval: 30s
     input_series:

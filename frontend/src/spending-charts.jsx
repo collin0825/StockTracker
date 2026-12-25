@@ -4,7 +4,7 @@ import {fmt} from './api'
 const money=v=>'NT$'+fmt(v)
 const WEEK=['日','一','二','三','四','五','六']
 // One hue in four steps, the most spent farthest from the background; colours in styles.css.
-const STEPS=['step-1','step-2','step-3','step-4']
+const STEPS=['heat-1','heat-2','heat-3','heat-4']
 
 // ---------- one cell per day ----------
 
@@ -33,7 +33,7 @@ export function SpendingCalendar({month,days,selected,onSelect,onShow}){
 // ---------- parts of the month ----------
 
 // Fixed order, checked for color blindness between neighbours; a category keeps its color from month to month.
-const HUES=[1,2,3,4,5,6].map(n=>`var(--hue-${n})`),OTHER='var(--hue-other)'
+const HUES=[1,2,3,4,5,6].map(n=>`var(--cat-${n})`),OTHER='var(--cat-other)'
 
 /** Leaf totals → at most six top-level groups and 「其他」, each with the category ids it stands for. */
 export function groupSpending(rows,categories){
@@ -44,6 +44,8 @@ export function groupSpending(rows,categories){
  if(rest.length)shown.push({key:'other',name:rest.length===1?rest[0].name:`其他 ${rest.length} 類`,amount:rest.reduce((s,g)=>s+g.amount,0),count:rest.reduce((s,g)=>s+g.count,0),ids:rest.flatMap(g=>g.ids),slot:HUES.length,color:OTHER})
  return shown
 }
+/** The colour a category has among those groups: its own part's, or that of the rest. */
+export function colorIn(groups,categories){const by=Object.fromEntries((categories||[]).map(c=>[c.id,c]));return id=>groups.find(g=>g.key===(by[id]?.parent_id||id))?.color||OTHER}
 const point=(r,a)=>[100+r*Math.sin(a),100-r*Math.cos(a)].map(x=>x.toFixed(2)).join(' ')
 function arc(from,to){const R=92,r=62,pad=(to-from)>.04?1:0,big=to-from>Math.PI?1:0;return `M${point(R,from+pad/R)}A${R} ${R} 0 ${big} 1 ${point(R,to-pad/R)}L${point(r,to-pad/r)}A${r} ${r} 0 ${big} 0 ${point(r,from+pad/r)}Z`}
 export function CategoryDonut({groups,selected,onSelect}){

@@ -1,5 +1,6 @@
 """Arranging flows and making roles: administrators only (core/policy.py)."""
 from typing import Annotated
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter,Depends,HTTPException,Request
 from pydantic import Field,model_validator
 from sqlalchemy import select
@@ -28,26 +29,51 @@ Clock=Annotated[str,Field(pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')]
 
 
 class TimeInput(Strict):
+    """When a flow begins: at a time of the day, or some minutes after New York closes, whose time here changes twice a year."""
     time:Clock
     weekdays:list[Annotated[int,Field(ge=0,le=6)]]=Field(min_length=1,max_length=7)
     trading_days_only:bool=False
+    enabled:bool=True
+    timezone:str=Field('Asia/Taipei',min_length=1,max_length=60)
+    after_us_close:bool=False
+    offset:int=Field(15,ge=5,le=120)
+
+    @model_validator(mode='after')
+    def known_zone(self):
+        try:ZoneInfo(self.timezone)
+        except Exception:raise ValueError('不支援的時區')
+        return self
 
 
-class FlowInput(Strict):
+class TimeChange(TimeInput):
+    """`schedule_id`: one the flow has already. Without it, a new one."""
+    schedule_id:str|None=Field(None,max_length=36)
+
+
+class Named(Strict):
     name:str=Field(min_length=1,max_length=40)
     description:str=Field('',max_length=1500)
-    copy_of:str|None=Field(None,max_length=36)
     collection_minutes:int=Field(10,ge=0,le=180)
     delivery_minutes:int=Field(40,ge=0,le=180)
     deadline_minutes:int=Field(50,ge=0,le=180)
-    times:list[TimeInput]=Field(default_factory=list,max_length=6)
 
     @model_validator(mode='after')
     def in_order(self):
         if not self.collection_minutes<self.delivery_minutes<self.deadline_minutes:raise ValueError('時間順序要是：資料截止 → 寄出 → 最後期限')
         return self
 
-    def minutes(self):return {k:getattr(self,k) for k in ('collection_minutes','delivery_minutes','deadline_minutes')}
+    def minutes(self):return {k:getattr(self,k) for k in S.MINUTES}
+
+
+class FlowInput(Named):
+    copy_of:str|None=Field(None,max_length=36)
+    times:list[TimeInput]=Field(default_factory=list,max_length=6)
+
+
+class FlowChange(Named):
+    """All of it, as the page shows it. A time that is not in `times` any more is put away."""
+    enabled:bool
+    times:list[TimeChange]=Field(max_length=12)
 
 
 class LayoutInput(Strict):
@@ -126,6 +152,14 @@ def version_view(row,names):
 def flow_create(values:FlowInput,request:Request,user=Depends(current_user),db=Depends(get_db)):
     flow,row=S.create(db,values.name,values.description,values.copy_of,values.minutes(),[x.model_dump() for x in values.times],user.id);noted(db,request,user,'flow_created',flow=flow.name);db.commit()
     return json_value({'id':flow.id,'name':flow.name,'draft':version_view(row,people(db))})
+
+
+@router.put('/research-flows/{fid}')
+def flow_change(fid:str,values:FlowChange,request:Request,user=Depends(current_user),db=Depends(get_db)):
+    """What a flow is called, whether it runs and when. What it does is in its versions."""
+    flow=S.flow_of(db,fid);changed=S.change(db,flow,values.name,values.description,values.enabled,values.minutes(),[x.model_dump() for x in values.times])
+    if changed:noted(db,request,user,'flow_changed',flow=flow.name,changed=changed)
+    db.commit();return {'id':flow.id,'name':flow.name,'changed':changed}
 
 
 @router.delete('/research-flows/{fid}')

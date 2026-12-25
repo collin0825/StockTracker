@@ -1,5 +1,6 @@
-from sqlalchemy import select,func
-from .models import Instrument,Fact,AppSetting,Job
+import re
+from sqlalchemy import select,func,or_
+from .models import Instrument,Event,Fact,AppSetting,Job
 from .data import public,research,json_value
 
 
@@ -45,6 +46,14 @@ def industry_map(db,cutoff=None):
 
 
 def industry(inst,mapping):return 'ETF／指數型基金' if inst.kind=='etf' else mapping.get(inst.id,'產業未分類')
+
+
+def stock_news(db,inst,limit=6):
+    """The newest messages about one stock: tagged with it, or with its name or its code (as a number of its own) in the title. Newest first."""
+    when=func.coalesce(Event.published_at,Event.first_seen_at)
+    about=[Event.tags.contains([inst['id']]),Event.title.regexp_match('(^|[^0-9])'+re.escape(inst['code'])+'([^0-9]|$)')]
+    if len(inst['name'])>1:about.append(Event.title.contains(inst['name'],autoescape=True))
+    return [{'id':x.id,'title':x.title,'source':x.source,'url':x.url,'at':x.published_at or x.first_seen_at} for x in db.scalars(select(Event).where(or_(*about)).order_by(when.desc()).limit(limit))]
 
 
 def overview_context(db,user_id):

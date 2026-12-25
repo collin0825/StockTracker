@@ -74,3 +74,15 @@ def test_telegram_paste_whitespace_is_trimmed_and_token_can_check_without_chat(d
         monkeypatch.setattr('app.telegram.call',lambda *a,**kw:{'id':1,'username':'fixture_bot'})
         r=c.post('/api/v1/me/telegram/check')
         assert r.json()['status']=='token_ok'
+
+
+def test_the_month_adds_up_what_was_paid_or_is_still_reserved(db):
+    from datetime import datetime,timedelta
+    from decimal import Decimal
+    from zoneinfo import ZoneInfo
+    from app.models import Provider,Usage
+    began=datetime.now(ZoneInfo('Asia/Taipei')).replace(day=1,hour=0,minute=0,second=0,microsecond=0);one=db.query(Provider).first()
+    for at,reserved,paid in ((began,'0.5','0.2'),(began+timedelta(minutes=1),'0.3',None),(began-timedelta(minutes=1),'9','9')):db.add(Usage(provider_id=one.id,agent_id='A1',model='x',status='ok',created_at=at,reserved_cost=Decimal(reserved),actual_cost=paid and Decimal(paid),detail={}))
+    db.commit()
+    with TestClient(app) as c:month=c.get('/api/v1/usage').json()['month']
+    assert month['calls']==2 and Decimal(str(month['usd']))==Decimal('0.5')   # in Taipei the month began at midnight there

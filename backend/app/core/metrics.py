@@ -50,7 +50,8 @@ class DatabaseCollector:
         from sqlalchemy import text
         from ..db import Session
         from . import backup
-        from .rls import everything
+        from ..config import settings
+        from .rls import everything,unprotected
         depth=GaugeMetricFamily('jobs_queue_depth','Jobs waiting or running',labels=['queue','status'])
         oldest=GaugeMetricFamily('jobs_oldest_pending_seconds','Age of the oldest runnable pending job',labels=['queue'])
         failed=GaugeMetricFamily('jobs_failed_24h','Jobs failed in the last 24 hours',labels=['queue'])
@@ -64,9 +65,11 @@ class DatabaseCollector:
         backup_age=GaugeMetricFamily('database_backup_age_seconds','Time since the last good backup (before the first one: since backups are expected)')
         backup_limit=GaugeMetricFamily('database_backup_overdue_after_seconds','Age from which the last backup is too old; missing while automatic backups are off')
         backup_size=GaugeMetricFamily('database_backup_size_bytes','Size of the last good backup')
+        open_=GaugeMetricFamily('database_tables_without_row_rules','Ledger tables that lack their row level security; missing while DB_RLS is off')
         up=GaugeMetricFamily('wealth_os_database_up','Database reachable from the API')
         try:
             with Session() as db,everything(db):   # counts only
+                if settings().db_rls:open_.add_metric([],len(unprotected(db)))
                 for q,s,n in db.execute(text("select queue,status,count(*) from jobs where status in ('pending','running') group by 1,2")):depth.add_metric([q,s],n)
                 for q,age in db.execute(text("select queue,extract(epoch from now()-min(scheduled_at)) from jobs where status='pending' and scheduled_at<=now() group by 1")):oldest.add_metric([q],float(age or 0))
                 for q,n in db.execute(text("select queue,count(*) from jobs where status='failed' and updated_at>now()-interval '24 hours' group by 1")):failed.add_metric([q],n)
@@ -87,7 +90,7 @@ class DatabaseCollector:
         except Exception as exc:
             log.warning('metrics collector: %s',type(exc).__name__)
             up.add_metric([],0)
-        yield from (depth,oldest,failed,recent,source,success,review,memory,chunks,usage,backup_age,backup_limit,backup_size,up)
+        yield from (depth,oldest,failed,recent,source,success,review,memory,chunks,usage,backup_age,backup_limit,backup_size,open_,up)
 
 
 _collector_registered=False

@@ -34,7 +34,7 @@ podman compose up -d --build prometheus grafana
 - 登入：`auth_login_total{result,method}`。`method` 是 password 或 tailscale；`result` 是 success、bad_password、bad_password_locked、locked、unknown_user、inactive、no_password、ip_throttled，以及 Tailscale 的 no_identity、not_linked、admin_identity
 - 記帳：`ledger_webhook_total{status}`、`ledger_classification_source_total{source}`、`ledger_classification_override_total`、`ledger_reconcile_lines_total`
 - 備份：`database_backup_age_seconds`、`database_backup_overdue_after_seconds`（多久算逾期，隨備份頻率改變，關閉時沒有這個指標）、`database_backup_size_bytes`（由 API 提供）、`database_backup_free_bytes`（由 `backup` 服務量測）
-- 資料庫（每次被抓取時查詢）：`jobs_queue_depth`、`jobs_oldest_pending_seconds`、`jobs_failed_24h`、`jobs_failed_recent{kind,scheduled}`、`market_source_sync_status`、`ledger_transactions{status}`、`ledger_merchant_memory{embedded}`、`market_document_chunks{embedded}`、`llm_usage_cost_usd_today`、`wealth_os_database_up`
+- 資料庫（每次被抓取時查詢）：`jobs_queue_depth`、`jobs_oldest_pending_seconds`、`jobs_failed_24h`、`jobs_failed_recent{kind,scheduled}`、`market_source_sync_status`、`ledger_transactions{status}`、`ledger_merchant_memory{embedded}`、`market_document_chunks{embedded}`、`llm_usage_cost_usd_today`、`wealth_os_database_up`、`database_tables_without_row_rules`（少了隔離規則的資料表數，`DB_RLS=off` 時沒有這個指標）
 
 ## 送到手機的系統告警
 
@@ -89,6 +89,7 @@ AI：有使用，但「綜合研判」沒有完成，報告改用程式整理的
 | 等級 | 告警 | 條件 |
 | --- | --- | --- |
 | 嚴重 | `DatabaseDown` | API 連不上資料庫 1 分鐘 |
+| 嚴重 | `RowRulesMissing` | 有帳本資料表少了隔離規則，持續 1 分鐘；補回方法見 [自動部署](deploy.md#補回資料列的隔離規則) |
 | 嚴重 | `TargetDown` | API、worker 或 scheduler 離線 3 分鐘 |
 | 嚴重 | `MonitoringDown` | Prometheus 約 2.5 分鐘沒有回應（由告警執行緒判斷） |
 | 警告 | `ReportOrNoticeFailed` | 報告、寄送或預算提醒工作失敗（排程裡的失敗見[排程結果](#排程結果)） |

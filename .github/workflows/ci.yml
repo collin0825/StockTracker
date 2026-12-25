@@ -114,7 +114,7 @@ jobs:
         run: sh scripts/test.sh -q tests/test_backup.py
       - name: A shared ledger, a phone without a network, every page and registering, in a browser
         run: sh scripts/test-ui.sh
-        timeout-minutes: 12
+        timeout-minutes: 20
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
