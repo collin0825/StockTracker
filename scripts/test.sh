@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 export COPYFILE_DISABLE=1
-engine=$(command -v podman || command -v docker)
+engine=${ENGINE:-$(command -v podman || command -v docker)}   # GitHub's machines have both; the images are in one of them
 backend=${BACKEND_IMAGE:-localhost/twstock-backend:0.2}
 unpack='mkdir -p /tmp/w && cd /tmp/w && tar xf -'
 "$engine" image inspect "$backend" >/dev/null 2>&1 || { echo "Build the image first: $(basename "$engine") compose build api" >&2; exit 1; }

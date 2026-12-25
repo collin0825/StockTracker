@@ -3,7 +3,7 @@
 # It tests the images as built: run `podman compose --profile funnel build web webhook-gateway` (or docker) first.
 set -eu
 cd "$(dirname "$0")/.."
-engine=$(command -v podman || command -v docker)
+engine=${ENGINE:-$(command -v podman || command -v docker)}   # GitHub's machines have both; the images are in one of them
 name=wealth-os-proxy-test-$$
 clean() { "$engine" rm -f $name-web $name-gateway $name-api >/dev/null 2>&1 || true; "$engine" network rm $name >/dev/null 2>&1 || true; }
 trap clean EXIT

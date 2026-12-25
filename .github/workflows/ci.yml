@@ -16,6 +16,10 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]   # a third of the test files each, at the same time
     services:
       postgres:
         image: pgvector/pgvector:1.0.0-pg18-trixie
@@ -45,10 +49,18 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.lock
       - run: pip install -r requirements.lock
+      # As scripts/test.sh does it: a key for this run only.
+      - run: echo "CREDENTIAL_ENCRYPTION_KEY=$(head -c 32 /dev/urandom | base64 | tr "+/" "-_")" >> "$GITHUB_ENV"
       - run: python -m app.bootstrap
       # The newest migration must match the models and be reversible.
       - run: alembic check && alembic downgrade -1 && alembic upgrade head
-      - run: python -m app.testing --cov=app --cov-report=term-missing:skip-covered
+      - name: Tests
+        run: |
+          set -o pipefail
+          files=$(ls tests/test_*.py | awk "NR%3==${{ matrix.part }}")
+          python -m app.testing --cov=app --cov-report=term-missing:skip-covered $files 2>&1 | tee /tmp/tests.log || {
+            # The names of what failed are shown with the run, without opening the log.
+            grep -E "^(FAILED|ERROR) " /tmp/tests.log | head -10 | sed "s/^/::error::/"; exit 1; }
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -69,6 +81,8 @@ jobs:
     # file or web proxy before the images are published and scripts/deploy.py picks them up.
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      ENGINE: docker   # podman is installed there too, but the images are built with docker
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s scripts/tests

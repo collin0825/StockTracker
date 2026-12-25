@@ -148,6 +148,7 @@ def test_how_often_and_when_it_is_late(db,monkeypatch):
         assert c.put('/api/v1/settings/backup',json={'often':'weekly','weekly':1}).status_code==422 and c.put('/api/v1/settings/backup',json={'often':'hourly'}).status_code==422
 
 
+@programs
 def test_what_stays_with_each_rhythm(db,place,monkeypatch):
     monkeypatch.setattr(backup,'write',lambda target,recipient:target.write_bytes(b'x') and {});monkeypatch.setattr(backup,'check',lambda path:None);monkeypatch.setattr(backup,'public_key',lambda secret:'x')
     old=[f'wealth-os-2026{m:02}{d:02}-040000-daily.dump.age' for m,d in ((10,4),(10,11),(10,18),(10,25),(11,1),(11,2),(11,3))]
