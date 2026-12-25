@@ -81,7 +81,7 @@ def alert_recipients(db):
     except ValueError:token=''
     if not token:people={}
     admins=set(db.scalars(select(User.id).where(User.role=='admin',User.active.is_(True))))
-    shared=[(uid,{'token':token,'chat_id':p['chat_id'],'system_alert_level':p.get('level','warning')}) for uid,p in people.items() if uid in admins]
+    shared=[(uid,{'token':token,'chat_id':p['chat_id'],'system_alert_level':p.get('level','warning'),'runs':p.get('runs','all')}) for uid,p in people.items() if uid in admins]
     return shared+[(uid,c) for uid,c in recipients(db,'system_alerts') if uid not in people]
 
 
@@ -142,7 +142,7 @@ def started(kind,token,sender,code):
         if not code and kind=='alerts' and any(p['chat_id']==chat for p in read(db,ALERTS).get('people',{}).values()):return  # Start of a bot that is already connected
         if not user:reply=('這個連結已經用過或過期了。請回到 Wealth OS 網站重新按「連接」。' if code else '請從 Wealth OS 網站的「我的 Telegram」按「連接」，會帶你回到這裡。',{})
         elif purpose=='join':
-            alerts=read(db,ALERTS,lock=True);alerts['people']={**alerts.get('people',{}),user.id:{'chat_id':chat,'name':name,'level':alerts.get('people',{}).get(user.id,{}).get('level','warning')}}
+            alerts=read(db,ALERTS,lock=True);before=alerts.get('people',{}).get(user.id,{});alerts['people']={**alerts.get('people',{}),user.id:{'chat_id':chat,'name':name,'level':before.get('level','warning'),'runs':before.get('runs','all')}}
             write(db,ALERTS,alerts);row.value={'stage':'done','username':alerts['username'],'telegram_name':name}
             reply=(f'已連接。Wealth OS 的系統告警會送到這裡（帳號：{user.display_name or user.username}）。',{})
         else:

@@ -123,7 +123,7 @@ def test_alerts_move_to_their_own_bot_one_administrator_at_a_time(db,tg):
     tg.start('alerts',shared,77,otto.post('/api/v1/system/telegram/connect',json={'purpose':'join'},headers=H).json()['link']);db.expire_all()
     assert sorted(x['chat_id'] for x in alerts.host_recipients())==['42','77'] and {x['token'] for x in alerts.host_recipients()}=={shared}
     before=len(tg.sent);tg.start('alerts',shared,77);assert len(tg.sent)==before  # pressing Start again is not an error
-    view=otto.put('/api/v1/system/telegram/alerts/me',json={'level':'info'},headers=H);assert view.json()['alerts']['me']=={'connected':True,'level':'info','chat_name':'小明'} and shared not in view.text
+    view=otto.put('/api/v1/system/telegram/alerts/me',json={'level':'info'},headers=H);assert view.json()['alerts']['me']=={'connected':True,'level':'info','runs':'all','chat_name':'小明'} and shared not in view.text
     out=[];alerts.Notifier(fetch=lambda:{'a':alert('Sync','info','來源失敗')},send=lambda c,t:out.append(c['chat_id'])).step();assert out==['77']
     assert owner.post('/api/v1/system/alerts/test',headers=H).status_code==200 and tg.sent[-1][:2]==(tg.bots[shared]['username'],'42')
     # A demoted or deleted administrator stops receiving.

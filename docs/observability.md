@@ -34,7 +34,7 @@ podman compose up -d --build prometheus grafana
 - 登入：`auth_login_total{result,method}`。`method` 是 password 或 tailscale；`result` 是 success、bad_password、bad_password_locked、locked、unknown_user、inactive、no_password、ip_throttled，以及 Tailscale 的 no_identity、not_linked、admin_identity
 - 記帳：`ledger_webhook_total{status}`、`ledger_classification_source_total{source}`、`ledger_classification_override_total`、`ledger_reconcile_lines_total`
 - 備份：`database_backup_age_seconds`、`database_backup_overdue_after_seconds`（多久算逾期，隨備份頻率改變，關閉時沒有這個指標）、`database_backup_size_bytes`（由 API 提供）、`database_backup_free_bytes`（由 `backup` 服務量測）
-- 資料庫（每次被抓取時查詢）：`jobs_queue_depth`、`jobs_oldest_pending_seconds`、`jobs_failed_24h`、`jobs_failed_recent{kind}`、`market_source_sync_status`、`ledger_transactions{status}`、`ledger_merchant_memory{embedded}`、`market_document_chunks{embedded}`、`llm_usage_cost_usd_today`、`wealth_os_database_up`
+- 資料庫（每次被抓取時查詢）：`jobs_queue_depth`、`jobs_oldest_pending_seconds`、`jobs_failed_24h`、`jobs_failed_recent{kind,scheduled}`、`market_source_sync_status`、`ledger_transactions{status}`、`ledger_merchant_memory{embedded}`、`market_document_chunks{embedded}`、`llm_usage_cost_usd_today`、`wealth_os_database_up`
 
 ## 送到手機的系統告警
 
@@ -52,6 +52,36 @@ Podman／網站停止 ──► 這台主機的 launchd 監看程式 ──► �
 
 「Telegram 機器人」頁下方會顯示目前的告警、上次檢查與上次發送時間，也能發送測試告警。訊息只含服務、佇列與資料來源名稱，不含個人或財務資料。
 
+### 排程結果
+
+會寄送或產生報告的流程（盤前、盤後，以及自己建立的），每次由排程啟動後送**一則**結果。手動執行、每 10 分鐘的背景整理、備份與清理都不送。
+
+| 標題 | 什麼時候 |
+| --- | --- |
+| 排程成功 | 每一步都完成 |
+| 排程完成，但有缺 | 報告有出來，但改用沒有 AI 的版本、有資料來源失敗，或有人沒收到 |
+| 排程失敗 | 沒有任何人收到報告，或過了最後期限 30 分鐘還沒做完 |
+| 排程沒有執行 | 過了時間約 10 分鐘還沒有開始，或超過補跑期限 |
+| 排程補跑成功／完成／失敗 | 電腦關機或睡眠後補做 |
+
+```text
+【排程完成，但有缺】盤前研究
+預定 12/24 05:05，05:05 開始，花了 41 分鐘
+AI：有使用，但「綜合研判」沒有完成，報告改用程式整理的內容
+資料來源：24 個更新了，2 個失敗（FRED、SEC）
+報告：已送出
+原因：「綜合研判」模型請求逾時，已使用規則摘要
+```
+
+- 休市日不會執行，也不會通知。暫停全部排程、停用流程或改時間之後，之前的時間不算錯過。
+- 電腦剛睡醒時會先等補跑，補跑結束才通知，不會先說「沒有執行」。
+- 要稍後才能再下載的來源（對方限制次數）不算失敗，只寫出數量。
+- 訊息只有流程、角色與資料來源的名稱、數量和程式寫的原因。模型寫的內容、股票、金額與收件人都不會出現。
+- 每位管理員在「Telegram 機器人」選擇「全部」（預設）、「只有異常」（有缺、失敗、沒有執行、補跑）或「不要」。只由告警 bot 送；還沒連接告警 bot 的管理員只會在失敗時由個人 bot 收到。
+- 同一次失敗不會再收到 `ReportOrNoticeFailed`：排程裡的失敗工作在 `jobs_failed_recent` 帶有 `scheduled="true"`，由排程結果說明。選「不要」的人則改收這個告警。
+
+判斷與寄送在 `backend/app/run_notices.py`，是 `scheduler` 裡另一個執行緒，每 30 秒看一次，所以排程迴圈卡住時也能發現沒有開始的排程。整個 `scheduler` 停止時，由 `TargetDown` 或主機上的監看程式通知。
+
 ### 規則（`monitoring/prometheus/rules.yml`）
 
 預設送「嚴重」與「警告」；選「全部」才會收到「提醒」。
@@ -61,7 +91,7 @@ Podman／網站停止 ──► 這台主機的 launchd 監看程式 ──► �
 | 嚴重 | `DatabaseDown` | API 連不上資料庫 1 分鐘 |
 | 嚴重 | `TargetDown` | API、worker 或 scheduler 離線 3 分鐘 |
 | 嚴重 | `MonitoringDown` | Prometheus 約 2.5 分鐘沒有回應（由告警執行緒判斷） |
-| 警告 | `ReportOrNoticeFailed` | 報告、寄送或預算提醒工作失敗 |
+| 警告 | `ReportOrNoticeFailed` | 報告、寄送或預算提醒工作失敗（排程裡的失敗見[排程結果](#排程結果)） |
 | 警告 | `BackupFailed` | 有一次資料庫備份失敗 |
 | 警告 | `BackupOverdue` | 每天備份時超過 26 小時、每週備份時超過 7 天 2 小時沒有成功的備份，持續 10 分鐘（開機後會先補做；關閉自動備份時不告警） |
 | 警告 | `BackupSpaceLow` | 備份位置放不下 3 份備份，或少於 2 GB |

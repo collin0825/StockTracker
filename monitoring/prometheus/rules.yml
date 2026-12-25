@@ -29,7 +29,8 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "10 分鐘內網站出現 {{ $value | printf \"%.0f\" }} 次內部錯誤"}
       - alert: ReportOrNoticeFailed
-        # A gauge read from the database: increase() on the worker counter misses the first failure.
+        # A gauge read from the database: increase() on the worker counter misses the first failure. With scheduled="true" the
+        # result of the flow says it (backend/app/run_notices.py); it then goes only to people who want no results.
         expr: jobs_failed_recent{kind=~"report|send_report|budget_alert"} > 0
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.kind }} 工作失敗，報告或通知可能沒有送出"}
@@ -51,7 +52,7 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "備份位置剩餘空間不足，只剩 {{ $value | humanize1024 }}B"}
       - alert: JobsFailing
-        expr: jobs_failed_recent{kind!~"report|send_report|budget_alert|source_sync|database_backup"} > 5
+        expr: sum by (kind) (jobs_failed_recent{kind!~"report|send_report|budget_alert|source_sync|database_backup"}) > 5
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.kind }} 工作 30 分鐘內失敗 {{ $value }} 次"}
       - alert: QueueBacklog

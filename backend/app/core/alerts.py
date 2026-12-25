@@ -39,11 +39,14 @@ def fetch_firing():
     for x in data['data']['alerts']:
         if x.get('state')!='firing':continue
         labels=x.get('labels',{});severity=labels.get('severity','warning')
-        firing[json.dumps(labels,sort_keys=True)]={'name':labels.get('alertname',''),'severity':severity if severity in LEVELS else 'warning','summary':x.get('annotations',{}).get('summary') or labels.get('alertname',''),'since':x.get('activeAt','')}
+        firing[json.dumps(labels,sort_keys=True)]={'name':labels.get('alertname',''),'severity':severity if severity in LEVELS else 'warning','summary':x.get('annotations',{}).get('summary') or labels.get('alertname',''),'since':x.get('activeAt',''),**({'scheduled':True} if labels.get('scheduled') else {})}
     return firing
 
 
-def wants(config,alert):return alert['severity']!='info' or config.get('system_alert_level')=='info'
+def wants(config,alert):
+    # A report that failed in a scheduled flow is told with the result of that flow (run_notices.py), unless somebody wants no results.
+    if alert.get('scheduled') and config.get('runs')!='none':return False
+    return alert['severity']!='info' or config.get('system_alert_level')=='info'
 
 
 def clock(value):

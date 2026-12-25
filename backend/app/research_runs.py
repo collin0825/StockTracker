@@ -13,7 +13,7 @@ from .config import settings
 from .connectors import HISTORY,api_key,config_adapter
 from .core.catchup import TZ
 from .db import now
-from .flow_steps import BY_ID,OF_ROLE,thinking
+from .flow_steps import AI_OFF,BY_ID,OF_ROLE,thinking
 from .llm import MENTIONS,RULES
 from .modules.compose import layout as L
 from .models import Agent,AppSetting,Job,Provider,Report,Schedule,Source,StepResult,WorkflowEvent
@@ -218,7 +218,7 @@ def models_of(db,agent,route,think):
     wanted=[(route or {}).get(k) for k in ('local_provider_id','cloud_provider_id') if mode in {'local_provider_id':('local_only','local_then_cloud'),'cloud_provider_id':('cloud_only','local_then_cloud')}[k]] if route else [agent.provider_id if agent else None]
     rows=[{'id':x.id,'name':x.name,'model':x.model,'local':x.kind=='ollama','enabled':x.enabled} for pid in wanted if pid and (x:=db.get(Provider,pid))];flags=llm_flags(db)['enabled']
     for x in rows:x['usable']=x['enabled'] and bool(x['model']) and (x['local'] and bool(route) or flags)
-    why=('這個角色已經關閉' if not agent or not agent.enabled else '這個角色的 AI 沒有開啟' if not agent.llm_enabled else '還沒有選模型' if not rows
+    why=('這個角色已經關閉' if not agent or not agent.enabled else AI_OFF if not agent.llm_enabled else '還沒有選模型' if not rows
         else '' if any(x['usable'] for x in rows) else '選的模型沒有啟用，或全站的 AI 已關閉')
     return {'mode':mode or 'default','models':rows,'why_none':why,'think':think}
 

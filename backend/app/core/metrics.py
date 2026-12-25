@@ -54,7 +54,7 @@ class DatabaseCollector:
         depth=GaugeMetricFamily('jobs_queue_depth','Jobs waiting or running',labels=['queue','status'])
         oldest=GaugeMetricFamily('jobs_oldest_pending_seconds','Age of the oldest runnable pending job',labels=['queue'])
         failed=GaugeMetricFamily('jobs_failed_24h','Jobs failed in the last 24 hours',labels=['queue'])
-        recent=GaugeMetricFamily('jobs_failed_recent','Jobs failed in the last 30 minutes',labels=['kind'])
+        recent=GaugeMetricFamily('jobs_failed_recent','Jobs failed in the last 30 minutes; scheduled: part of a flow that started by itself',labels=['kind','scheduled'])
         source=GaugeMetricFamily('market_source_sync_status','1 ok, 0 error, -1 never/changed',labels=['source_id','group'])
         success=GaugeMetricFamily('market_source_last_success_timestamp_seconds','Last successful sync',labels=['source_id'])
         review=GaugeMetricFamily('ledger_transactions','Ledger transactions by status',labels=['status'])
@@ -70,7 +70,7 @@ class DatabaseCollector:
                 for q,s,n in db.execute(text("select queue,status,count(*) from jobs where status in ('pending','running') group by 1,2")):depth.add_metric([q,s],n)
                 for q,age in db.execute(text("select queue,extract(epoch from now()-min(scheduled_at)) from jobs where status='pending' and scheduled_at<=now() group by 1")):oldest.add_metric([q],float(age or 0))
                 for q,n in db.execute(text("select queue,count(*) from jobs where status='failed' and updated_at>now()-interval '24 hours' group by 1")):failed.add_metric([q],n)
-                for kind,n in db.execute(text("select kind,count(*) from jobs where status='failed' and updated_at>now()-interval '30 minutes' group by 1")):recent.add_metric([kind],n)
+                for kind,own,n in db.execute(text("select kind,coalesce(payload->'run'->>'trigger' in ('schedule','caught_up'),false),count(*) from jobs where status='failed' and updated_at>now()-interval '30 minutes' group by 1,2")):recent.add_metric([kind,'true' if own else ''],n)
                 for sid,group,status,last,enabled in db.execute(text('select id,"group",status,last_success_at,enabled from data_sources')):
                     if not enabled:continue
                     source.add_metric([sid,group],1 if status=='ok' else 0 if status=='error' else -1)

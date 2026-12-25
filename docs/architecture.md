@@ -53,7 +53,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | `web` | 8088 | nginx | 回傳網頁；把 `/api/` 轉給 api |
 | `api` | 8008 | `app/main.py` | 登入、權限、所有 API |
-| `scheduler` | 無 | `app/scheduler.py` | 每 15 秒看時間，到點就建立工作；接收 Telegram 訊息；送出系統告警 |
+| `scheduler` | 無 | `app/scheduler.py` | 每 15 秒看時間，到點就建立工作；接收 Telegram 訊息；送出系統告警與排程結果 |
 | `worker-data` | 無 | `app/worker.py --queue data` | 下載行情、財報、新聞 |
 | `worker-research` | 無 | `app/worker.py --queue research` | 選股、整理新聞、產生報告 |
 | `worker-backtest` | 無 | `app/worker.py --queue backtest` | 回測 |
@@ -410,7 +410,7 @@ if enqueue_job and tx.status=='pending':
 | 策略 | `strategy_schema.py`（規則格式）、`strategy_engine.py`（計算因子）、`strategy_service.py`（選股）、`strategy_performance.py`（事後成績）、`strategy_api.py`（API） |
 | 回測 | `engine.py`（收盤出訊號、隔天開盤成交，含手續費與滑價） |
 | 報告 | `workflows.py`（產生報告、發送、處理各種工作）、`report_charts.py`（圖片）、`strategy_reports.py`、`research_context.py`（自選股與產業對照） |
-| 排程與工作 | `scheduler.py`、`agent_schedule.py`（把一次執行拆成工作單）、`flow_steps.py`（內建的步驟、把結果交給下一步）、`step_output.py`（共同的 JSON 格式）、`research_runs.py` 與 `research_api.py`（流程總覽與執行紀錄，以及它的 API）、`worker.py`、`batch.py` |
+| 排程與工作 | `scheduler.py`、`agent_schedule.py`（把一次執行拆成工作單）、`flow_steps.py`（內建的步驟、把結果交給下一步）、`step_output.py`（共同的 JSON 格式）、`research_runs.py` 與 `research_api.py`（流程總覽與執行紀錄，以及它的 API）、`run_notices.py`（把每次排程的結果送到告警 bot）、`worker.py`、`batch.py` |
 | AI | `llm.py`（四種供應商的呼叫）、`evidence.py`（證據放不下時留哪些）、`llm_routing.py`（雲端或本機、失敗換誰）、`model_catalog.py`（讀模型清單）、`runtime.py`（總開關） |
 | MCP | `mcp_server.py`（把唯讀查詢開放給 Claude 等工具，見第 10 節） |
 | Telegram | `telegram.py`（發送）、`telegram_listener.py`（接收）、`telegram_chat.py`（記帳與查詢指令）、`telegram_setup.py`（一人一個 bot 的開通）、`telegram_api.py`（設定頁） |
