@@ -1,5 +1,5 @@
 {
-  "name": "wealth-os-e2e",
+  "name": "wealth-os-browser-tests",
   "private": true,
   "type": "module",
   "dependencies": {

@@ -11,7 +11,7 @@ backend=${BACKEND_IMAGE:-localhost/twstock-backend:0.2}
 unpack='mkdir -p /tmp/w && cd /tmp/w && tar xf -'
 "$engine" image inspect "$backend" >/dev/null 2>&1 || { echo "Build the image first: $(basename "$engine") compose build api" >&2; exit 1; }
 if [ $# = 0 ]; then
-  tar --no-xattrs --exclude '._*' --exclude __pycache__ -cf - scripts deploy/windows |
+  tar --no-xattrs --exclude '._*' --exclude __pycache__ -cf - scripts |
     "$engine" run -i --rm --network none docker.io/library/python:3.13-slim sh -c "$unpack && python3 -m unittest discover -s scripts/tests"
 fi
 db=wealth-os-test-db-$$

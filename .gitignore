@@ -5,7 +5,6 @@ __pycache__/
 node_modules/
 dist/
 *.pyc
-runtime/
 *.log
 .DS_Store
 ._*
@@ -15,7 +14,7 @@ runtime/
 *.sql
 
 # Generated while the Grafana image is built
-deploy/grafana/dashboards/
+monitoring/grafana/dashboards/
 
 # Generated personal report preview (reports remain in PostgreSQL)
 docs/screenshots/industry-report.png
@@ -24,4 +23,4 @@ docs/screenshots/industry-report.png
 backups/
 
 # Screenshots of failed browser tests
-e2e/shots/
+browser-tests/shots/

@@ -74,8 +74,8 @@ jobs:
       - run: python3 -m unittest discover -s scripts/tests
       - name: Alert rules parse and fire when they should
         run: |
-          image=$(awk '/^FROM/ {print $2}' deploy/prometheus.Containerfile)
-          docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" -w /rules --entrypoint sh "$image" \
+          image=$(awk '/^FROM/ {print $2}' monitoring/prometheus/Dockerfile)
+          docker run --rm -v "$PWD/monitoring/prometheus:/rules:ro" -w /rules --entrypoint sh "$image" \
             -c 'promtool check rules rules.yml && promtool test rules rules.test.yml'
       - run: sh scripts/configure.sh
       - run: docker compose --profile funnel config -q
@@ -98,7 +98,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: browser-screenshots
-          path: e2e/shots
+          path: browser-tests/shots
           if-no-files-found: ignore
       - if: failure()
         run: docker compose ps -a && docker compose logs --tail 80 migrate api web
@@ -119,15 +119,15 @@ jobs:
       matrix:
         include:
           - name: backend
-            file: deploy/backend.Containerfile
+            file: backend/Dockerfile
           - name: web
-            file: deploy/frontend.Containerfile
+            file: frontend/Dockerfile
           - name: webhook-gateway
-            file: deploy/webhook-gateway.Containerfile
+            file: gateway/Dockerfile
           - name: prometheus
-            file: deploy/prometheus.Containerfile
+            file: monitoring/prometheus/Dockerfile
           - name: grafana
-            file: deploy/grafana.Containerfile
+            file: monitoring/grafana/Dockerfile
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3

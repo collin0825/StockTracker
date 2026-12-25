@@ -1,9 +1,9 @@
 #!/bin/sh
-# Uses the application in a real browser (e2e/): two people with a shared ledger, a phone without a
+# Uses the application in a real browser (browser-tests/): two people with a shared ledger, a phone without a
 # network, and then the look of every page. Against a copy with an empty database, its own network and a throwaway password; the running
 # application is not touched. The first two run at the same time; three would leave a small machine without memory.
 # It tests the images as built: run `podman compose build api web` (or docker) first.
-#   sh scripts/test-ui.sh            screenshots of a failure go to e2e/shots
+#   sh scripts/test-ui.sh            screenshots of a failure go to browser-tests/shots
 #   KEEP=1 sh scripts/test-ui.sh     leaves the copy running to look at; the next run removes it
 set -eu
 cd "$(dirname "$0")/.."
@@ -22,7 +22,7 @@ finish() {
 }
 app() { "$engine" run --network $name -e DATABASE_URL="postgresql+psycopg://twstock:$password@postgres:5432/twstock" -e CREDENTIAL_ENCRYPTION_KEY="$key" -e INITIAL_ADMIN_PASSWORD="$password" -e METRICS_PORT=9100 "$@"; }
 
-"$engine" build -q -t localhost/twstock-e2e -f deploy/e2e.Containerfile . >/dev/null
+"$engine" build -q -t localhost/twstock-browser-tests -f browser-tests/Dockerfile . >/dev/null
 clean
 trap finish EXIT
 trap 'exit 130' INT TERM
@@ -36,10 +36,10 @@ app -d --name $name-worker "$backend" python -m app.worker --queue ledger >/dev/
 "$engine" run -d --name $name-web --network $name --network-alias web "$web" >/dev/null
 printf '%s\n' "$password" | app --rm -i "$backend" python -m app.core.users create-admin helper --password-stdin >/dev/null
 for _ in $(seq 60); do "$engine" exec $name-api python -c "import urllib.request;urllib.request.urlopen('http://web:8080/api/v1/auth/status')" 2>/dev/null && break; sleep 1; done
-mkdir -p e2e/shots; chmod 777 e2e/shots
-browser() { "$engine" run --name $name-$1 --network $name -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/e2e/shots:/shots" localhost/twstock-e2e node $1.js >e2e/shots/$1.log 2>&1; }
+mkdir -p browser-tests/shots; chmod 777 browser-tests/shots
+browser() { "$engine" run --name $name-$1 --network $name -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/browser-tests/shots:/shots" localhost/twstock-browser-tests node $1.js >browser-tests/shots/$1.log 2>&1; }
 browser household & one=$!; browser offline & two=$!
 failed=0; wait $one || failed=1; wait $two || failed=1
 browser look || failed=1
-cat e2e/shots/household.log e2e/shots/offline.log e2e/shots/look.log
+cat browser-tests/shots/household.log browser-tests/shots/offline.log browser-tests/shots/look.log
 exit $failed

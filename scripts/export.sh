@@ -33,7 +33,7 @@ trap 'exit 130' INT TERM
 "$engine" exec -i "$database" pg_restore --list < "$folder/database.dump" >/dev/null
 "$engine" exec "$database" psql -U twstock -d twstock -At -v ON_ERROR_STOP=1 -c "select json_object_agg(schemaname||'.'||tablename,(xpath('/row/c/text()',query_to_xml(format('select count(*) as c from %I.%I',schemaname,tablename),false,true,'')))[1]::text::bigint) from pg_tables where schemaname not in ('pg_catalog','information_schema')" > "$folder/counts.json"
 cp "$root/.env" "$folder/wealth-os.env"
-cp "$root/scripts/deploy.py" "$root/deploy/windows/setup.ps1" "$root/deploy/windows/setup.sh" "$folder/"
+cp "$root/scripts/deploy.py" "$root/scripts/windows/setup.ps1" "$root/scripts/windows/setup.sh" "$folder/"
 trap - EXIT INT TERM
 
 # The timer on this Mac would only report that the services stopped.

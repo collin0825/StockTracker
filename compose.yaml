@@ -6,7 +6,7 @@ x-backend: &backend
   image: ${IMAGE_PREFIX:-localhost/twstock-}backend:${IMAGE_TAG:-0.2}
   build:
     context: .
-    dockerfile: deploy/backend.Containerfile
+    dockerfile: backend/Dockerfile
   env_file: .env
   environment:
     DATABASE_URL: postgresql+psycopg://twstock:${POSTGRES_PASSWORD:?Run sh scripts/configure.sh first}@postgres:5432/twstock
@@ -96,7 +96,7 @@ services:
     image: ${IMAGE_PREFIX:-localhost/twstock-}web:${IMAGE_TAG:-0.2}
     build:
       context: .
-      dockerfile: deploy/frontend.Containerfile
+      dockerfile: frontend/Dockerfile
     ports: ["127.0.0.1:8088:8080"]
     depends_on:
       api: {condition: service_healthy}
@@ -108,18 +108,17 @@ services:
     image: ${IMAGE_PREFIX:-localhost/twstock-}webhook-gateway:${IMAGE_TAG:-0.2}
     build:
       context: .
-      dockerfile: deploy/webhook-gateway.Containerfile
+      dockerfile: gateway/Dockerfile
     ports: ["127.0.0.1:8089:8081"]
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped
   prometheus:
-    # Config is baked into the image: the project lives on an external disk that
-    # the Podman VM cannot bind-mount.
+    # The settings are part of the image: a deployment host only pulls images and has no project folder.
     image: ${IMAGE_PREFIX:-localhost/twstock-}prometheus:${IMAGE_TAG:-0.2}
     build:
       context: .
-      dockerfile: deploy/prometheus.Containerfile
+      dockerfile: monitoring/prometheus/Dockerfile
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
     volumes: ["prometheus:/prometheus"]
     ports: ["127.0.0.1:9090:9090"]
@@ -130,7 +129,7 @@ services:
     image: ${IMAGE_PREFIX:-localhost/twstock-}grafana:${IMAGE_TAG:-0.2}
     build:
       context: .
-      dockerfile: deploy/grafana.Containerfile
+      dockerfile: monitoring/grafana/Dockerfile
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Run sh scripts/configure.sh first}

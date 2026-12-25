@@ -229,6 +229,18 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 
 主專案：`~/Desktop/Projects/stock-research`（Mac 內建硬碟），Git 分支 `main`，保留原始提交歷史；遠端為 [collin0825/StockTracker](https://github.com/collin0825/StockTracker)，使用既有 SSH 憑證推送。PostgreSQL 保存在同名 Podman named volume，和專案目錄無關，搬移程式不搬移或刪除資料庫。
 
+一個服務一個資料夾，做法（`Dockerfile`）和設定放在一起；全部由最外層的 `compose.yaml` 啟動：
+
+| 資料夾 | 內容 |
+| --- | --- |
+| `backend/` | API、背景工作與排程，以及它們的測試 |
+| `frontend/` | 網頁；`nginx/` 是網頁伺服器設定 |
+| `monitoring/` | `prometheus/` 收集數據與告警規則，`grafana/` 圖表 |
+| `gateway/` | Apple Pay 記帳的對外入口（選用） |
+| `browser-tests/` | 在真的瀏覽器裡操作整個網站的自動測試 |
+| `scripts/` | 設定、測試、部署與搬家；`windows/` 是 Windows Server 安裝 |
+| `docs/` | 文件；`licenses/` 是第三方授權全文 |
+
 `.env`、所有 `.env.*`（僅 `.env.example` 例外）、金鑰、依賴目錄、建置產物、備份 SQL 與 macOS `._*` 檔案均不納入版本控制；Docker／Podman build context 同樣排除環境檔。Git 遠端狀態以以下指令核對：
 
 ```bash

@@ -30,7 +30,7 @@ Windows 不用安裝 Python 或 Docker。
 
 1. **確認 Mac 不會自己更新**（已設定）。`python3 ~/.wealth-os/deploy.py status` 的 `channel` 要是 `none`，否則合併到 `main` 後新版會先裝到 Mac。
 2. **合併**：功能分支 → `dev` → `main`，等 GitHub Actions 發佈 `:latest`。
-3. **準備伺服器**：把 `deploy/windows/` 複製過去，用系統管理員身分的 PowerShell 執行。第一次可能要求重新開機，開機後再執行一次。
+3. **準備伺服器**：把 `scripts/windows/` 複製過去，用系統管理員身分的 PowerShell 執行。第一次可能要求重新開機，開機後再執行一次。
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File setup.ps1

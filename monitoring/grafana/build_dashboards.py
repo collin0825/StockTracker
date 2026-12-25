@@ -1,4 +1,4 @@
-"""Generate the provisioned Grafana dashboards. Runs while the image is built (deploy/grafana.Containerfile):
+"""Generate the provisioned Grafana dashboards. Runs while the image is built (monitoring/grafana/Dockerfile):
 after editing, `podman compose up -d --build grafana`."""
 import json
 from pathlib import Path

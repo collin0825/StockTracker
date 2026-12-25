@@ -10,7 +10,7 @@ Prometheus 每 15 秒抓 `api:8000/metrics`、各 `worker-*:9100` 與 `scheduler
 
 ## 設定檔烘焙進映像
 
-`deploy/prometheus/` 與 `deploy/grafana/` 在建置時放進映像，部署主機不需要專案目錄。儀表板由 `deploy/grafana/build_dashboards.py` 在建置過程中產生，電腦上不用安裝 Python。修改後重建即可：
+`monitoring/prometheus/` 與 `monitoring/grafana/` 在建置時放進映像，部署主機不需要專案目錄。儀表板由 `monitoring/grafana/build_dashboards.py` 在建置過程中產生，電腦上不用安裝 Python。修改後重建即可：
 
 ```bash
 podman compose up -d --build prometheus grafana
@@ -51,7 +51,7 @@ Podman／網站停止 ──► 這台主機的 launchd 監看程式 ──► �
 
 「Telegram 機器人」頁下方會顯示目前的告警、上次檢查與上次發送時間，也能發送測試告警。訊息只含服務、佇列與資料來源名稱，不含個人或財務資料。
 
-### 規則（`deploy/prometheus/rules.yml`）
+### 規則（`monitoring/prometheus/rules.yml`）
 
 預設送「嚴重」與「警告」；選「全部」才會收到「提醒」。
 

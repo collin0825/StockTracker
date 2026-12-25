@@ -1,7 +1,7 @@
 """System alerts → the Telegram of every system administrator who wants them: through the shared alert
 bot once they are connected to it, until then through their own bot (telegram_setup.alert_recipients).
 
-Prometheus decides *what* is wrong (deploy/prometheus/rules.yml); this module only delivers it.
+Prometheus decides *what* is wrong (monitoring/prometheus/rules.yml); this module only delivers it.
 It runs as a thread inside the scheduler and sends directly instead of through the job queue, and it
 keeps the last known recipients in memory, so an alert still goes out when the database, the API or
 the workers are the part that broke. If this whole stack (or the Podman VM) is down, the watchdog in

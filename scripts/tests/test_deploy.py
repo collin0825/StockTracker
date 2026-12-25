@@ -168,7 +168,7 @@ class MoveTest(Case):
         return self.run_once(None,None,'cmd_install',**{'bundle':None,'channel':None,'interval':None,'env_file':None,**kw})
 
     def test_windows_can_read_the_scripts(self):
-        folder=Path(deploy.__file__).resolve().parents[1]/'deploy/windows'
+        folder=Path(deploy.__file__).resolve().parent/'windows'
         self.assertTrue((folder/'setup.ps1').read_bytes().startswith(b'\xef\xbb\xbf'))  # PowerShell 5.1 reads anything else as ANSI
         self.assertNotIn(b'\r',(folder/'setup.sh').read_bytes())
 
