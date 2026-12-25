@@ -429,18 +429,21 @@ if enqueue_job and tx.status=='pending':
 | `api.js` | 呼叫後端的唯一出口，會自動帶上目前的帳本 |
 | `components.jsx` | 共用按鈕、面板、表格、視窗與確認、K 線圖 |
 | `styles.css`、`theme.js` | 全站的顏色與版面、跟隨系統或固定淺色深色 |
-| `wealth-pages.jsx` | 總資產、記帳、待審核、對帳、AI 顧問、記帳設定 |
+| `home-page.jsx` | 總資產總覽：淨值與走勢、待辦、本月收支、台股與持股、最近交易、帳戶 |
+| `ledger-pages.jsx` | 記帳總覽、待審核、對帳、AI 顧問、記帳設定 |
+| `money.jsx` | 金額、帳戶與預算在各頁共用的寫法與長條 |
 | `quick-entry.jsx`、`offline.js` | 數字鍵盤記帳、沒有網路時的暫存與補送 |
 | `receipt.jsx` | 記帳視窗裡的拍照按鈕，以及讀到的內容 |
 | `statement.jsx` | 帳單對帳頁：選檔、輸入密碼、逐行確認 |
 | `spending-charts.jsx` | 消費月曆與分類圓餅圖 |
 | `family-page.jsx`、`split-panel.jsx` | 家庭共享、分帳 |
-| `reminders-page.jsx` | 提醒頁，以及總覽上的「7 天內到期」 |
+| `reminders-page.jsx` | 提醒頁；總覽的待辦也用它的「7 天內到期」 |
 | `research-pages.jsx`、`strategy-pages.jsx`、`reports-page.jsx` | 研究總覽、個股、策略與選股、回測、報告 |
 | `flows-page.jsx` | 籌碼流向頁，以及個股頁的「籌碼」區 |
 | `settings-pages.jsx`、`workflow-events.jsx`、`event-schedules.jsx`、`routing-fields.jsx` | 資料來源、模型、Agent、排程 |
-| `telegram-*.jsx`、`mcp-page.jsx`、`storage-page.jsx`、`backup-panel.jsx` | Telegram、外部 MCP、容量、備份 |
+| `mcp-page.jsx`、`storage-page.jsx`、`backup-panel.jsx` | 外部 MCP、容量、備份 |
 | `account-pages.jsx`、`install-app.jsx` | 登入與使用者管理、安裝到手機 |
+| `telegram-page.jsx`、`telegram-bots-page.jsx`、`telegram-connect.jsx` | 個人的 Telegram 設定、管理員的開通與告警 bot、連接步驟 |
 | `signup-pages.jsx` | 註冊、Tailscale 登入與綁定、刪除帳號、管理員的註冊設定 |
 
 `public/manifest.webmanifest` 決定裝到手機後的名稱、圖示與顏色。`public/sw.js` 只把程式本身存在手機，不存任何帳務回應。
@@ -545,7 +548,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 
 ## 10. API 與外部介面
 
-後端有 212 個路徑、263 個操作，統一放在 `/api/v1`。系統執行時，完整且可試用的清單在 http://127.0.0.1:8008/docs。
+後端有 213 個路徑、264 個操作，統一放在 `/api/v1`。系統執行時，完整且可試用的清單在 http://127.0.0.1:8008/docs。
 
 | 路徑開頭 | 功能 |
 | --- | --- |

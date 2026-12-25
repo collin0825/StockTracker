@@ -172,11 +172,11 @@ def test_whether_the_last_message_was_written_by_a_model(db,people,home,monkeypa
         db.commit()
         for queue in ('monitor',) if late else ('research','monitor'):work(db,queue=queue)
         return jobs
-    jobs=one_start(0);assert sent(db)|{'at':''}=={'at':'','run_id':jobs[0].payload['run_id'],'report_id':by_step(jobs)['report'].result['report_id'],'ai':True,'why':'','rule':'','words':[]}
+    jobs=one_start(0);assert sent(db)|{'at':''}=={'at':'','run_id':jobs[0].payload['run_id'],'report_id':by_step(jobs)['report'].result['report_id'],'expected':True,'ai':True,'why':'','rule':'','words':[]}
     home.says={'report':{'summary':'電子股是今天最強的族群'}};one_start(1);x=sent(db);assert not x['ai'] and x['words']==['最強'] and '最強' in x['why'] and x['rule'].startswith('數字與排名') and x['report_id']
     assert next(f for f in flows(db,'second')['flows'] if f['id']=='event-preopen')['last_sent']['words']==[]
     one_start(2,late=True);assert sent(db)['why']=='寄出的時候「綜合研判」還沒有完成' and not sent(db)['ai'];work(db)
-    db.get(Agent,'A6').enabled=False;db.commit();one_start(3);assert sent(db)['why']=='「綜合研判」的角色已經關閉'
+    db.get(Agent,'A6').enabled=False;db.commit();one_start(3);assert sent(db)['why']=='「綜合研判」的角色已經關閉' and not sent(db)['expected']   # nobody has to look into that
 
 
 # ---------- how far a trial is ----------

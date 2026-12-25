@@ -22,7 +22,7 @@ try{
 
   // ---------- one person with that link ----------
   await nina.page.goto('about:blank');await nina.visit(signup);await nina.sees('建立你的帳號','the link opens the form','.login');check(!nina.page.url().includes('reg_'),'nina: the secret left the address bar');await look(nina,'register')
-  await register(nina,'nina','妮娜');await nina.sees('總資產','is in at once, with an empty ledger of one’s own')
+  await register(nina,'nina','妮娜');await nina.sees(['總資產總覽','還沒有帳戶','新增帳戶'],'is in at once, with an empty ledger of one’s own')
   await nina.open('settings/admin/users');await nina.never('註冊與登入方式','a member and nothing more')
   await nina.open('ledger/family');await nina.fill('main input[placeholder="例如 我們家"]','我們家');await nina.press('建立','main');await nina.sees('1 位成員 · 你是擁有者','made a household')
   await nina.press('邀請','main');await nina.sees('可以用這個連結直接建立一個','the invitation is enough for a new account','dialog');await nina.press('產生連結','dialog');const invitation=await link(nina)

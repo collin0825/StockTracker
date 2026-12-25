@@ -216,6 +216,13 @@ def test_the_flows_of_one_stock(db,exchange):
     upsert_instrument(db,'TAIEX','加權指數','TWSE','index');db.commit();assert web.get('/api/v1/instruments/TWSE:TAIEX/flows').json()['supported'] is False and web.get('/api/v1/instruments/TWSE:9/flows').status_code==422
 
 
+def test_the_last_close_of_the_market(db):
+    web=TestClient(app);index=lambda:web.get('/api/v1/market/index').json();upsert_instrument(db,'TAIEX','加權指數','TWSE','index');db.commit();assert index() is None
+    save_bar(db,'TWSE:TAIEX',DAY-timedelta(days=3),20000,20000,20000,20000,1,'t');db.commit();assert index()=={'date':'2026-12-21','close':20000.0,'change':None}
+    save_bar(db,'TWSE:TAIEX',DAY,20100,20100,20100,20100,1,'t');db.commit();assert index()=={'date':'2026-12-24','close':20100.0,'change':pytest.approx(.005)}
+    save_bar(db,'TWSE:TAIEX',DAY,19900,19900,19900,19900,1,'later');db.commit();assert index()['change']==pytest.approx(-.005)      # a correction
+
+
 def test_the_nightly_plan_includes_the_flows(db,exchange):
     from app.history import plan_history
     prices(db,weekdays(5));result=plan_history(db);db.commit();assert result['flow_jobs']>0 and enqueue(db,'history_plan',{}).kind=='history_plan'

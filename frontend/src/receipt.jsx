@@ -47,7 +47,7 @@ export function usePhoto({ledger,offline,onRead}){
  return {
   stop,
   buttons:phone=>state.busy?<div className="entry-photo reading" role="status"><LoaderCircle size={17} className="spin"/><span>{state.busy}</span><Button type="button" ghost onClick={stop}>取消</Button></div>
-   :<><div className="entry-photo">{phone&&<button type="button" onClick={()=>open(camera)}><Camera size={17}/>拍照</button>}<button type="button" onClick={()=>open(album)}><Images size={17}/>{phone?'從相簿選':'從照片讀取發票或收據'}</button></div>{state.error&&<p className="entry-doubt" role="alert">{state.error}</p>}</>,
+   :<><div className="entry-photo">{phone&&<button type="button" onClick={()=>open(camera)}><Camera size={17}/>拍照</button>}<button type="button" onClick={()=>open(album)}><Images size={17}/>{phone?'選照片':'從照片讀取發票或收據'}</button></div>{state.error&&<p className="entry-doubt" role="alert">{state.error}</p>}</>,
   // At the end of the form, so that they are never the first field of it.
   inputs:<><input ref={camera} type="file" accept="image/*" capture="environment" hidden aria-label="拍照" onChange={chosen}/><input ref={album} type="file" accept="image/*" hidden aria-label="選照片" onChange={chosen}/></>
  }

@@ -43,17 +43,23 @@ export const Again=createContext(()=>{})
 export function Failed({message}){const again=useContext(Again);return message?<div className="failed" role="alert"><TriangleAlert size={20}/><div><strong>讀取失敗</strong><p>{message}</p></div><button type="button" className="button secondary" onClick={again}><RefreshCw size={15}/>重試</button></div>:null}
 export function Empty({title='尚無資料',text,action}){return <div className="empty"><Inbox size={26}/><strong>{title}</strong>{text&&<p>{text}</p>}{action}</div>}
 export function ErrorBox({message}){return message?<div role="alert" className="notice error">{message}</div>:null}
-export function Notice({children}){return <div className="notice">{children}</div>}
+export function Notice({children,warn}){return <div className={'notice'+(warn?' warn':'')}>{children}</div>}
 export function Panel({title,description,action,children,className=''}){return <section className={'panel '+className}>{(title||action)&&<header className="panel-head"><div><h2>{title}</h2>{description&&<p>{description}</p>}</div>{action}</header>}{children}</section>}
 // Red is up and green is down; the arrow says the same without colour.
 export function Move({value,children,none='—'}){return value==null?<span className="muted">{none}</span>:<span className={'nowrap '+(value>0?'rise':value<0?'fall':'')}>{value>0?'▲ ':value<0?'▼ ':''}{children??pct(Math.abs(value))}</span>}
-export function Stat({label,value,detail,hero=false}){return <div className={'stat'+(hero?' hero':'')}><span>{label}</span><strong>{value}</strong>{detail&&<small>{detail}</small>}</div>}
+export function Stat({label,value,detail}){return <div className="stat"><span>{label}</span><strong>{value}</strong>{detail&&<small>{detail}</small>}</div>}
 export function ExternalLink({href,children}){return <a href={safeUrl(href)} target="_blank" rel="noopener noreferrer">{children}<ArrowUpRight size={12}/></a>}
 /** A window; on a phone it comes from below. light: a menu, closed by a tap beside it. */
 export function Modal({title,onClose,children,className='',light=false}){
  const ref=useRef(null)
  useLayoutEffect(()=>{const e=ref.current;e.showModal();return()=>e.close()},[])   // closing it gives the focus back
  return <dialog ref={ref} onCancel={e=>{e.preventDefault();e.stopPropagation();onClose()}} onClick={light?e=>e.target===ref.current&&onClose():undefined} className={'modal '+className}><header><h2>{title}</h2><button className="icon-button" aria-label="關閉" onClick={onClose}><X size={20}/></button></header>{children}</dialog>
+}
+/** The width of a place in pixels, so that text in a drawing keeps its size on every screen: [ref, width]. */
+export function useWidth(){
+ const ref=useRef(null),[width,setWidth]=useState(0)
+ useEffect(()=>{const watch=new ResizeObserver(x=>setWidth(Math.floor(x[0].contentRect.width)));watch.observe(ref.current);return()=>watch.disconnect()},[])
+ return [ref,width]
 }
 const phone=matchMedia('(max-width:720px)')
 /** Whether rows are drawn as cards: on a phone always, elsewhere when the table is wider than its place. */
@@ -66,11 +72,11 @@ function useCards(box,rows){
  return cards
 }
 // Every row becomes a small card instead of a table that scrolls sideways; cards names a layout of its own.
-// rows not there yet: the table says that it is loading, not that it is empty.
+// at: the name of a column, for that layout and for the side the numbers stand on. rows not there yet: the table says that it is loading, not that it is empty.
 export function DataTable(props){return props.rows?<Table {...props}/>:<Loading/>}
 function Table({columns,rows,empty='尚無紀錄',cards=''}){
  const box=useRef(null),narrow=useCards(box,rows)
- return <div className="table-wrap" ref={box}><table className={(narrow?'cards ':'')+cards}><thead><tr>{columns.map((c,i)=><th key={i}>{c.label}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={row.id||i}>{columns.map((c,j)=><td key={j} data-label={c.label||undefined}><div>{c.render?c.render(row):row[c.key]}</div></td>)}</tr>):<tr><td colSpan={columns.length}><div className="table-empty">{empty}</div></td></tr>}</tbody></table></div>
+ return <div className="table-wrap" ref={box}><table className={(narrow?'cards ':'')+cards}><thead><tr>{columns.map((c,i)=><th key={i} className={c.at}>{c.label}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={row.id||i}>{columns.map((c,j)=><td key={j} className={c.at} data-label={c.label||undefined}><div>{c.render?c.render(row):row[c.key]}</div></td>)}</tr>):<tr><td colSpan={columns.length}><div className="table-empty">{empty}</div></td></tr>}</tbody></table></div>
 }
 let put=null
 /** Asks before something is done: `if(!await ask('…',{yes:'刪除',danger:true}))return`. type: what has to be typed first; only: nothing to choose, just to read. */

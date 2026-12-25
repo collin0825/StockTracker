@@ -3,7 +3,7 @@ import hmac
 import json
 from typing import Literal
 from contextlib import asynccontextmanager
-from datetime import datetime,timezone
+from datetime import date,datetime,timedelta,timezone
 from decimal import Decimal,InvalidOperation
 from uuid import uuid4
 from fastapi import FastAPI,Depends,HTTPException,Header,Query,WebSocket,WebSocketDisconnect
@@ -65,6 +65,7 @@ from .modules.reminders.router import router as reminder_router
 from .modules.flows.router import router as flows_router
 from .modules.scan.router import router as scan_router
 from .modules.statements.router import router as statement_router
+from .modules.wealth.queries import last_close
 from .modules.wealth.router import router as wealth_router,market_router as rag_router
 from .modules.prompts.router import router as prompt_router
 from .research_api import router as research_router
@@ -189,6 +190,13 @@ def ready(db=Depends(get_db)):
 def dashboard(user=Depends(current_user),db=Depends(get_db)):
     return json_value({**overview_context(db,user.id),'quality':quality(db),'instruments':db.scalar(select(func.count()).select_from(Instrument).where(Instrument.market!='DEMO')),'bars':db.scalar(select(func.count()).select_from(Bar).where(~Bar.instrument_id.like('DEMO:%'))),'jobs':[job_view(x,user) for x in db.scalars(visible_jobs(user).order_by(Job.created_at.desc()).limit(8))],'events':[public(x) for x in db.scalars(select(Event).order_by(Event.first_seen_at.desc()).limit(6))],# A report embeds one person's watchlist, so everyone sees only their own.
         'reports':[public(x) for x in db.scalars(select(Report).where(owned_by(db,Report,user.id)).order_by(Report.created_at.desc()).limit(2))],'candidates':screener(db,instrument_ids=watch_ids(db,user.id))})
+
+
+@app.get('/api/v1/market/index')
+def market_index(db=Depends(get_db)):
+    """The last close of the TAIEX and its change, for a page that only names the market; the dashboard has the whole chart."""
+    last=last_close(db,'TWSE:TAIEX');before=last and last_close(db,'TWSE:TAIEX',date.fromisoformat(last['date'])-timedelta(days=1))
+    return last and {'date':last['date'],'close':last['close'],'change':last['close']/before['close']-1 if before else None}
 
 
 def visible_jobs(user):

@@ -15,7 +15,8 @@ import {Storage} from './storage-page'
 import {Reports} from './reports-page'
 import {AgentEvents} from './workflow-events'
 import {EventSchedules} from './event-schedules'
-import {WealthOverview,Ledger,Review,Imports,Advisor,LedgerSettings} from './wealth-pages'
+import {Home} from './home-page'
+import {Ledger,Review,Imports,Advisor,LedgerSettings} from './ledger-pages'
 import {Reminders} from './reminders-page'
 import {EntryForm,OfflineStart,Waiting} from './quick-entry'
 import {dropKits,keepOnly,loadNames,send,useWaiting,waiting} from './offline'
@@ -26,7 +27,7 @@ import {Family,JoinDialog,takeInvitation} from './family-page'
 import {takeSignup} from './signup-pages'
 import './styles.css'
 
-const VIEW={home:WealthOverview,ledger:Ledger,'ledger/review':Review,'ledger/imports':Imports,'ledger/family':Family,'ledger/advisor':Advisor,reminders:Reminders,
+const VIEW={home:Home,ledger:Ledger,'ledger/review':Review,'ledger/imports':Imports,'ledger/family':Family,'ledger/advisor':Advisor,reminders:Reminders,
  research:Overview,'research/stock':Research,'research/flows':Flows,'research/strategies':Strategies,'research/screener':StrategyScreener,'research/scorecard':StrategyScorecard,'research/backtests':Backtests,'research/paper':Paper,'research/monitor':Monitor,'research/reports':Reports,
  'ai/flows':AgentEvents,'ai/settings':EventSchedules,'settings/ledger':LedgerSettings,'settings/account':Account,'settings/telegram':Telegram,
  'settings/admin/sources':Sources,'settings/admin/models':Models,'settings/admin/mcp':ExternalMcp,'settings/admin/bots':TelegramBots,'settings/admin/storage':Storage,'settings/admin/users':Users}
@@ -87,11 +88,11 @@ function Workspace({me,onLogout}){
  // The names the form needs, kept for times without a network.
  useEffect(()=>{if(!mayRecord){dropKits().catch(()=>{});return}if(!spaces)return;let on=true;(async()=>{await keepOnly(me,writable.map(l=>l.id));for(const l of writable)if(on)await loadNames(me,l)})().catch(()=>{});return()=>{on=false}},[JSON.stringify(spaces&&writable.map(l=>[l.id,l.name,l.members]))])
 
- const add=mayRecord?()=>setAdding(true):null,props={refresh,act,busy,instruments:instruments||[],selected,setSelected,system,go,me,spaces:shared,enter,add:()=>setAdding(true)}
  const about=page?.ledger,reading=chosen&&!spaces&&!spacesError   // never show one ledger while another was chosen
  // What waits for this person, beside the entries of the menu.
  const {data:review}=useLoad(can('edit_own')&&!reading?'/ledger/review?space='+encodeURIComponent(space.id):null,refresh),{data:due}=useLoad(scope('ledger:read')?'/reminders':null,refresh)
  const todo={ledger:review?.counts?.needs_review||0,reminders:(due?.items||[]).filter(x=>['overdue','soon'].includes(x.state)).length}
+ const add=mayRecord?()=>setAdding(true):null,props={refresh,act,busy,instruments:instruments||[],selected,setSelected,system,due,go,me,spaces:shared,enter,add:()=>setAdding(true)}
  const books={space,spaces:shared,me,enter},frame={sections,current:section?.id,todo,books,me,onLogout,add},View=page&&VIEW[page.id]
  const readOnly=page?.changes&&!can(page.changes)&&(about&&!space.personal&&scope('ledger:write')?`你在「${space.name}」的角色只能查看這一頁，不能新增或修改。`:'你的帳號只能查看這一頁，不能新增或修改。')
  return <Rights.Provider value={can}><Space.Provider value={space}><Route.Provider value={{page,tab:page===named?asked.tab:'',go}}><Again.Provider value={again}><div className="app-shell"><Sidebar {...frame}/><div className="main-shell">

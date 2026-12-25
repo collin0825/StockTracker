@@ -43,18 +43,18 @@ try{
   // ---------- with a network: number pad, one tap for the category ----------
   await phone.press('記一筆','.bottom-nav');check(await phone.page.evaluate(()=>document.activeElement?.ariaLabel==='金額'&&document.activeElement.inputMode==='none'),'phone: the amount is ready, without the system keyboard')
   await type(phone,'120');await click(phone,'外食');await phone.fill('dialog select[aria-label="分類"]',await phone.page.$eval('dialog select[aria-label="分類"]',e=>e.value));await wide(phone,'entry form');await shot(phone,'entry')
-  check(await phone.page.evaluate(()=>{const d=document.querySelector('dialog'),b=[...d.querySelectorAll('button')].find(x=>x.innerText.trim()==='保存').getBoundingClientRect();return b.bottom<=innerHeight&&b.top>=0}),'phone: the save button is in sight')
-  await click(phone,'保存');await phone.done();await phone.open('ledger');await phone.sees(['外食','NT$120'],'recorded with four taps');check((await kept(phone)).entries.length===0,'phone: nothing waits')
+  check(await phone.page.evaluate(()=>{const d=document.querySelector('dialog'),b=[...d.querySelectorAll('button')].find(x=>x.innerText.trim()==='記下這筆').getBoundingClientRect();return b.bottom<=innerHeight&&b.top>=0}),'phone: the save button is in sight')
+  await click(phone,'記下這筆');await phone.done();await phone.open('ledger');await phone.sees(['外食','NT$120'],'recorded with four taps');check((await kept(phone)).entries.length===0,'phone: nothing waits')
 
   // ---------- airplane mode, the app closed halfway ----------
   phone.expected=true;await airplane(phone,true)
   await phone.press('記一筆','.bottom-nav');await phone.fill('dialog .form-grid select',await phone.page.$eval('dialog .form-grid option:last-child',o=>o.value))
-  for(let i=1;i<=10;i++){await type(phone,1000+i);await phone.fill('dialog input','離線 '+i,1);await click(phone,'保存並再記一筆');if(i===1)await phone.sees('已存在這台裝置','says that it was only kept','.entry-saved');await phone.until(async()=>(await kept(phone)).entries.length===i)}
+  for(let i=1;i<=10;i++){await type(phone,1000+i);await phone.fill('dialog input','離線 '+i,1);await click(phone,'再記一筆');if(i===1)await phone.sees('已存在這台裝置','says that it was only kept','.entry-saved');await phone.until(async()=>(await kept(phone)).entries.length===i)}
   await click(phone,'關閉');await phone.sees('10 筆還沒同步','the count stays in sight')
   await phone.page.close()
   phone=await person('phone',360,{base,device:phone.device});phone.expected=true;await phone.page.setOfflineMode(true);await phone.page.goto(base+'/#add').catch(()=>{})
   await phone.page.waitForSelector('dialog .entry-pad');check(true,'phone: opens without a network, straight to the form')
-  for(let i=11;i<=20;i++){await type(phone,1000+i);await phone.fill('dialog input','離線 '+i,1);await click(phone,'保存並再記一筆');await phone.until(async()=>(await kept(phone)).entries.length===i)}
+  for(let i=11;i<=20;i++){await type(phone,1000+i);await phone.fill('dialog input','離線 '+i,1);await click(phone,'再記一筆');await phone.until(async()=>(await kept(phone)).entries.length===i)}
   await click(phone,'關閉');await phone.sees(['小安','20 筆還沒同步'],'all twenty are there','.login-card');await wide(phone,'start without a network');await shot(phone,'offline-start')
   await click(phone,'查看','.login-card');await phone.page.evaluate(()=>[...document.querySelectorAll('.waiting-list li')].find(x=>x.innerText.includes('離線 3')).querySelector('[aria-label="修改"]').click())
   await phone.page.waitForSelector('dialog .entry-amount');await phone.fill('dialog input','2003');await click(phone,'保存');await phone.done();check((await rows()).length===1,'the server has none of them yet')
@@ -64,19 +64,19 @@ try{
   check((await rows()).find(x=>x.amount===1001).account_id,'with the account chosen offline')
 
   // ---------- the server got it, the answer was lost ----------
-  await phone.open('ledger');line='lost';await phone.press('記一筆','.bottom-nav');await type(phone,'501');await phone.fill('dialog input','回覆不見了',1);await click(phone,'保存');await phone.done()
+  await phone.open('ledger');line='lost';await phone.press('記一筆','.bottom-nav');await type(phone,'501');await phone.fill('dialog input','回覆不見了',1);await click(phone,'記下這筆');await phone.done()
   await phone.sees('1 筆還沒同步','keeps what was not confirmed');await click(phone,'查看','main');await phone.sees('送出後沒收到回覆','explains it','dialog');await shot(phone,'waiting-list')
   check(await phone.page.$eval('.waiting-list [aria-label="修改"]',b=>b.disabled),'phone: cannot be changed while that is unclear');await click(phone,'關閉');check(await count(501)===1,'the server has it once')
   line='on';await click(phone,'同步','main');check(await phone.until(async()=>(await kept(phone)).entries.length===0),'phone: confirmed');check(await count(501)===1,'still once after sending again')
 
   // ---------- refused: stays, says why, can be corrected ----------
-  await phone.ledger(home);await airplane(phone,true);await phone.press('記一筆','.bottom-nav');await phone.sees('這本帳的成員都看得到這筆','says who will see it','dialog');await type(phone,'602');await click(phone,'外食');await click(phone,'保存');await phone.done()
+  await phone.ledger(home);await airplane(phone,true);await phone.press('記一筆','.bottom-nav');await phone.sees('這本帳的成員都看得到這筆','says who will see it','dialog');await type(phone,'602');await click(phone,'外食');await click(phone,'記下這筆');await phone.done()
   await bens.api(`/spaces/${home}/members/${ann}`,'DELETE');await airplane(phone,false)
   await phone.sees('其中 1 筆被退回','a refusal is not silent');await click(phone,'查看','main');await phone.sees(['租屋處','你已經不能使用'],'with the reason','dialog');await shot(phone,'refused')
   await click(phone,'修改');await phone.page.waitForSelector('dialog .entry-amount');await click(phone,'外食');await click(phone,'保存');await phone.done();check(await count(602)===1,'recorded in the own ledger instead')
 
   // ---------- two people on one phone ----------
-  line='down';await phone.press('記一筆','.bottom-nav');await type(phone,'703');await phone.fill('dialog input','小安的秘密',1);await click(phone,'保存');await phone.done();await phone.sees('1 筆還沒同步','waits for the server')
+  line='down';await phone.press('記一筆','.bottom-nav');await type(phone,'703');await phone.fill('dialog input','小安的秘密',1);await click(phone,'記下這筆');await phone.done();await phone.sees('1 筆還沒同步','waits for the server')
   await phone.leave();await phone.agree()
   await phone.sees('1 筆交易還沒送出','the login page only says how many','.login-card');check(phone.asked.some(x=>x.includes('還有 1 筆交易沒有送出')),'phone: asked before signing out');await phone.never('秘密','and not what','body')
   check((await kept(phone)).kits.length===0,'phone: no names left after signing out')

@@ -1,6 +1,6 @@
 // Recording by hand: the form behind the + button, what still waits to be sent, and the start screen without a server.
 import React,{useContext,useEffect,useMemo,useRef,useState} from 'react'
-import {CloudUpload,Delete,PencilLine,Plus,Trash2,WifiOff} from 'lucide-react'
+import {Check as CheckIcon,CloudUpload,Delete,PencilLine,Plus,Trash2,WifiOff} from 'lucide-react'
 import {dateTime} from './api'
 import {ask,Button,Check,ErrorBox,Field,Modal,Notice,Space} from './components'
 import {ReceiptFacts,usePhoto} from './receipt'
@@ -76,15 +76,16 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
  }
  const press=k=>{setSaved('');set('amount',k==='back'?form.amount.slice(0,-1):digits(form.amount+k))}
  const pick=(label,key,rows,empty)=><Field label={label}><select value={key==='account_id'?account:form[key]||''} onChange={e=>set(key,e.target.value)}><option value="">{empty}</option>{rows.map(a=><option key={a.id} value={a.id}>{a.name}{a.currency!=='TWD'?` · ${a.currency}`:''}</option>)}</select></Field>
- return <Modal title={entry?'修改還沒送出的交易':'新增交易'} onClose={onClose}><form className="entry" noValidate onSubmit={e=>{e.preventDefault();save(false)}} onFocus={e=>setTyping(e.target!==amount.current&&e.target.matches('input:not([type=checkbox]),textarea'))} onBlur={()=>setTyping(false)}>
+ return <Modal title={entry?'修改還沒送出的交易':'記一筆'} onClose={onClose}><form className="entry" noValidate onSubmit={e=>{e.preventDefault();save(false)}} onFocus={e=>setTyping(e.target!==amount.current&&e.target.matches('input:not([type=checkbox]),textarea'))} onBlur={()=>setTyping(false)}>
   <div className="entry-fields">
-   {ledgers.length>1&&<div className="entry-ledger"><Field label="記到" hint={ledger.id===me.id?'':'這本帳的成員都看得到這筆'}><select aria-label="記到哪本帳" value={ledger.id} onChange={e=>another(e.target.value)}>{ledgers.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field></div>}
-   {form.direction==='expense'&&!entry&&(receipt?<ReceiptFacts receipt={receipt} onRemove={forgetPhoto}/>:photo.buttons(phone))}
+   <div className="entry-top">{ledgers.length>1&&<div className="entry-ledger"><Field label="記到"><select aria-label="記到哪本帳" value={ledger.id} onChange={e=>another(e.target.value)}>{ledgers.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field></div>}
+   {form.direction==='expense'&&!entry&&(receipt?<ReceiptFacts receipt={receipt} onRemove={forgetPhoto}/>:photo.buttons(phone))}</div>
+   {ledger.id!==me.id&&<small className="muted">這本帳的成員都看得到這筆</small>}
    <div className="tabs entry-type" role="group" aria-label="類型">{Object.entries(TYPES).map(([k,l])=><button type="button" key={k} className={form.direction===k?'active':''} aria-pressed={form.direction===k} onClick={()=>{set('direction',k);set('category_id','')}}>{l}</button>)}</div>
    <label className="entry-amount"><span>{currency==='TWD'?'NT$':currency}</span><input ref={amount} aria-label="金額" placeholder="0" autoComplete="off" inputMode={phone?'none':'decimal'} value={form.amount} onChange={e=>{setSaved('');set('amount',digits(e.target.value))}}/></label>
-   <Field label={transfer?'說明':'商家／說明'}><input ref={store} value={form.merchant} maxLength={500} enterKeyHint="done" placeholder={category?`不填就寫「${category.name}」`:transfer?'可以不填':'選了分類就可以不填'} onChange={e=>set('merchant',e.target.value)}/></Field>
    {!transfer&&<div className="entry-categories" role="group" aria-label="常用分類"><small>{unread?'讀不到分類，可以先記，之後再補':'分類（不選就自動判斷）'}</small>{often.map(c=><button type="button" key={c.id} title={c.path} className={form.category_id===c.id?'active':''} aria-pressed={form.category_id===c.id} onClick={()=>set('category_id',form.category_id===c.id?'':c.id)}>{often.some(x=>x!==c&&x.name===c.name)?c.path:c.name}</button>)}
     <select aria-label="分類" value={form.category_id||''} onChange={e=>set('category_id',e.target.value)}><option value="">更多</option>{choices.map(c=><option key={c.id} value={c.id}>{c.path}</option>)}</select></div>}
+   <Field label={transfer?'說明':'商家／說明'}><input ref={store} value={form.merchant} maxLength={500} enterKeyHint="done" placeholder={category?`不填就寫「${category.name}」`:transfer?'可以不填':'選了分類就可以不填'} onChange={e=>set('merchant',e.target.value)}/></Field>
    <div className="form-grid">{pick(transfer?'從哪個帳戶':'帳戶','account_id',accounts,'未指定')}{transfer&&pick('到哪個帳戶','counter_account_id',accounts,'未指定')}{exchange&&<div className="whole"><Field label={`實際收到（${arrives}）`} hint="不填就用當天匯率估算"><input inputMode="decimal" autoComplete="off" value={form.counter_amount||''} onChange={e=>set('counter_amount',digits(e.target.value))}/></Field></div>}
     <div className={'field '+(transfer||form.day==='other'?'whole':'')}><span>時間</span><div className="tabs entry-day" role="group" aria-label="時間">{Object.entries(DAYS).map(([k,l])=><button type="button" key={k} className={form.day===k?'active':''} aria-pressed={form.day===k} onClick={()=>set('day',k)}>{l}</button>)}</div>{form.day==='other'&&<input type="datetime-local" aria-label="交易時間" value={form.at} onChange={e=>set('at',e.target.value)}/>}</div></div>
    {together&&<><Check checked={split.on} onChange={e=>setSplit({...split,on:e.target.checked})}>要分帳（有人先付，大家分攤）</Check>{split.on&&<SplitFields value={split} onChange={x=>{setError('');setSplit(x)}} members={ledger.members} me={me} amount={form.amount} currency={currency}/>}</>}
@@ -92,7 +93,7 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
   </div>
   <div className="entry-foot"><ErrorBox message={error}/>{saved&&!error&&<p className="entry-saved" role="status">{saved}</p>}
    {phone&&!typing&&<div className="entry-pad" role="group" aria-label="數字鍵盤">{['1','2','3','4','5','6','7','8','9','.','0','back'].map(k=><button type="button" key={k} aria-label={k==='back'?'刪除一個數字':k==='.'?'小數點':undefined} onPointerDown={e=>e.preventDefault()} onClick={()=>press(k)}>{k==='back'?<Delete size={20}/>:k}</button>)}</div>}
-   <div className="modal-actions">{!entry&&<Button type="button" secondary disabled={busy} onClick={()=>save(true)}>保存並再記一筆</Button>}<Button type="submit" busy={busy}>保存</Button></div></div>
+   <div className="modal-actions">{!entry&&<Button type="button" secondary disabled={busy} onClick={()=>save(true)}>再記一筆</Button>}<Button type="submit" className="yuzu" busy={busy}>{!entry&&<CheckIcon size={17}/>}{entry?'保存':'記下這筆'}</Button></div></div>
   {!entry&&photo.inputs}
  </form></Modal>
 }

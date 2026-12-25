@@ -3,7 +3,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Download} from 'lucide-react'
 import {fmt,post} from './api'
-import {Heading,TabBar,Badge,Button,DataTable,Empty,ErrorBox,Notice,Panel,useLoad} from './components'
+import {Heading,TabBar,Badge,Button,DataTable,Empty,ErrorBox,Notice,Panel,useLoad,useWidth} from './components'
 import {useTab} from './site'
 
 const WHO=[['total','三大法人'],['foreign','外資'],['trust','投信']],WEEK='日一二三四五六'
@@ -17,12 +17,6 @@ const times=v=>{const n=Math.round(v*10)/10;return sign(n)+fmt(Math.abs(n),1)+' 
 function Amount({value,children}){return <span className={'nowrap '+(value>0?'rise':value<0?'fall':'muted')}>{children??short(value)}</span>}
 const run=n=>Math.abs(n)>1?`連${n>0?'買':'賣'} ${Math.abs(n)} 日`:n>0?'最近一天買超':n<0?'最近一天賣超':'最近一天沒有買賣超'
 
-// The width of an element in pixels, so that text in a drawing keeps its size on every screen.
-function useWidth(){
- const ref=useRef(null),[width,setWidth]=useState(0)
- useEffect(()=>{const watch=new ResizeObserver(x=>setWidth(Math.floor(x[0].contentRect.width)));watch.observe(ref.current);return()=>watch.disconnect()},[])
- return [ref,width]
-}
 
 // ---------- one bubble per industry ----------
 

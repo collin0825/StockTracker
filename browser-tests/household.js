@@ -21,7 +21,7 @@ try{
   // ---------- record and split on the phone ----------
   await mei.press('記一筆','.bottom-nav');await mei.fill('dialog input','301');await mei.fill('dialog input','全聯',1)
   await mei.page.evaluate(()=>[...document.querySelectorAll('dialog label')].find(l=>l.innerText.includes('要分帳')).querySelector('input').click());await mei.press('比例','dialog');await mei.fill('.split-value input','70')
-  await mei.sees('目前合計 120%，要剛好 100%','says when the parts do not add up','dialog');await mei.press('平均','dialog');await mei.press('保存','dialog');await mei.done()
+  await mei.sees('目前合計 120%，要剛好 100%','says when the parts do not add up','dialog');await mei.press('平均','dialog');await mei.press('記下這筆','dialog');await mei.done()
   await mei.sees(['你 先付 · 你分攤 NT$151','可以收回 NT$150'],'paid 301, bears 151')
   await anna.reload();await anna.open('ledger');const home=(await anna.api('/spaces')).find(x=>x.name==='我們家').id,at='?space='+home;await anna.ledger(home)
   await anna.sees(['美美 記','還要付 NT$150','建議這樣還'],'sees who recorded it and what is owed')
@@ -40,12 +40,14 @@ try{
 
   // ---------- one's own purchase, shared ----------
   await mei.ledger();await mei.api('/ledger/transactions','POST',{amount:'400',merchant:'火鍋',occurred_at:new Date().toISOString(),note:'秘密備註'});await mei.reload();await mei.sees('火鍋','own ledger')
-  await mei.pressAt('火鍋','分享到共用帳本');await mei.press('分享','dialog');await mei.done();await mei.sees(['已分享 · 自己分攤 NT$200','本月支出 NT$200'],'only the own part counts')
+  const drinks=(await mei.api('/ledger/categories')).find(c=>c.name==='飲料咖啡').id;await mei.pressAt('火鍋','編輯 火鍋');await mei.page.waitForSelector('dialog select');await mei.fill('dialog select',drinks);await mei.sees('同一個商家的其他交易也改成這個分類','asks whether the others follow','dialog')
+  await mei.page.evaluate(()=>{const e=[...document.querySelectorAll('dialog input')].at(-1);Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'秘密備註，改過');e.dispatchEvent(new Event('input',{bubbles:true}))});await mei.press('保存','dialog');await mei.done();await mei.sees('秘密備註，改過','the note is changed');check((await mei.api('/ledger/transactions')).find(x=>x.merchant_raw==='火鍋').category_id===drinks,'and so is the category')
+  await mei.pressAt('火鍋','分享到共用帳本');await mei.press('分享','dialog');await mei.done();await mei.sees(['已分享 · 自己分攤 NT$200','月支出 NT$200'],'only the own part counts')
   await anna.reload();await anna.open('ledger');await anna.sees(['火鍋','美美 先付'],'sees what was shared');await anna.never('秘密備註','but not the note')
 
   // ---------- reminders: one's own, whatever ledger is open ----------
   await mei.open('reminders');await mei.press('新增提醒','main');await mei.fill('dialog input','房租');await mei.fill('dialog input[type=number]','15000');await mei.fill('dialog select','monthly',1);await mei.press('保存','dialog');await mei.done()
-  await mei.sees(['房租','NT$15,000','今天到期','還沒有連接 Telegram'],'made a reminder');await mei.open('home');await mei.sees(['7 天內到期','房租'],'it is on the overview');await mei.press('已繳','main')
+  await mei.sees(['房租','NT$15,000','今天到期','還沒有連接 Telegram'],'made a reminder');await mei.open('home');await mei.sees(['接下來需要處理','房租 NT$15,000'],'it is on the overview');await mei.press('已繳','main')
   await mei.open('reminders');await mei.sees(['上一期','已繳 NT$15,000'],'paid, and the next month is waiting');await mei.press('復原','main');await mei.agree();await mei.sees('今天到期','taken back')
   await mei.press('新增提醒','main');await mei.fill('dialog input','水費');await mei.fill('dialog input[type=date]','2027-12-31');await mei.fill('dialog select','bimonthly',1);await mei.sees('之後都在雙月到期','says which months');await mei.press('保存','dialog');await mei.done();await mei.sees(['水費','每兩個月的月底（雙月）'],'every two months')
   await anna.ledger();await anna.open('settings/ledger');await anna.press('新增帳戶','main');await anna.fill('dialog input','測試卡');await anna.fill('dialog select','credit_card');await anna.fill('dialog input[type=number]','15',2)

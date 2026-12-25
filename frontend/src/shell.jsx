@@ -66,5 +66,5 @@ export function SectionTabs({section,current,todo}){
 
 /** Says whose ledger this is, for as long as it is not one's own. */
 export function SharedRibbon({space,me,enter}){
- return <div className="ribbon space-bar shared"><span>共用帳本「<strong>{space.name}</strong>」· 你是{ROLE_NAME[space.role]}（{ROLE_HELP[space.role]}）</span><button type="button" className="button secondary small" onClick={()=>enter(me.id)}>切回個人</button></div>
+ return <div className="ribbon space-bar shared"><span>共用帳本「<strong>{space.name}</strong>」· 你是{ROLE_NAME[space.role]}<span className="desktop-only">（{ROLE_HELP[space.role]}）</span></span><button type="button" className="button secondary small" onClick={()=>enter(me.id)}>切回個人</button></div>
 }

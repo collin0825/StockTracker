@@ -44,6 +44,8 @@ export function groupSpending(rows,categories){
  if(rest.length)shown.push({key:'other',name:rest.length===1?rest[0].name:`其他 ${rest.length} 類`,amount:rest.reduce((s,g)=>s+g.amount,0),count:rest.reduce((s,g)=>s+g.count,0),ids:rest.flatMap(g=>g.ids),slot:HUES.length,color:OTHER})
  return shown
 }
+/** The colour a category has among those groups: its own part's, or that of the rest. */
+export function colorIn(groups,categories){const by=Object.fromEntries((categories||[]).map(c=>[c.id,c]));return id=>groups.find(g=>g.key===(by[id]?.parent_id||id))?.color||OTHER}
 const point=(r,a)=>[100+r*Math.sin(a),100-r*Math.cos(a)].map(x=>x.toFixed(2)).join(' ')
 function arc(from,to){const R=92,r=62,pad=(to-from)>.04?1:0,big=to-from>Math.PI?1:0;return `M${point(R,from+pad/R)}A${R} ${R} 0 ${big} 1 ${point(R,to-pad/R)}L${point(r,to-pad/r)}A${r} ${r} 0 ${big} 0 ${point(r,from+pad/r)}Z`}
 export function CategoryDonut({groups,selected,onSelect}){

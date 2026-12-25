@@ -18,7 +18,7 @@ export async function newcomer(boss,who,username,display_name,role,disabled_scop
 export const signIn=(who,username)=>who.api('/auth/login','POST',{username,password:username==='helper'?process.env.INITIAL_ADMIN_PASSWORD:PASSWORD})
 
 /** Fills the ledger of whoever is signed in on this screen. Answers the ids of the accounts. */
-export async function money(who){
+export async function money(who,{shares=true}={}){
   if((await who.api('/ledger/accounts')).length)return
   const account=async body=>(await who.api('/ledger/accounts','POST',body)).id
   const ids={bank:await account({name:'薪轉帳戶',kind:'bank',opening_balance:'268000',opening_date:local(90)}),cash:await account({name:'現金',kind:'cash',opening_balance:'8000',opening_date:local(90)}),card:await account({name:'國泰 CUBE 卡',kind:'credit_card',opening_balance:'0',statement_day:20,due_day:28,remind_due:true}),stock:await account({name:'證券交割戶',kind:'securities',opening_balance:'120000',opening_date:local(90)}),usd:await account({name:'美元帳戶',kind:'bank',currency:'USD',opening_balance:'1500',opening_date:local(90)})}
@@ -26,17 +26,31 @@ export async function money(who){
   for(const [name,budget] of [['餐飲',9000],['居住',20000],['交通',3500],['購物',8000],['娛樂',3000]]){const c=categories.find(x=>x.name===name&&!x.parent_id);if(c)await who.api('/ledger/categories/'+c.id,'PUT',{name:c.name,parent_id:null,kind:c.kind,monthly_budget:budget,description:c.description,sort:c.sort,archived:false,version:c.version})}
   for(const [ago,time,merchant,amount,category,where] of SPENT)await who.api('/ledger/transactions','POST',{amount:String(amount),merchant,direction:'expense',account_id:ids[where],category_id:find(category),occurred_at:ago===0&&at(0,time)>new Date().toISOString()?new Date().toISOString():at(Math.min(ago,DAY),time)})
   await who.api('/ledger/transactions','POST',{amount:'62000',merchant:'公司薪資',direction:'income',account_id:ids.bank,category_id:find('薪資'),occurred_at:at(DAY,'09:00')})
-  for(const [code,quantity,avg_cost] of [['9101',2000,38],['9106',1000,81.5],['9111',3000,104]])await who.api('/wealth/holdings','PUT',{instrument_id:code,quantity,avg_cost})
+  if(shares)for(const [code,quantity,avg_cost] of [['9101',2000,38],['9106',1000,81.5],['9111',3000,104]])await who.api('/wealth/holdings','PUT',{instrument_id:code,quantity,avg_cost})
   for(const [name,days,amount,repeat] of [['中華電信手機費',0,699,'monthly'],['房租',5,18000,'monthly'],['一個很長的名稱，用來確認手機上的提醒不會超出畫面',3,null,'none'],['牌照稅',40,11230,'yearly']])await who.api('/reminders','POST',{name,amount:amount&&String(amount),due_on:local(-days),repeat})
   return ids
 }
-/** A ledger of this person's household, joined by another. */
-export async function household(owner,member){
+/** A ledger of this person's household, joined by another, and by one who only looks on. */
+export async function household(owner,member,guest){
   if((await owner.api('/spaces')).some(x=>x.name==='我們家'))return
   const home=(await owner.api('/spaces','POST',{name:'我們家'})).id,invite=await owner.api(`/spaces/${home}/invites`,'POST',{role:'editor'})
   await member.api('/spaces/invites/accept','POST',{token:invite.token})
   const wallet=(await owner.api('/ledger/accounts?space='+home,'POST',{name:'共同基金',kind:'bank',opening_balance:'50000'})).id,people=(await owner.api('/spaces')).find(x=>x.id===home).members.map(m=>m.user_id)
   for(const [ago,merchant,amount,by] of [[1,'大賣場',2400,0],[3,'瓦斯費',900,1],[6,'火鍋',1800,0]])await owner.api('/ledger/transactions?space='+home,'POST',{amount:String(amount),merchant,direction:'expense',account_id:wallet,occurred_at:at(Math.min(ago,DAY),'19:00'),split:{paid_by:people[by],method:'equal',parts:people.map(user_id=>({user_id}))}})
+  if(guest)await guest.api('/spaces/invites/accept','POST',{token:(await owner.api(`/spaces/${home}/invites`,'POST',{role:'viewer'})).token})
   return home
 }
 export {wait}
+
+/** A year of evenings, which no request can write: put into what the server answers about the wealth of whoever is signed in here.
+    change(answer) may alter more of it, for situations that would take long to live through; no change (null): the server is out of order. */
+export async function past(who,change=()=>{}){
+  who.change=change;if(who.past)return;who.past=true;await who.page.setRequestInterception(true)
+  who.page.on('request',async r=>{
+    if(!r.url().includes('/wealth/overview')||r.url().includes('real=1'))return r.continue()
+    const answer=await who.page.evaluate(async u=>(await fetch(u)).json(),r.url()+'&real=1').catch(()=>null);if(!answer?.series)return r.continue()
+    if(!who.change)return r.respond({status:503,contentType:'application/json',body:'{"detail":"伺服器暫時不能用"}'})
+    const now=answer.series.at(-1),end=Date.parse(now.date);answer.series=Array.from({length:366},(_,i)=>{const left=(365-i)/365,wave=Math.sin(i/9)*.012+Math.sin(i/23)*.02,worth=i===365?now.net_worth:Math.round(now.net_worth*(1-left*.24+wave));return {...now,date:new Date(end-(365-i)*864e5).toISOString().slice(0,10),net_worth:worth,liabilities:Math.round(now.liabilities*(.5+(i%30)/40))}})
+    who.change(answer);r.respond({contentType:'application/json',body:JSON.stringify(answer)}).catch(()=>{})
+  })
+}

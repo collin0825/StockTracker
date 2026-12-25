@@ -7,16 +7,16 @@ import {ask,Heading,Badge,Button,Can,Check,Empty,ErrorBox,Field,Modal,Notice,Pan
 import {CURRENCIES} from './quick-entry'
 
 const REPEATS={none:'不重複',weekly:'每週',monthly:'每月',bimonthly:'每兩個月',yearly:'每年'},DAYS=[0,1,2,3,5,7,14],FROM={text:'傳訊息設定',photo:'傳照片設定'}
-const plain=d=>new Date(d+'T00:00:00'),short=d=>{const x=plain(d);return `${x.getMonth()+1}/${x.getDate()}`},weekday=d=>'週'+'日一二三四五六'[plain(d).getDay()]
+const plain=d=>new Date(d+'T00:00:00');export const short=d=>{const x=plain(d);return `${x.getMonth()+1}/${x.getDate()}`},weekday=d=>'週'+'日一二三四五六'[plain(d).getDay()]
 const today=()=>new Date(Date.now()+8*3600e3).toISOString().slice(0,10)
 const lastOfMonth=d=>{const x=plain(d);x.setDate(x.getDate()+1);return x.getDate()===1}
-const amountText=(v,code)=>v==null?'':(!code||code==='TWD'?'NT$':code+' ')+fmt(v,v%1?2:0)
-const left=n=>n<0?`已過期 ${-n} 天`:n===0?'今天到期':n===1?'明天到期':`還有 ${n} 天`
+export const amountText=(v,code)=>v==null?'':(!code||code==='TWD'?'NT$':code+' ')+fmt(v,v%1?2:0)
+export const left=n=>n<0?`已過期 ${-n} 天`:n===0?'今天到期':n===1?'明天到期':`還有 ${n} 天`
 const before=n=>n?`${n} 天前`:'當天'
 const upcoming=t=>new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})
-const doneWord=x=>x.is_payment?'已繳':'完成'
+export const doneWord=x=>x.is_payment?'已繳':'完成'
 // Reminders belong to the person, whatever ledger this tab is looking at.
-const accountsOf=me=>'/ledger/accounts?space='+encodeURIComponent(me.id)
+export const accountsOf=me=>'/ledger/accounts?space='+encodeURIComponent(me.id)
 
 function ReminderForm({initial,accounts,act,onClose}){
  const [form,setForm]=useState(()=>initial?{...initial,amount:initial.amount??''}:{name:'',account_id:null,amount:'',currency:'TWD',due_on:today(),repeat:'none',remind_at:'09:00',days_before:[3,0],anchor_day:null}),[chosen,choose]=useState(!!initial),[error,setError]=useState(''),[busy,setBusy]=useState(false)
@@ -36,7 +36,7 @@ function ReminderForm({initial,accounts,act,onClose}){
   {months&&form.due_on&&lastOfMonth(form.due_on)&&plain(form.due_on).getDate()<31&&<Check checked={form.anchor_day===31} onChange={e=>set({anchor_day:e.target.checked?31:null})}>{form.repeat==='monthly'?'每個月都是最後一天':'每次都是當月的最後一天'}</Check>}
   <div className="field"><span>哪幾天提醒（可多選）</span><div className="day-choice" role="group" aria-label="哪幾天提醒">{days.map(n=>{const on=form.days_before.includes(n);return <button type="button" key={n} aria-pressed={on} className={on?'active':''} onClick={()=>{choose(true);set({days_before:on?form.days_before.filter(x=>x!==n):[...form.days_before,n]})}}>{before(n)}</button>})}</div></div>
   <Field label="幾點提醒"><input required type="time" value={form.remind_at} onChange={e=>set({remind_at:e.target.value})}/></Field>
-  <div className="modal-actions"><Button type="submit" busy={busy}>保存</Button></div></form></Modal>
+  <div className="modal-actions"><Button type="submit" className="yuzu" busy={busy}>保存</Button></div></form></Modal>
 }
 
 // A bill that is paid may be recorded at once, as a transfer to the card.
@@ -49,7 +49,7 @@ function PaidDialog({item,payers,act,onClose}){
  return <Modal title={`${item.name} 已繳`} onClose={onClose}><form className="form-stack" onSubmit={save}><ErrorBox message={error}/>
   <Field label="從哪個帳戶繳" hint="選了就會記一筆轉到這張卡的轉帳。已經記過，或之後會匯入帳單，就不用選。"><select value={from} onChange={e=>{setError('');setFrom(e.target.value)}}><option value="">不記帳，只標記已繳</option>{payers.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
   <Field label={`金額（${item.currency}）`}><input type="number" inputMode="decimal" step="0.01" min="0.01" value={amount} onChange={e=>{setError('');setAmount(e.target.value)}}/></Field>
-  <div className="modal-actions"><Button type="submit" busy={busy}>標記已繳</Button></div></form></Modal>
+  <div className="modal-actions"><Button type="submit" className="yuzu" busy={busy}>標記已繳</Button></div></form></Modal>
 }
 
 function Items({rows,children}){
@@ -59,16 +59,10 @@ function Items({rows,children}){
 }
 
 /** Marks a period as paid; asks from which account only when that can be recorded. */
-function usePaid(props,accounts){
+export function usePaid(props,accounts){
  const [paying,pay]=useState(null),payers=x=>x.account_id?accounts.filter(a=>['bank','cash'].includes(a.kind)&&!a.shared_by&&!a.archived&&a.currency===x.currency):[]
  const paid=x=>payers(x).length?pay(x):props.act(()=>post(`/reminders/${x.id}/paid`,{due_on:x.due_on}),x.is_payment?'已標記為已繳':'已標記為完成').catch(()=>{})
  return [paid,paying&&<PaidDialog item={paying} payers={payers(paying)} act={props.act} onClose={()=>pay(null)}/>]
-}
-
-/** For the overview: what is due within a week or already late. Nothing to say, nothing shown. */
-export function DueSoon(props){
- const {data}=useLoad('/reminders',props.refresh),rows=(data?.items||[]).filter(x=>['overdue','soon'].includes(x.state)),{data:accounts}=useLoad(rows.length?accountsOf(props.me):null,props.refresh),[paid,dialog]=usePaid(props,accounts||[])
- return rows.length?<Panel title="7 天內到期" description={rows.some(x=>x.state==='overdue')?'包含已經過期的':''} action={<button className="text-button" onClick={()=>props.go('reminders')}>全部提醒</button>}><Items rows={rows}>{x=><div className="row-actions"><Button needs="ledger:write" secondary disabled={props.busy||!accounts} onClick={()=>paid(x)}><CheckIcon size={15}/>{doneWord(x)}</Button></div>}</Items>{dialog}</Panel>:null
 }
 
 export function Reminders(props){
@@ -83,13 +77,13 @@ export function Reminders(props){
    {x.status==='paused'&&<button className="icon-button" aria-label={'繼續 '+x.name} title="繼續" onClick={()=>run(()=>post(`/reminders/${x.id}/status`,{status:'active'}),'已繼續提醒')}><Play size={17}/></button>}
    <button className="icon-button" aria-label={'刪除 '+x.name} title="刪除" onClick={async()=>await ask(`刪除提醒「${x.name}」？已經記的帳不會刪除。`,{yes:'刪除',danger:true})&&run(()=>del('/reminders/'+x.id),'提醒已刪除')}><Trash2 size={17}/></button></div></Can></>}</Items>
  const near=group('overdue','soon'),later=group('later'),paused=group('paused'),done=group('done')
- return <><Heading note="只有你自己看得到，和你在看哪本帳無關。"><Button needs="ledger:write" onClick={()=>edit({})}><Plus size={15}/>新增提醒</Button></Heading><ErrorBox message={error}/>
-  {data?.telegram==='none'&&<Notice>你還沒有連接 Telegram，到期時手機不會收到通知，只會顯示在這裡和總覽。<a href="#settings/telegram">連接 Telegram</a></Notice>}
-  {data?.telegram==='off'&&<Notice>你關閉了 Telegram 的提醒通知，到期時手機不會收到。<a href="#settings/telegram">到「我的 Telegram」打開</a></Notice>}
+ return <><Heading note="只有你自己看得到，和你在看哪本帳無關。"><Button needs="ledger:write" className="yuzu" onClick={()=>edit({})}><Plus size={15}/>新增提醒</Button></Heading><ErrorBox message={error}/>
+  {data?.telegram==='none'&&<Notice warn>你還沒有連接 Telegram，到期時手機不會收到通知，只會顯示在這裡和總覽。<a href="#settings/telegram">連接 Telegram</a></Notice>}
+  {data?.telegram==='off'&&<Notice warn>你關閉了 Telegram 的提醒通知，到期時手機不會收到。<a href="#settings/telegram">到「我的 Telegram」打開</a></Notice>}
   {data&&!items.length&&<Panel><Empty title="還沒有提醒" text="按「新增提醒」，或在信用卡帳戶打開「提醒我繳款」。"/></Panel>}
-  {!!near.length&&<Panel title="已過期與 7 天內">{list(near)}</Panel>}
-  {!!later.length&&<Panel title="之後">{list(later)}</Panel>}
-  {!!paused.length&&<Panel title="已暫停">{list(paused)}</Panel>}
+  {!!near.length&&<Panel title={<>已過期與 7 天內<Badge status="pending">{near.length} 件</Badge></>}>{list(near)}</Panel>}
+  {!!later.length&&<Panel title={<>之後<Badge>{later.length} 件</Badge></>}>{list(later)}</Panel>}
+  {!!paused.length&&<Panel title={<>已暫停<Badge>{paused.length} 件</Badge></>}>{list(paused)}</Panel>}
   {!!done.length&&<details className="advanced"><summary>已結束（{done.length}）</summary><Panel>{list(done)}</Panel></details>}
   {data?.telegram==='ready'&&<Panel title="用 Telegram 設定更快"><ul className="chat-examples padded"><li><code>提醒我每月 5 號繳房租 15000</code></li><li><code>下週五早上九點提醒我繳電話費</code></li><li><BellRing size={14}/> 傳帳單照片並寫「帳單提醒」，會先給你確認</li><li><code>/reminders</code>看全部提醒</li></ul></Panel>}
   {editing&&accounts&&<ReminderForm initial={editing.id?editing:null} accounts={accounts} act={props.act} onClose={()=>edit(null)}/>}{dialog}</>
