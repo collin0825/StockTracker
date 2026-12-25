@@ -43,7 +43,8 @@ Start-ScheduledTask 'Ollama at startup'
 | 20:04 | `git push origin 736883f:refs/heads/dev` | `smoke` 失敗（代碼 125）：GitHub 的機器同時有 podman 和 docker，映像用 docker 建，測試腳本卻用 podman 找。改成可以用 `ENGINE` 指定 |
 | 20:11 | 推送 `842a104` | `smoke` 通過，包含在 x86_64 映像裡讀 PDF；`backend` 失敗 |
 | 20:22 | 推送 `1fecfb6`：後端測試分三份同時跑，並把失敗的測試名稱顯示在檢查結果上 | 找到兩個原因：GitHub 上沒有設加密金鑰、沒有 `age` 工具。都是檢查環境的問題，不是程式錯誤 |
-| 20:28 | 推送 `71bde54` | 見下方 |
+| 20:28 | 推送 `71bde54` | **全部檢查通過**，這是第一次在 x86_64 上全過 |
+| 20:30 | 用 `git cherry-pick -x 492b10e` 帶入「排程結果送到告警 bot」，推送 `860a3e5` | 見下方 |
 
 ### 2. 登入與檢查主機（只讀）
 
@@ -79,7 +80,8 @@ Start-ScheduledTask 'Ollama at startup'
 - 原本想用 `<主要使用者>` 的身分執行，但 Windows 拒絕：沒有那個帳號的密碼，不能替它建立免登入的工作。
 - 關掉 `<主要使用者>` 登入時的自動啟動，避免同時開兩個（和工作管理員「啟動應用程式」裡的開關是同一個）。
 - 結果：開機後沒有人登入，Ollama 自己啟動，並使用顯示卡。
-- **工作的優先權預設是 7（低於一般）**，載入 gemma4 要 48 秒。改成 4（一般）。「Wealth OS」也一起改了，並寫進 `setup.ps1`。
+- 工作的優先權預設是 7（低於一般），改成 4（一般），免得忙的時候排在最後。「Wealth OS」也一起改了，並寫進 `setup.ps1`。
+- 速度：gemma4 載入後每秒約 66～74 字，和改之前的 71～80 差不多。重開機後第一次使用要先載入約 48 秒（從硬碟讀 17 GB），改優先權沒有變快。
 
 要還原：
 
@@ -88,3 +90,24 @@ Unregister-ScheduledTask 'Ollama at startup'
 ```
 
 再到 `<主要使用者>` 的「工作管理員 → 啟動應用程式」把 Ollama 改回「已啟用」。
+
+### 5. 讓手機用 IP 連進來（主機，使用者要求）
+
+網站在 WSL 裡只開給主機自己（`127.0.0.1:8088`）。由 Windows 把 **18088** 轉進去，防火牆只允許家裡的區網與自己的 Tailscale 裝置：
+
+```powershell
+netsh interface portproxy set v4tov4 listenaddress=0.0.0.0 listenport=18088 connectaddress=127.0.0.1 connectport=8088
+New-NetFirewallRule -DisplayName 'Wealth OS (home network and Tailscale)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 18088 -RemoteAddress LocalSubnet,100.64.0.0/10 -Profile Any
+```
+
+- **一開始用 8088 對外，結果完全連不上。** Windows 的轉送佔住 `0.0.0.0:8088` 之後，WSL 就不能提供 `127.0.0.1:8088`，變成自己轉給自己，而且 WSL 的轉送程式會卡住，要 `wsl --shutdown` 再啟動才恢復。所以對外與內部的連接埠一定要不同。
+- 沒有動路由器，也沒有用 Tailscale 的 `serve` 或 `funnel`，網際網路上連不進來。
+- 這是 HTTP，沒有加密。經過 Tailscale 時由 Tailscale 加密；在家裡的 Wi-Fi 則沒有。離線記帳和安裝成 App 需要 HTTPS，用這個網址時不能用。
+- 經過轉送之後，網站看不到真正的來源位址，每個裝置看起來都像主機自己。因此**開著 18088 時，不要開啟「用 Tailscale 登入」**：同一個區網裡的人可以假造身分（見 [登入的條件](auth.md#用-tailscale-登入)）。「同一個來源猜錯 20 次」的限制也會變成大家共用；每個帳號錯 5 次鎖定 15 分鐘則照常。
+
+取消：
+
+```powershell
+netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=18088
+Remove-NetFirewallRule -DisplayName 'Wealth OS (home network and Tailscale)'
+```
