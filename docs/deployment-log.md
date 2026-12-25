@@ -44,7 +44,8 @@ Start-ScheduledTask 'Ollama at startup'
 | 20:11 | 推送 `842a104` | `smoke` 通過，包含在 x86_64 映像裡讀 PDF；`backend` 失敗 |
 | 20:22 | 推送 `1fecfb6`：後端測試分三份同時跑，並把失敗的測試名稱顯示在檢查結果上 | 找到兩個原因：GitHub 上沒有設加密金鑰、沒有 `age` 工具。都是檢查環境的問題，不是程式錯誤 |
 | 20:28 | 推送 `71bde54` | **全部檢查通過**，這是第一次在 x86_64 上全過 |
-| 20:30 | 用 `git cherry-pick -x 492b10e` 帶入「排程結果送到告警 bot」，推送 `860a3e5` | 見下方 |
+| 20:30 | 用 `git cherry-pick -x 492b10e` 帶入「排程結果送到告警 bot」，推送 `860a3e5` | **全部通過**。接著直接推到 `main`，檢查通過後發佈 `:latest`，五個映像都有 amd64 和 arm64 |
+| 21:05 | 推送 `33e092b`（修正映像的資料夾權限，見步驟 7） | 全部通過。**沒有進 `main`**：21:00 起，進 `main` 要先開 PR、由使用者同意 |
 
 ### 2. 登入與檢查主機（只讀）
 
@@ -134,3 +135,72 @@ Remove-NetFirewallRule -DisplayName 'Wealth OS (home network and Tailscale)'
    沒有人登入，兩個開機工作都在執行；從 Tailscale 的位址開 18088 也有回應（在主機上測的，不是從手機）。
 
 原本想在主機上自己建置試用版，但主機用無線網卡，下載 Python 套件太慢，改用 GitHub 發佈的映像。
+
+### 7. 正式搬家，第一次失敗
+
+20:59:49 停掉 Mac 的服務並打包，資料也傳到主機了，但第一次部署停在：
+
+```
+docker run 失敗：cat: /app/release/compose.yaml: Permission denied
+```
+
+- **原因**：建置映像時自動產生的資料夾 `/app/release` 少了「進入」權限，只有 root 進得去。之前沒有發現，是因為這是第一次用正式的安裝程式在新主機上安裝。
+- **處理**：主機上沒有任何東西啟動過。21:04:04 Mac 恢復，網站中斷約 4 分鐘，資料沒有變動。
+- **修正**：`deploy.py` 改用 root 讀這個檔案（`28c395b`），所以已經發佈的版本也能安裝；映像的權限也修好，並在 GitHub 加一項檢查（`33e092b`）。後者還沒有進 `main`。
+- 另外 `export.sh` 最後一行訊息會出錯，並以失敗結束（變數後面緊接全形括號）。那時檔案都已經打包好，不影響內容；已修正（`ed14886`）。
+
+主機的無線網路每條連線只有約 150 KB/s，98 MB 的映像檔要下載很久。改成分 24 段同時下載、核對雜湊，再交給 Docker，34 秒完成：
+
+```bash
+ctr -n moby content ingest --expected-digest sha256:<雜湊> --expected-size <大小> layer < <檔案>
+```
+
+### 8. 正式搬家，第二次完成
+
+| 時間 | 在哪裡 | 指令 | 結果 |
+| --- | --- | --- | --- |
+| 21:08:07 | Mac | `sh scripts/export.sh ~/wealth-os-move` | 停止 12 個服務，打包 67 張表、1,202,202 筆 |
+| 21:09:24 | Mac | `scp ~/wealth-os-move/* <主機>:wealth-os-move/` | 六個檔案的 SHA-256 都相同。主機的資料夾先用 `icacls` 限制成只有 `<部署帳號>` 和系統能讀 |
+| 21:09:44 | 主機 | `powershell -ExecutionPolicy Bypass -File setup.ps1` | 成功 |
+| 21:11:17 | 主機 | 由上一步自動執行 | 匯入 1,202,202 筆，逐表與 Mac 相同 |
+| 21:11:33 | 主機 | 由上一步自動執行 | 版本 `sha-860a3e5` 上線。**網站中斷約 3 分半** |
+| 21:13 | Mac | `podman stop twstock-research-postgres-1` | Mac 上全部停止，資料保留 |
+
+### 9. 驗收
+
+| 項目 | 結果 |
+| --- | --- |
+| 12 個服務 | 全部執行中，紀錄裡沒有錯誤 |
+| 資料庫 | 逐表筆數相同，結構版本 `a7c3e9d1f582` |
+| 從 Mac 經過區網開 `http://<主機>:18088` | 正常，0.03 秒；沒登入時讀不到資料 |
+| 排程 | 已啟用；下一次是 12/28（一）05:05 盤前、17:50 盤後，台北時間 |
+| Telegram | 兩個 bot 都連上，沒有衝突；「排程結果」是「全部」 |
+| 測試告警 | 已送出一則 |
+| 模型 | 「地端 Gemma4 26B」的輸入上限由 18000 改為 24000 |
+| 盤前研究試跑（不寄送） | 四個步驟全部通過，「綜合研判」用主機的模型花了 66 秒 |
+| 自動更新的計時器 | 每 5 分鐘執行，結果正常 |
+
+`.env` 的 `APP_TOKEN` 是空的，所以程式不能用 API 登入。排程、bot 與試跑改在 API 容器裡用程式本身的功能檢查，沒有為了測試另外建立帳號或金鑰。
+
+**還沒有驗證**：真的手機（家裡 Wi-Fi 與 Tailscale）、真的排程執行與「排程結果」通知、由計時器更新到新版本。
+
+## 退回 Mac
+
+搬家之後在主機新增的資料**不會**回到 Mac。先停主機，再啟動 Mac；兩邊不能同時執行。
+
+1. 主機（系統管理員 PowerShell）：
+
+   ```powershell
+   Disable-ScheduledTask 'Wealth OS'
+   Stop-ScheduledTask 'Wealth OS'
+   wsl --terminate wealth-os
+   ```
+
+2. Mac：
+
+   ```bash
+   xargs podman start < ~/.wealth-os/services-before-move.txt
+   python3 ~/.wealth-os/deploy.py install --channel none   # 恢復主機監看
+   ```
+
+第一次搬家失敗時用第 2 步的第一行恢復過 Mac。第 1 步還沒有實際執行過。
