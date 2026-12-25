@@ -39,7 +39,7 @@ STEPS=(
     Step('tw','台股資料','download','A1','下載台股的收盤行情、加權指數、三大法人、營收、公告與交易日曆，並安排補上缺少的歷史股價。','證交所、櫃買中心等官方網站，以流程勾選的來源為準','收盤價、法人買賣超、公司資料與公告'),
     Step('us',names('global'),'download','A2','下載美股收盤、美國公債利率、美元兌台幣匯率與油價。','Alpha Vantage、FRED、SEC，需要各自的免費金鑰','美股日線與總經序列'),
     Step('news','新聞','download','A3','下載財經、科技與國際新聞，並去掉重複的。公司公告由「台股資料」下載。','流程勾選的 RSS 與網站','新聞標題、摘要與連結'),
-    Step('digest','事件整理','ai','A3','請模型把下載的新聞整理成兩三件最可能影響台股的事。模型不可用或沒有通過檢查時，報告改列新聞標題。',names('news')+'：最近收到的 20 則標題與摘要','新聞重點，交給綜合研判，也放進每個人的報告',prompt='digest',heading='新聞重點',intro='AI 依已收集的新聞整理，原文見下一段。'),
+    Step('digest','事件整理','ai','A3','請模型把下載的新聞整理成兩三件最可能影響台股的事。模型不可用或沒有通過檢查時，報告改列新聞標題。',names('news')+'：7 天內的 20 則標題與摘要，上一個交易日收盤之後的優先','新聞重點，交給綜合研判，也放進每個人的報告',prompt='digest',heading='新聞重點',intro='AI 依已收集的新聞整理，原文見下一段。'),
     Step('quality','資料檢查','program','A4','檢查行情是不是最新的交易日、有沒有缺漏，以及今年的交易日曆在不在。','已存入的行情與日曆','缺漏清單，寫在報告的「資料來源與完整性」'),
     Step('screen','選股與成績單','program','A5','用每個啟用的策略選股，更新過去訊號的成績，並結算模擬帳戶。','日線、法人與營收','策略候選股、策略成績、模擬成交'),
     Step('report','綜合研判','ai','A6','程式先寫好整份報告的數字與表格，再請模型寫「AI 綜合研判」。沒有通過檢查時改用規則版，報告照常完成。',names('market','industries','flows','global','news','watchlist','candidates')+'，以及前面步驟的結果','一份研究報告',prompt='report',heading='AI 綜合研判'),
@@ -97,7 +97,7 @@ class Handed(NamedTuple):
     def user_id(self):return next((x.user_id for x in self.results if x.user_id),None)   # rests on somebody's own data
 
     def question(self,items,**more):
-        """What a model reads: the results first, then the originals behind them, then everything else (llm.less)."""
+        """What a model reads: the results first, then the originals behind them, then everything else (evidence.less)."""
         behind={}
         for row in self.results:
             if row.model:behind|={x['id']:x for x in row.evidence}   # what the program found is among the rest anyway

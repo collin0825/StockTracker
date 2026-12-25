@@ -50,10 +50,8 @@ def latest_results(db,flow,user_id):
 
 
 def digest(db,flow,sample,user_id,ask):
-    from ...workflows import recent_news
-    items=recent_news(db,now())
-    if not items:raise ValueError('目前沒有收到任何新聞，沒有東西可以整理')
-    return Case({'items':items},show=as_text)
+    from ..compose.questions import about_digest
+    one=about_digest(db,now(),'事件整理',chosen(db,'digest',flow));return Case(one.evidence,one.output,as_text)
 
 
 def report(db,flow,sample,user_id,ask):
@@ -188,7 +186,7 @@ def side(case,entry,provider,prompt,think,stop):
         result,_=tries(entry.agent,case.evidence,provider_id=provider.id,local_only=True,output_model=case.output,system_prompt=case.dress(prompt),think=think,tokens=tokens(think) if think is not None else 0,trace=seen,stop=stop);case.check(result);status,why='passed',''
     except ValueError as exc:
         why=getattr(exc,'why',str(exc));status='blocked' if seen.get('status') not in NOT_REACHED|{None} else 'unreachable'
-    return {'version':prompt.ref['version'],'scope':prompt.ref['scope'],'status':status,'why':why,'rule':RULES.get(seen.get('status'),''),'words':seen.get('words',[]),'text':readable(seen.get('text',''),case.show),'seconds':seen.get('seconds',0),'omitted':seen.get('omitted',0),'given':seen.get('given',0)}
+    return {'version':prompt.ref['version'],'scope':prompt.ref['scope'],'status':status,'why':why,'rule':RULES.get(seen.get('status'),''),'words':seen.get('words',[]),'text':readable(seen.get('text',''),case.show),'seconds':seen.get('seconds',0),'omitted':seen.get('omitted',0),'left_out':seen.get('left_out',{}),'given':seen.get('given',0)}
 
 
 def outcome(entry,text,one,user_id,job_id,**more):

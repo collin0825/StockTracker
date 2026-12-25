@@ -15,12 +15,11 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from ...core import rls
 from ...db import now
-from ...flow_steps import BY_ID,Handed,before,quality_result,rests_on,screen_result,thinking,tokens
+from ...flow_steps import BY_ID,Handed,before,quality_result,screen_result,thinking,tokens
 from ...llm import RULES,TRIAL_CALLS
 from ...llm_routing import tries
 from ...models import Agent,Job,Provider,StepResult
-from ...schemas import ResearchOutput
-from ...step_output import from_research,readable
+from ...step_output import readable
 from ..prompts.catalogue import entry as entry_of
 from ..prompts.models import PromptVersion
 from ..prompts.progress import STOPPED,going_on,told,watch
@@ -29,7 +28,7 @@ from ..prompts.trial import NOT_REACHED,QUEUE,at_home,calls_left,in_the_way,outc
 from . import checks
 from . import layout as L
 from .models import FlowVersion,ResearchRole
-from .questions import Question,about_role,about_summary,snapshot
+from .questions import NothingNew,about_digest,about_role,about_summary,snapshot
 
 KIND='flow_trial'
 FRESH=timedelta(days=2)
@@ -99,12 +98,9 @@ def _prompt(db,step,flow):
 
 def _question(db,flow,step,layout,prompt,rows,lost,shape,cutoff,user_id):
     """The same as in a real run (workflows.py, run.py), about what is known right now."""
-    from ...workflows import gather,recent_news
+    from ...workflows import gather
     above=[x for x in before(shape,step.id)];handed=Handed([rows[x['id']] for x in above if x['id'] in rows],[{'role':x['name'],'why':lost[x['id']]} for x in above if x['id'] in lost])
-    if step.id=='digest':
-        items=recent_news(db,cutoff)
-        if not items:raise ValueError('目前沒有收到任何新聞，沒有東西可以整理')
-        return Question({'items':[{**x,'type':'news'} for x in items]},ResearchOutput,prompt,lambda out:from_research(step.name,out)),handed
+    if step.id=='digest':return about_digest(db,cutoff,step.name,prompt),handed
     if step.id=='report':return about_summary(gather(db,cutoff,user_id),user_id,handed,prompt,True),handed
     return about_role(db,cutoff,user_id,snapshot(db.get(ResearchRole,step.id),step.name,layout),handed,prompt),handed
 
@@ -117,7 +113,7 @@ def ask(step,question,provider,think,stop):
     except ValueError as exc:
         result=out=None;why=getattr(exc,'why',str(exc));done=getattr(exc,'done',[]);status='blocked' if seen.get('status') not in NOT_REACHED|{None} else 'unreachable'
     return {'status':status,'why':why,'output':result,'answer':out,'evidence':question.behind(result) if result else [],'text':'' if result else readable(seen.get('text','')),'rule':'' if result else RULES.get(seen.get('status'),''),'words':[] if result else seen.get('words',[]),'seconds':round(monotonic()-began,1),'model':provider.model,'think':think,'again':len(done)>1,
-        'given':seen.get('given',0),'omitted':seen.get('omitted',0),'shortened':seen.get('shortened',0),'version':question.prompt.ref['version']}
+        'given':seen.get('given',0),'omitted':seen.get('omitted',0),'left_out':seen.get('left_out',{}),'shortened':seen.get('shortened',0),'version':question.prompt.ref['version']}
 
 
 def run(db,job):
@@ -140,11 +136,12 @@ def run(db,job):
         if draft:tried[step.id]=(draft.id,draft.text)
         try:
             with rls.only(db,user_id):question,handed=_question(db,flow,step,layout,prompt,rows,lost,shape,cutoff,user_id)
+        except NothingNew as exc:one={'status':'passed','why':str(exc),'output':exc.output,'evidence':[],'seconds':0};handed=Handed()
         except ValueError as exc:one={'status':'blocked','why':getattr(exc,'why',str(exc)),'output':None,'seconds':0};handed=Handed()
         else:one=ask(step,question,provider,thinking(route,step),stop)
         if stop():return finished(db,job,{**out,**STOPPED},tried)
         out['steps'].append({**base,**one,'draft':draft.id if draft else None,'read':[x.name for x in handed.results],'absent':[x['role'] for x in handed.absent]})
-        if one['output']:rows[step.id]=_row(step.id,step.name,one['output'],one['evidence'],provider.model,question.user_id)
+        if one['output']:rows[step.id]=_row(step.id,step.name,one['output'],one['evidence'],one.get('model',''),question.user_id if one.get('model') else None)
         else:lost[step.id]=one['why']
     return finished(db,job,{**out,'status':'done'},tried)
 

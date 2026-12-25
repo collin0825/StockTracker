@@ -225,7 +225,13 @@ if enqueue_job and tx.status=='pending':
 
 **角色可以讀什麼**：只有 `modules/compose/data.py` 列出的八種資料，程式先查好再交給模型。沒有記帳、淨資產和持股，角色也沒有任何工具，不能執行程式、連網或下單。
 
-大盤指數和法人總額如果不是最新交易日的，**不會交給模型**，並在報告的「待補資料」說明；報告的表格仍會顯示，並標明日期。
+舊資料不會被當成現在的事：
+
+- **大盤指數和法人總額**如果不是最新交易日的，不會交給模型，並在報告的「待補資料」說明；報告的表格仍會顯示，並標明日期。
+- **新聞與公告**只用 7 天內的，以新聞本身的發布時間為準，來源沒有寫時間才用收到的時間。上一個交易日收盤（13:30）之後的排在最前面，各來源輪流，最多 20 則，每則都帶時間。
+- 模型會知道這份報告的日期。7 天內沒有新聞時不呼叫模型，步驟的結果直接寫「沒有新的新聞」。停機後補跑也用同一條規則。
+
+「待補資料」由程式去掉重複的項目，包括前面步驟已經寫過的。
 
 寄送先寫進 `notification_outbox` 再送。送出後沒有收到 Telegram 確認時標成 `unknown`，**不會自動重送**，避免同一份報告寄兩次。
 
@@ -238,7 +244,7 @@ if enqueue_job and tx.status=='pending':
 所有模型呼叫都經過 `llm.py` 的 `analyze()`，順序固定：
 
 1. 檢查全域開關、角色開關、模型是否啟用。指定只用地端時，雲端模型一律拒絕。
-2. 組合 prompt、證據和輸出格式。證據換成 `e1`、`e2` 這種短編號，回來後再換回原本的編號。超過輸入上限時，從最後面的證據開始拿掉，並記下拿掉幾筆。
+2. 組合 prompt、證據和輸出格式。證據換成 `e1`、`e2` 這種短編號，回來後再換回原本的編號。超過輸入上限時，每一類證據先保留最低數量，再依重要性補滿（`evidence.py`），並記下哪一類省略幾筆。
 3. `reserve()` 檢查次數與預算，先預留費用再呼叫。
 4. 依供應商的格式送出（Ollama、Gemini、OpenAI、Claude）。
 5. 檢查結果：有沒有寫完、格式對不對、引用的證據是否真的存在；研究流程另外檢查文字裡有沒有自己寫數字或「最高、最低」之類的排名。
@@ -405,7 +411,7 @@ if enqueue_job and tx.status=='pending':
 | 回測 | `engine.py`（收盤出訊號、隔天開盤成交，含手續費與滑價） |
 | 報告 | `workflows.py`（產生報告、發送、處理各種工作）、`report_charts.py`（圖片）、`strategy_reports.py`、`research_context.py`（自選股與產業對照） |
 | 排程與工作 | `scheduler.py`、`agent_schedule.py`（把一次執行拆成工作單）、`flow_steps.py`（內建的步驟、把結果交給下一步）、`step_output.py`（共同的 JSON 格式）、`research_runs.py` 與 `research_api.py`（流程總覽與執行紀錄，以及它的 API）、`worker.py`、`batch.py` |
-| AI | `llm.py`（四種供應商的呼叫）、`llm_routing.py`（雲端或本機、失敗換誰）、`model_catalog.py`（讀模型清單）、`runtime.py`（總開關） |
+| AI | `llm.py`（四種供應商的呼叫）、`evidence.py`（證據放不下時留哪些）、`llm_routing.py`（雲端或本機、失敗換誰）、`model_catalog.py`（讀模型清單）、`runtime.py`（總開關） |
 | MCP | `mcp_server.py`（把唯讀查詢開放給 Claude 等工具，見第 10 節） |
 | Telegram | `telegram.py`（發送）、`telegram_listener.py`（接收）、`telegram_chat.py`（記帳與查詢指令）、`telegram_setup.py`（一人一個 bot 的開通）、`telegram_api.py`（設定頁） |
 | 基礎 | `main.py`、`config.py`（讀 `.env`）、`db.py`（資料庫連線）、`models.py`（股票資料表）、`schemas.py`（檢查輸入格式）、`credentials.py`（金鑰加密） |

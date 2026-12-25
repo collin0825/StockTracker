@@ -31,17 +31,18 @@ def failure(exc,said):
 
 def tries(agent_id,evidence,until=None,think=None,tokens=0,said=False,**options):
     """Ask once, and once more without thinking when a step that may think did so until nothing fitted any more. No other
-    failure is worth a second try: the same question gets the same answer. Returns (result, what was tried)."""
+    failure is worth a second try: the same question gets the same answer. Returns (result, what was tried), with how much of the
+    evidence each try was given and what had to stay out."""
     done=[]
     while True:
-        rest=left(until)
+        rest=left(until);read={}
         if rest is not None and rest<5:raise Failed('時間不夠，沒有再問模型',done)
         try:
-            result=analyze(agent_id,evidence,think=think,tokens=tokens,**({'seconds':rest} if rest is not None else {}),**({'again':True} if done else {}),**options)
-            return result,done+[{'think':think,'status':'ok','why':''}]
+            result=analyze(agent_id,evidence,think=think,tokens=tokens,read=read,**({'seconds':rest} if rest is not None else {}),**({'again':True} if done else {}),**options)
+            return result,done+[{'think':think,'status':'ok','why':'',**read}]
         except ModelFailed as exc:
             late=exc.status=='timeout' and rest is not None and exc.seconds>=rest-2
-            done=done+[{'think':think,**failure(exc,said),**({'status':'late','why':'時間到了還沒有寫完，先用已經完成的結果'} if late else {})}];rest=left(until)
+            done=done+[{'think':think,**read,**failure(exc,said),**({'status':'late','why':'時間到了還沒有寫完，先用已經完成的結果'} if late else {})}];rest=left(until)
             if exc.status!='truncated' or not think or rest is not None and rest<AGAIN:raise Failed(done[-1]['why'],done) from None
             think=False
         except ValueError as exc:   # refused before anything was asked: a limit

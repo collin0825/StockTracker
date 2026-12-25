@@ -19,8 +19,7 @@ from .runtime import llm_flags
 from .telegram import configuration as telegram_configuration,ready as telegram_ready
 from .core.auth import system_owner
 from .modules.prompts.service import at_start
-from .flow_steps import BY_ID,Handed,handed_over,keep,quality_result,rests_on,screen_result,thinking,tokens
-from .step_output import from_research
+from .flow_steps import BY_ID,Handed,handed_over,keep,quality_result,screen_result,thinking,tokens
 
 
 def enqueue(db,kind,payload=None,queue=None,dedup_key=None,priority=50,deadline=None):
@@ -71,16 +70,9 @@ def owned_by(db,model,user_id):
     return model.user_id==user_id if not owner or owner.id!=user_id else (model.user_id==user_id)|model.user_id.is_(None)
 
 
-def recent_news(db,cutoff):
-    """What the model is given to sum up: the latest news known at that time."""
-    events=db.scalars(select(Event).where(Event.first_seen_at<=cutoff,(Event.published_at<=cutoff)|Event.published_at.is_(None)).order_by(Event.first_seen_at.desc()).limit(20))
-    from .modules.compose.data import brief
-    return [{'id':x.id,'title':x.title,'summary':brief(x,300),'source':x.source,'url':x.url} for x in events]
-
-
 def findings(db,row):
     """What an earlier step found, as a section of a report."""
-    step=BY_ID.get(row.step);lines=['','【'+(step.heading if step and step.heading else row.name)+'】',*([step.intro] if step and step.intro else []),row.output['summary']]
+    step=BY_ID.get(row.step);lines=['','【'+(step.heading if step and step.heading else row.name)+'】',*([step.intro] if step and step.intro and row.model else []),row.output['summary']]
     quoted=[i for x in row.output['findings'] for i in x['evidence_ids']];titles=dict(db.execute(select(Event.id,Event.title).where(Event.id.in_(quoted))).all()) if quoted else {}
     for x in row.output['findings']:lines+=['▸ '+x['topic']+'：'+x['text']]+['  • 依據：'+titles[i] for i in x['evidence_ids'] if i in titles]
     return lines
@@ -99,7 +91,8 @@ def gather(db,cutoff,user_id,handed=()):
     steps before it, of which some have a place of their own in a report."""
     from .research_context import ordered_watchlist,industry_map,industry
     from .sector_analysis import market_industries
-    from .modules.compose.data import whole_market
+    from .modules.compose.data import NO_NEWS,news,occasion,whole_market
+    from .evidence import in_turn
     health=quality(db,cutoff);items=[]
     watched=ordered_watchlist(db,user_id) if user_id else [];industries=industry_map(db,cutoff);groups={};snapshots=[];watch_series=[]
     analysis=market_industries(db,cutoff)
@@ -160,10 +153,10 @@ def gather(db,cutoff,user_id,handed=()):
     if not watched:lines.append('尚未加入自選股；上方整體產業分析仍照常產生。加入後自動安排三年歷史。')
     for row in handed:
         if row.step in BY_ID and BY_ID[row.step].heading and row.status=='ok':lines+=findings(db,row)
+    latest=news(db,cutoff,12,200);items+=latest;old|={} if latest else {'news':[NO_NEWS]}
     lines+=['','【產業與全球消息】'];event_groups={}
     for event in analysis['events']:
         category=event['industries'][0];event_groups.setdefault(category,[]).append(event)
-        if len([x for x in items if x.get('type')=='news'])<12:items.append({**event,'type':'news'})
     for category,entries in event_groups.items():
         lines.append('▸ '+category)
         for event in entries[:3]:lines+=['  • '+event['title'],event['url']]
@@ -178,19 +171,19 @@ def gather(db,cutoff,user_id,handed=()):
     from .strategy_reports import report_section
     strategy_lines,strategy_analysis,strategy_chart=report_section(db,cutoff,user_id)
     lines+=strategy_lines
-    for group in strategy_analysis['strategies']:
-        for candidate in group['rows']:
-            items.append({'id':'candidate:'+group['strategy_id']+':'+candidate['instrument']['id'],'type':'strategy_candidate','content':{'strategy':group['name'],'instrument':candidate['instrument'],'industry':candidate['industry'],'score':candidate['score'],'reasons':candidate['reasons'],'missing':candidate['missing']}})
-    return SimpleNamespace(lines=lines,items=items,old=old,health=health,index=index,sectors=sectors,analysis=analysis,sources=sources,snapshots=snapshots,groups=groups,watch_series=watch_series,strategy_analysis=strategy_analysis,strategy_chart=strategy_chart)
+    # The best of every strategy before the second best of any, as not all of them may fit into a model.
+    for group,candidate in in_turn([[(group,x) for x in group['rows']] for group in strategy_analysis['strategies']]):
+        items.append({'id':'candidate:'+group['strategy_id']+':'+candidate['instrument']['id'],'type':'strategy_candidate','content':{'strategy':group['name'],'instrument':candidate['instrument'],'industry':candidate['industry'],'score':candidate['score'],'reasons':candidate['reasons'],'missing':candidate['missing']}})
+    return SimpleNamespace(lines=lines,items=items,old=old,occasion=occasion(db,cutoff),health=health,index=index,sectors=sectors,analysis=analysis,sources=sources,snapshots=snapshots,groups=groups,watch_series=watch_series,strategy_analysis=strategy_analysis,strategy_chart=strategy_chart)
 
 
 def opinions(handed):
     """One line on what each role thinks, one on where they differ, and one on who is missing."""
     from .step_output import NONE
-    asked=[x for x in handed.results if x.model and x.step not in BY_ID];views={}
+    asked=[x for x in handed.results if x.step not in BY_ID];views={}
     for x in asked:
         if x.output['stance'] not in (NONE,'中立'):views.setdefault(x.output['stance'],[]).append(x.name)
-    out=['各角色看法：'+'｜'.join(x.name+(' '+x.output['stance'] if x.output['stance']!=NONE else ' 已完成') for x in asked)] if asked else []
+    out=['各角色看法：'+'｜'.join(x.name+(' '+x.output['stance'] if x.output['stance']!=NONE else ' 已完成' if x.model else ' '+x.output['summary'].rstrip('。')) for x in asked)] if asked else []
     if len(views)>1:out.append('意見不同：'+'；'.join(k+'—'+'、'.join(v) for k,v in views.items()))
     return out+(['缺少的結果：'+'；'.join(x['role']+'（'+x['why']+'）' for x in handed.absent)] if handed.absent else [])
 
@@ -446,13 +439,17 @@ def handle_job(db,job):
     if job.kind=='monitor_quote':return monitor_quote(db,p)
     if job.kind=='event_digest':
         cutoff=datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else now()
-        items=recent_news(db,cutoff);why='這個角色的 AI 沒有開啟';attempts=[];result=prompt=None;started=monotonic()
+        from .modules.compose.data import news
+        from .modules.compose.questions import NothingNew,about_digest
+        items=news(db,cutoff);why='這個角色的 AI 沒有開啟';attempts=[];result=prompt=None;started=monotonic();name=BY_ID['digest'].name
         summary={'mode':'rules','input_cutoff':cutoff.isoformat(),'items':items,'note':'來源摘要；未執行 LLM'}
         agent=db.get(Agent,'A3')
+        if not items:
+            none=NothingNew(name);keep(db,p,'ok',none.output,seconds=monotonic()-started,job_id=job.id);save_fact(db,'A3','global_event_digest',{**summary,'note':str(none)});return {'mode':'none','events':0,'note':str(none)}
         if (llm_flags(db)['enabled'] or p.get('local_only') or p.get('route')) and agent and agent.llm_enabled:
-            prompt=at_start(db,'digest',p);think=thinking(p.get('route'),BY_ID['digest'])
+            prompt=at_start(db,'digest',p);think=thinking(p.get('route'),BY_ID['digest']);question=about_digest(db,cutoff,name,prompt)
             try:
-                result,attempts=analyze_routed('A3',{'items':items},route=p.get('route'),provider_id=p.get('provider_id'),local_only=p.get('local_only',False),system_prompt=prompt,until=p.get('finish_by'),think=think,tokens=tokens(think),said=True)
+                result,attempts=analyze_routed('A3',question.evidence,route=p.get('route'),provider_id=p.get('provider_id'),local_only=p.get('local_only',False),system_prompt=prompt,until=p.get('finish_by'),think=think,tokens=tokens(think),said=True)
                 summary={'mode':'llm','input_cutoff':cutoff.isoformat(),'items':items,'analysis':result,'route_attempts':shareable(attempts)};why=''
             except ValueError as exc:
                 summary['note']='模型未配置或驗證失敗，保留來源摘要';why=getattr(exc,'why','') or str(exc)
@@ -460,8 +457,8 @@ def handle_job(db,job):
                 if attempts:summary['route_attempts']=shareable(attempts)
             summary['prompt']=prompt.ref
         save_fact(db,'A3','global_event_digest',summary)
-        found=from_research('事件整理',result) if result else None
-        keep(db,p,'ok' if found else 'fallback',found,why,monotonic()-started,**used_model(db,'A3',attempts,p.get('provider_id')),prompt=prompt.ref if prompt else None,job_id=job.id,evidence=rests_on(found,[{**x,'type':'news'} for x in items]) if found else (),attempts=attempts)
+        found=question.result(result) if result else None
+        keep(db,p,'ok' if found else 'fallback',found,why,monotonic()-started,**used_model(db,'A3',attempts,p.get('provider_id')),prompt=prompt.ref if prompt else None,job_id=job.id,evidence=question.behind(found) if found else (),attempts=attempts)
         return {'mode':summary['mode'],'events':len(items),**({'why':why} if why else {}),'dependencies':[x.id for x in db.scalars(select(Job).where(Job.id.in_(p.get('dependencies',[])))) if x.status!='succeeded']}
     if job.kind=='paper_process':return process_paper(db,p['account_id'])
     if job.kind=='agent_run':

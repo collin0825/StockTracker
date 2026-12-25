@@ -5,13 +5,18 @@ has no way to ask for more; the program looks everything up before the model is 
 another result that does, is never put into the report of somebody else.
 """
 import json
-from datetime import timedelta
-from itertools import zip_longest
+from datetime import datetime,time,timedelta
 from typing import NamedTuple
-from sqlalchemy import select
+from zoneinfo import ZoneInfo
+from sqlalchemy import case,func,select
 from ...data import digest,number
+from ...evidence import in_turn
 from ...models import Event,Fact
 
+TAIPEI=ZoneInfo('Asia/Taipei')
+CLOSE=time(13,30)
+NEWS_DAYS=7
+NO_NEWS='沒有新的新聞'
 ANNOUNCEMENTS='%_announcements'
 FIGURES={'income_statement':{'eps':('基本每股盈餘（元）','基本每股盈餘(元)','基本每股盈餘','EPS','eps'),'net_income':('本期淨利（淨損）','本期淨利(淨損)')}}
 
@@ -28,7 +33,7 @@ DATA=(
     Data('industries','產業漲跌','各產業的平均漲跌、漲跌家數與成交熱度'),
     Data('flows','籌碼流向','外資、投信、自營商整體與各產業的買賣方向（估算）'),
     Data('global','美股與總經（含利率、匯率）','美股收盤、美國公債利率、美元兌台幣與油價'),
-    Data('news','新聞與公告','最近收到的新聞與公司公告標題、摘要'),
+    Data('news','新聞與公告','7 天內的新聞與公司公告標題、摘要，上一個交易日收盤之後的排在前面'),
     Data('watchlist','自選股','你的自選股最近的收盤與漲跌',True),
     Data('fundamentals','營收與財報','自選股與策略候選股的最近月營收與每股盈餘',True),
     Data('candidates','策略候選','每套啟用的策略這次選出的前幾檔與理由',True),
@@ -79,10 +84,28 @@ def brief(event,length=200):
     return ' '.join(text.split())[:length]
 
 
-def _news(db,cutoff,limit=10):
-    known=select(Event).where(Event.first_seen_at<=cutoff,(Event.published_at<=cutoff)|Event.published_at.is_(None)).order_by(Event.first_seen_at.desc(),Event.id)
-    def some(which):return [{'id':x.id,'type':'news','content':{'title':x.title,'summary':brief(x),'source':x.source,'published_at':x.published_at}} for x in db.scalars(known.where(which).limit(limit))]
-    return _mixed([some(Event.source.not_like(ANNOUNCEMENTS)),some(Event.source.like(ANNOUNCEMENTS))])
+def last_close(db,cutoff):
+    """When the last trading day before the day of the report ended. What came after that is new to its reader."""
+    from ...workflows import is_trading_day
+    day=cutoff.astimezone(TAIPEI).date()-timedelta(days=1)
+    while not is_trading_day(db,day):day-=timedelta(days=1)
+    return datetime.combine(day,CLOSE,TAIPEI)
+
+
+def occasion(db,cutoff):
+    """What a model has to know to tell new from old."""
+    day=cutoff.astimezone(TAIPEI);return {'date':day.date().isoformat(),'weekday':'星期'+'一二三四五六日'[day.weekday()],'last_close':f'{last_close(db,cutoff):%Y-%m-%d %H:%M}'}
+
+
+def news(db,cutoff,limit=20,length=300):
+    """The news of the last days, the same for every step that is given any: what came since the last close goes first, then
+    every source in turn (all announcements are one), the newest first. The time is that of the news itself; when the source
+    does not say, it is when we first saw it. So old news does not become new because it was downloaded late."""
+    at=func.coalesce(Event.published_at,Event.first_seen_at);since=last_close(db,cutoff);fresh=case((at>=since,1),else_=0)
+    source=case((Event.source.like(ANNOUNCEMENTS),'announcements'),else_=Event.source)
+    known=select(Event.id,at.label('at'),fresh.label('fresh'),func.row_number().over(partition_by=(fresh,source),order_by=(at.desc(),Event.id)).label('turn')).where(Event.first_seen_at<=cutoff,at<=cutoff,at>=cutoff-timedelta(days=NEWS_DAYS)).subquery()
+    rows=db.execute(select(Event,known.c.at,known.c.fresh).join(known,known.c.id==Event.id).order_by(known.c.fresh.desc(),known.c.turn,known.c.at.desc(),Event.id).limit(limit))
+    return [{'id':x.id,'type':'news','title':x.title,'summary':brief(x,length),'source':x.source,'url':x.url,'published_at' if x.published_at else 'received_at':when.astimezone(TAIPEI).isoformat(timespec='minutes'),'after_last_close':bool(new)} for x,when,new in rows]
 
 
 def _fundamentals(db,cutoff,stocks,limit=10):
@@ -99,22 +122,17 @@ def _fundamentals(db,cutoff,stocks,limit=10):
     return out
 
 
-def _mixed(groups):
-    """The first of each group, then the second of each: what does not fit is left out from the end, from all of them alike."""
-    return [x for row in zip_longest(*groups) for x in row if x is not None]
-
-
 def collect(db,cutoff,user_id,codes):
-    """The items for a role that may read `codes`, and what is missing because it is too old."""
+    """The items for a role that may read `codes`, and what is missing because there is nothing or nothing new."""
     from ...workflows import gather
     found=gather(db,cutoff,user_id);of=lambda *kinds:[x for x in found.items if x['type'] in kinds];groups=[]
     for code in (x.id for x in DATA if x.id in codes):
         if code=='market':groups.append(of('market')+([] if 'flows' in codes else of('institutions')))
         elif code=='flows':groups.append(of('institutions')+_flows(found.analysis))
-        elif code=='news':groups.append(_news(db,cutoff))
+        elif code=='news':groups.append(news(db,cutoff,length=200))
         elif code=='fundamentals':
             stocks={x['instrument']['id']:x['instrument']['name'] for x in found.snapshots}|{x['content']['instrument']['id']:x['content']['instrument']['name'] for x in of('strategy_candidate')}
             groups.append(_fundamentals(db,cutoff,stocks))
         else:groups.append(of(*KINDS[code]))
-    told=[*(['market'] if 'market' in codes else []),*(['institutions'] if {'market','flows'}&set(codes) else [])]
-    return list({x['id']:x for x in _mixed(groups)}.values()),[line for kind in told for line in found.old.get(kind,[])]
+    told=[*(['market'] if 'market' in codes else []),*(['institutions'] if {'market','flows'}&set(codes) else []),*(['news'] if 'news' in codes else [])]
+    return list({x['id']:x for g in groups for x in g}.values()),[line for kind in told for line in found.old.get(kind,[])]

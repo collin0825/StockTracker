@@ -83,7 +83,7 @@ def nothing_done(step,run,jobs):
 def attempt_view(x,mine):
     """One time a model was asked. What it wrote, when that was refused, is told like any other result: not to somebody else
     when it is about a watchlist."""
-    return {**{k:x.get(k) for k in ('location','think','status','why','seconds')},**({'check':x['check'],'rule':RULES[x['check']]} if x.get('check') else {}),**({'said':MENTIONS.sub('',readable(x['said'])),'words':x.get('words',[])} if mine and x.get('said') else {})}
+    return {**{k:x.get(k) for k in ('location','think','status','why','seconds','given','shortened')},'left_out':[{'name':k,'count':n} for k,n in sorted((x.get('left_out') or {}).items(),key=lambda x:-x[1])],**({'check':x['check'],'rule':RULES[x['check']]} if x.get('check') else {}),**({'said':MENTIONS.sub('',readable(x['said'])),'words':x.get('words',[])} if mine and x.get('said') else {})}
 
 
 def step_view(step,run,jobs,stamp,names,kept=None,user_id=None):

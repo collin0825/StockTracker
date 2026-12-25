@@ -7,6 +7,7 @@ handed over next to it, not among it, so a model cannot even name them as a sour
 """
 import json
 import re
+from difflib import SequenceMatcher
 from typing import Annotated,Literal
 from pydantic import BaseModel,Field,create_model
 from .schemas import ResearchOutput,Strict
@@ -46,6 +47,20 @@ def from_research(role,out):
     """The answer of the digest or of the summary, which have a format of their own."""
     return shell(role,'ok',stance=out.get('stance',NONE),summary=out['summary'],findings=[{'topic':x['topic'],'text':x['summary'],'evidence_ids':x['evidence_ids']} for x in out['observations']],
         counterpoints=[c for x in out['observations'] for c in x['counterpoints']],missing=out['missing_data'])
+
+
+def _plain(line):return re.sub(r'[\W_]+','',line)
+
+
+def _alike(a,b):return a==b or min(len(a),len(b))>=6 and (a in b or b in a or SequenceMatcher(None,a,b,autojunk=False).ratio()>=.8)
+
+
+def unsaid(lines,before=()):
+    """The lines that say something new: neither the same as one of `before`, nor as one further up, give or take a word."""
+    known=[_plain(x) for x in before];out=[]
+    for x in lines:
+        if (plain:=_plain(x)) and not any(_alike(plain,k) for k in known):known.append(plain);out.append(x)
+    return out
 
 
 # ---------- what a role is asked for ----------

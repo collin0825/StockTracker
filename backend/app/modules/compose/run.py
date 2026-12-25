@@ -8,7 +8,7 @@ from ...llm_routing import analyze_routed
 from ...models import Agent
 from ..prompts.catalogue import MADE
 from ..prompts.service import at_start
-from .questions import about_role
+from .questions import NothingNew,about_role
 
 KIND='role_run'
 
@@ -25,6 +25,8 @@ def run(db,job):
         prompt=at_start(db,MADE+aid,p)
         question=about_role(db,cutoff,owner.id if owner else None,role,handed_over(db,p,owner.id if owner else None,p['step']),prompt)
         out,attempts=analyze_routed(aid,question.evidence,route=p.get('route'),output_model=question.output,system_prompt=question.prompt,until=p.get('finish_by'),think=think,tokens=tokens(think),said=True)
+    except NothingNew as exc:
+        keep(db,p,'ok',exc.output,seconds=monotonic()-started,job_id=job.id);return {'status':'ok','note':str(exc)}
     except ValueError as exc:
         attempts=getattr(exc,'attempts',None) or getattr(exc,'done',None) or []
         return lost('failed',getattr(exc,'why',None) or str(exc),attempts=attempts,user_id=question.user_id if question else owner and owner.id,prompt=prompt.ref if prompt else None,**used_model(db,aid,attempts))

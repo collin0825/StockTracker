@@ -14,6 +14,7 @@ from sqlalchemy import select,func
 from .config import settings
 from .connectors import client,api_key
 from .db import transaction,now
+from .evidence import less,numbered,packed_up,told
 from .models import Provider,Budget,Usage,Agent
 from .schemas import ResearchOutput
 from .runtime import llm_flags
@@ -128,45 +129,7 @@ def add_images(provider,body,images):
     body['messages'][-1]['images']=[base64.b64encode(x).decode() for x in images];return len(images)*IMAGE_TOKENS
 
 
-# ---------- what fits into the model ----------
-
-def shortened(handed,level):
-    """A result of an earlier step with less in it. The view, the summary and one finding always stay."""
-    if level<1:return handed
-    out={**{k:v for k,v in handed.items() if k not in ('counterpoints','extra')},'missing':handed.get('missing',[])[:1]}
-    return {**out,'findings':out.get('findings',[])[:1]} if level>1 else out
-
-
-def less(packed,keep):
-    """One thing less for the model to read, or False when nothing more may go. What earlier steps found stays: the general
-    evidence behind the first `keep` items goes before them, then the details of the results, and what those rest on last."""
-    if len(packed['items'])>keep or packed['items'] and (packed.get('short',0)>1 or not packed.get('upstream')):
-        gone=packed['items'].pop();packed['omitted_items']+=1
-        for x in packed.get('upstream',[]):
-            for f in x.get('findings',[]):f['evidence_ids']=[i for i in f['evidence_ids'] if i!=gone['id']]
-        return True
-    if packed.get('upstream') and packed.get('short',0)<2:
-        packed['short']=packed.get('short',0)+1;packed['upstream']=[shortened(x,packed['short']) for x in packed['upstream']];return True
-    return False
-
-
-FOR_THE_PROGRAM={'digest','ingested_at','url'}
-
-
-def slim(value):
-    """The same without what says nothing to a model: empty fields, our own bookkeeping, and the tail of long fractions."""
-    if isinstance(value,dict):return {k:v for k,x in value.items() if k not in FOR_THE_PROGRAM and (v:=slim(x)) not in (None,'',[],{})}
-    if isinstance(value,list):return [slim(x) for x in value]
-    return float(f'{value:.6g}') if isinstance(value,float) and value==value and abs(value)<1e6 else round(value) if isinstance(value,float) and abs(value)<1e18 else value
-
-
-def numbered(packed):
-    """Evidence under short numbers, as a model makes mistakes when it copies long ones. (what it reads, short → real)"""
-    short={x['id']:f'e{i}' for i,x in enumerate(packed['items'],1)}
-    seen={**{k:v for k,v in packed.items() if k!='short'},'items':[{**slim(x),'id':short[x['id']]} for x in packed['items']]}
-    if seen.get('upstream'):seen['upstream']=[slim({**x,'findings':[{**f,'evidence_ids':[short[i] for i in f['evidence_ids'] if i in short]} for f in x['findings']]}) for x in seen['upstream']]
-    return seen,{v:k for k,v in short.items()}
-
+# ---------- evidence under short numbers (evidence.py) ----------
 
 def only_these(schema,ids):
     """The same schema, in which evidence can only be chosen from the numbers that were given."""
@@ -233,7 +196,7 @@ def in_pieces(http,url,headers,body,wait,stop):
     return httpx.Response(200,json={**whole,'message':message})
 
 
-def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output_model=ResearchOutput,system_prompt=None,images=(),room=0,trace=None,think=None,tokens=0,seconds=None,again=False,stop=None):
+def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output_model=ResearchOutput,system_prompt=None,images=(),room=0,trace=None,think=None,tokens=0,seconds=None,again=False,stop=None,read=None):
     """`system_prompt`: from modules/prompts, which also says which version it is. `room`: tokens an answer of this kind may
     need, whatever the limit of the provider; only for a free model at home. `trace`: a dict that makes this a trial of a
     prompt. It is filled with what happened, the limits of the real work do not count, and the role may be switched off.
@@ -242,7 +205,7 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
     answer may take together on a model at home that has no smaller limit; without it a model can think until nothing fits
     any more. `seconds`: how long there is. `again`: this is the second try. In `evidence`, `upstream` are the results of
     earlier steps, and the first `keep` items are what those rest on. `stop`: asked now and then during a trial; the answer
-    is given up when it says yes."""
+    is given up when it says yes. `read`: a dict that is told how much of the evidence was given, and what had to stay out."""
     trial=trace is not None
     if trial and not local_only:raise ValueError('試跑只用家裡的免費模型')
     with transaction() as db:
@@ -260,11 +223,9 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
     cites=hasattr(output_model,'quoted')
     system=system_prompt or compose(BY_ID['report'])
     key=api_key(provider.key_ref)
-    packed={**{k:v for k,v in evidence.items() if k!='keep'},'items':list(evidence.get('items',[])),'omitted_items':0};real={}
-    schema=output_model.model_json_schema()
-    if packed.get('upstream'):packed['upstream']=json.loads(json.dumps(packed['upstream'],default=str))   # a copy: `less` changes it
+    packed=packed_up(evidence);real={};schema=output_model.model_json_schema()
     while True:
-        given,real=numbered(packed) if cites else (packed,{})
+        given,real=numbered(packed) if cites else (told(packed),{})
         user=json.dumps(given,ensure_ascii=False,default=str)
         url,headers,body=build_request(provider,system,user,key,schema=only_these(schema,list(real)) if cites and real and provider.kind=='ollama' else schema)
         # Include the schema and request envelope in the conservative byte bound.
@@ -272,7 +233,9 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
         if bound<=provider.max_input_tokens:break
         if not less(packed,evidence.get('keep',0)):raise ValueError('輸入額度不足以容納結構化回應契約，請增加上限')
     if images:bound+=add_images(provider,body,images)
-    if trial:trace.update(omitted=packed['omitted_items'],given=len(packed['items']),model=provider.model,shortened=packed.get('short',0))
+    left_out=dict(packed.get('left_out',{}))
+    if read is not None:read.update(given=len(packed['items']),left_out=left_out,shortened=packed.get('short',0))
+    if trial:trace.update(omitted=packed['omitted_items'],left_out=left_out,given=len(packed['items']),model=provider.model,shortened=packed.get('short',0))
     usage_id=reserve(provider,agent_id,bound,getattr(system_prompt,'ref',None),trial,again)
     stage='request';reason='';truncated=False;error_message=''
     started=time.monotonic();text='';why='';claims=[]
@@ -296,7 +259,7 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
             usage.duration_ms=int((time.monotonic()-started)*1000)
             vendor=data.get('usage',data.get('usageMetadata',{})) if provider.kind!='ollama' else {k:data[k] for k in ('prompt_eval_count','eval_count','done_reason','total_duration','load_duration') if k in data}
             record_llm(agent_id,provider.model,'received',time.monotonic()-started,inp,out,actual)
-            usage.detail={**usage.detail,'cost_method':'standard-rate estimate; reconcile provider billing','omitted_evidence_items':packed['omitted_items'],'vendor_usage':vendor,'finish_reason':reason,'truncated':truncated,'output_limit':provider.max_output_tokens,'thinking_enabled':bool(getattr(provider,'thinking',False)),'thinking_characters':len(data.get('message',{}).get('thinking',''))}
+            usage.detail={**usage.detail,'cost_method':'standard-rate estimate; reconcile provider billing','omitted_evidence_items':packed['omitted_items'],'omitted_evidence':left_out,'vendor_usage':vendor,'finish_reason':reason,'truncated':truncated,'output_limit':provider.max_output_tokens,'thinking_enabled':bool(getattr(provider,'thinking',False)),'thinking_characters':len(data.get('message',{}).get('thinking',''))}
         if truncated:
             stage='truncated';error_message='達到輸出上限，JSON 未完整完成；已保留規則摘要'
             raise ValueError(error_message)

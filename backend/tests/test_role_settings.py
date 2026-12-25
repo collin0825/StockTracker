@@ -57,7 +57,7 @@ def test_every_role_has_the_same_shape(db,home,team):
 def test_the_same_data_has_one_name_everywhere(db,home):
     from app.workflows import gather
     seen=client().get(ROLES).json();names={x['id']:x['name'] for x in seen['data']};assert names['global']=='美股與總經（含利率、匯率）'==BY_ID['us'].name and names['news']=='新聞與公告' and BY_ID['digest'].reads.startswith(names['news']) and BY_ID['report'].reads.startswith('、'.join(names[x] for x in DATA['A6']))
-    kinds={k for x in set(DATA['A6'])-{'flows'} for k in data.KINDS.get(x,(x,))};assert kinds==set(re.findall(r"'type':'(\w+)'",inspect.getsource(gather)))   # who buys and sells is part of the industries
+    kinds={k for x in set(DATA['A6'])-{'flows'} for k in data.KINDS.get(x,(x,))};assert kinds==set(re.findall(r"'type':'(\w+)'",inspect.getsource(gather)))|{'news'}   # who buys and sells is part of the industries
 
 
 # ---------- saving ----------

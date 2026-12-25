@@ -12,7 +12,7 @@ from app.agent_schedule import dispatch_event
 from app.core.catchup import Due
 from app.db import now
 from app.flow_steps import ANSWER,THINKING,shell
-from app.llm import less,numbered
+from app.evidence import less,numbered,ranked,slim
 from app.main import app
 from app.models import Agent,Bar,Event,Fact,Instrument,Job,Provider,Report,Schedule,StepResult,Usage,WorkflowEvent
 from app.modules.compose import checks,data,layout as L
@@ -256,7 +256,7 @@ def test_results_stay_when_there_is_too_much_to_read():
 
 
 def test_what_a_model_reads_and_writes_is_tidied_up():
-    assert llm.slim({'id':5,'change':0.0025450477676418797,'turnover_twd':215337679795.0,'net':None,'digest':'x','rows':[{'a':'','b':0}],'flag':False})=={'id':5,'change':0.00254505,'turnover_twd':215337679795,'rows':[{'b':0}],'flag':False}
+    assert slim({'id':5,'change':0.0025450477676418797,'turnover_twd':215337679795.0,'net':None,'digest':'x','rows':[{'a':'','b':0}],'flag':False})=={'id':5,'change':0.00254505,'turnover_twd':215337679795,'rows':[{'b':0}],'flag':False}
     assert llm.renamed({'summary':'外資賣超 (e6)，投信買超（e7、e12），見下 [證據：e3]。','evidence_ids':['e1','e9'],'n':['E化趨勢(e-commerce)']},{'e1':'a'})=={'summary':'外資賣超，投信買超，見下。','evidence_ids':['a','e9'],'n':['E化趨勢(e-commerce)']}
 
 
@@ -300,7 +300,7 @@ def test_the_data_a_role_reads(db,home):
     db.add(Event(id='a1',source='twse_announcements',external_key='a1',title='公告',summary=json.dumps({'出表日期':'1151106','公司代號':'2330','說明':'董事會決議\r\n擴產'},ensure_ascii=False),url='https://example.com/a',tags=[]));db.commit()
     got,_=data.collect(db,now(),'owner',['flows','news','fundamentals']);by={x['id']:x for x in got}
     assert by['institutions:TWSE:2026-11-02']['content']['net_buy_twd']=={'合計':-100.0,'投信':30.0} and by['fundamentals:TWSE:2330']['content']['monthly_revenue']['change_on_year_percent']==41.5 and by['fundamentals:TWSE:2330']['content']['quarter']['eps']==5.0
-    assert by['a1']['content']['summary']=='董事會決議 擴產' and by['n1']['content']['title']=='晶圓代工擴產' and not any(x['type']=='watch' for x in got) and data.collect(db,now(),None,['watchlist'])==([],[])
+    assert by['a1']['summary']=='董事會決議 擴產' and by['n1']['title']=='晶圓代工擴產' and not any(x['type']=='watch' for x in got) and data.collect(db,now(),None,['watchlist'])==([],[])
 
 
 def test_totals_from_before_the_last_session_are_not_told_as_news():
