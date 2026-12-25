@@ -60,12 +60,34 @@ podman compose up -d --build    # 建置並啟動
 
 有自己的 Ollama 主機時，啟動前在 `.env` 填 `OLLAMA_BASE_URL`。沒有模型也能用，只是沒有 AI 摘要和收據照片辨識。
 
-| 網址 | 用途 | 帳號 |
-| --- | --- | --- |
-| http://127.0.0.1:8088 | 網站 | `admin`，密碼是 `.env` 的 `INITIAL_ADMIN_PASSWORD`，第一次登入會要求更換 |
-| http://127.0.0.1:3000 | Grafana 監控圖表 | `admin`，密碼是 `.env` 的 `GRAFANA_ADMIN_PASSWORD` |
-| http://127.0.0.1:9090 | Prometheus | 不用登入 |
-| http://127.0.0.1:8008/docs | API 文件 | 用網站登入 |
+### 各環境網址總覽
+
+#### 正式環境（Windows 主機）
+
+| 網址 | 用途 | 可連線範圍 | 帳號與密碼 |
+| --- | --- | --- | --- |
+| `http://<主機區網 IP>:18088` | 正式網站（家裡 Wi-Fi） | 區網內裝置 | `admin`／首次登入後自訂密碼（已停用初始密碼） |
+| `http://<主機 Tailscale IP>:18088` | 正式網站（外出用 Tailscale） | 同一個 Tailnet 裝置 | 同上（目前為 HTTP；日後改用 `tailscale serve` 後改走 `https://<主機名稱>.<tailnet>.ts.net`） |
+| `http://127.0.0.1:8088` | 正式網站（主機本機） | 僅 Windows 主機本機 | 同上 |
+| `http://127.0.0.1:3000` | Grafana 監控圖表 | 僅 Windows 主機本機 | `admin`／主機 `.env` 的 `GRAFANA_ADMIN_PASSWORD` |
+| `http://127.0.0.1:9090` | Prometheus 指標與告警 | 僅 Windows 主機本機 | 不用登入 |
+| `http://127.0.0.1:8008/docs` | API 文件（Swagger） | 僅 Windows 主機本機 | 用網站帳號登入 |
+| `http://127.0.0.1:8090` | 內建 MCP Server | 僅 Windows 主機本機 | 需授權權杖 |
+| `http://127.0.0.1:8089` | Apple Pay Webhook 閘道（選用） | 僅本機（需啟用 `funnel` profile） | 網站產生的 Apple Pay 金鑰 |
+| `http://<主機區網 IP>:11434` | Ollama 模型服務 | 主機與區網 | 不用登入 |
+
+> 資料庫 PostgreSQL 僅開在主機本機 `127.0.0.1:55432`（非網頁）。若忘記正式環境 `admin` 密碼，在主機 PowerShell 以部署帳號執行：
+> `wsl -d wealth-os -u root -- docker exec -it twstock-research-api-1 python -m app.core.users reset-password admin`
+
+#### Mac 開發與試用環境
+
+| 網址 | 用途 | 資料與設定 | 帳號與密碼 |
+| --- | --- | --- | --- |
+| `http://localhost:8188`（或 `http://127.0.0.1:8188`） | `dev` 試用環境（`dev` 分支，每 5 分鐘自動更新） | 清理後的正式資料副本（已關排程、Telegram、備份與付費模型）；設定在 `~/.wealth-os/prod.env` | `admin`／與正式環境相同 |
+| `http://localhost:8288`（或 `http://127.0.0.1:8288`） | `feature` 開發環境（目前專案目錄程式碼） | 24 檔測試資料；設定在 `~/.wealth-os/dev.env` | `admin`／`~/.wealth-os/dev.env` 的 `INITIAL_ADMIN_PASSWORD` |
+| `http://127.0.0.1:5173` | 前端開發伺服器（執行 `npm run dev` 時） | 僅前端即時預覽 | 依連接後端 |
+
+> 若要在 Mac 上**同時登入** `dev` 與 `feature`，其中一個請把 `localhost` 換成 `127.0.0.1`（否則同網域 cookie 會互相登出）。正式版已搬至 Windows 主機，**不要在 Mac 用正式 `.env` 啟動整套 `podman compose up`**，以免和主機搶 Telegram bot 或重複寄報告。
 
 平常會用到的指令：
 
