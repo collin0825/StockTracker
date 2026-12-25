@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     session_remember_idle_days: int = 7
     # auto: Secure cookie when the request arrived over HTTPS (X-Forwarded-Proto); true/false to force.
     cookie_secure: str = 'auto'
+    # More addresses or networks whose X-Forwarded-For is believed, comma separated. The host itself and the
+    # container networks need no entry (core/net.py); never add a network people sit on.
+    trusted_proxies: str = ''
 
 
 @lru_cache

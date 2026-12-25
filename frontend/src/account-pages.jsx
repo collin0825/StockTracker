@@ -5,31 +5,38 @@ import {api,post,patch,del,dateTime} from './api'
 import {Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
 import {waitingForAnyone} from './offline'
 import {chooseTheme,useChosenTheme} from './theme'
+import {LeavePanel,RegisterForm,SignupSettings,TailscaleSignIn,WaysIn,strongEnough,usePermit} from './signup-pages'
 
 const ROLE={admin:'系統管理員',member:'一般使用者',viewer:'只能查看'}
 const MODULE=[['research','台股研究','行情、自選股、策略、報告'],['ledger','記帳','交易、分類、預算、對帳'],['wealth','淨值與持股','總資產、實盤持股']]
 // users.disabled_scopes in words, for the user list.
 const switchedOff=u=>[...MODULE.flatMap(([k,n])=>u.disabled_scopes.includes(k+':read')?['沒有'+n]:u.disabled_scopes.includes(k+':write')&&u.role!=='viewer'?[n+'唯讀']:[]),...(u.disabled_scopes.includes('ai:use')&&u.role!=='viewer'?['沒有 AI']:[])]
-const EVENT={login:'登入',logout:'登出',password_change:'變更密碼',password_reset:'管理員重設密碼',user_created:'建立帳號',user_updated:'更新帳號',user_deleted:'刪除帳號',token_created:'建立存取權杖'}
+const EVENT={login:'登入',logout:'登出',password_change:'變更密碼',password_reset:'管理員重設密碼',user_created:'建立帳號',user_updated:'更新帳號',user_deleted:'刪除帳號',token_created:'建立存取權杖',register:'自己註冊',signup_link:'開啟註冊連結',invite:'查看邀請',confirm:'確認身分',identity_linked:'綁定 Tailscale',identity_removed:'解除 Tailscale 綁定',signup_settings:'變更註冊與登入方式',signup_link_created:'產生註冊連結',signup_link_revoked:'撤銷註冊連結'}
+// How somebody signed in, or what allowed them to make an account.
+const HOW={link:'註冊連結',invite:'家庭邀請',open:'開放註冊',tailscale:'Tailscale 自動註冊'},WAY={password:'密碼',tailscale:'Tailscale'}
+const wayOf=x=>[HOW[x.how],WAY[x.method]].filter(Boolean).join('，')
 const SCOPE={'research:read':'台股研究：讀取','research:write':'台股研究：修改','ledger:read':'記帳：讀取','ledger:write':'記帳：新增與修改','wealth:read':'淨值與持股：讀取','wealth:write':'淨值與持股：修改','ai:use':'使用 AI（消耗額度）',admin:'管理共用系統設定'}
 // Short form for the token list: one line per area.
 const scopeSummary=list=>[...[['research','台股研究'],['ledger','記帳'],['wealth','淨值']].flatMap(([k,n])=>list.includes(k+':write')?[n+' 讀寫']:list.includes(k+':read')?[n+' 唯讀']:[]),...(list.includes('ai:use')?['使用 AI']:[]),...(list.includes('admin')?['系統設定']:[])]
-const REASON={bad_password:'密碼錯誤',bad_password_locked:'密碼錯誤，已鎖定',locked:'帳號鎖定中',unknown_user:'帳號不存在',inactive:'帳號已停用',ip_throttled:'來源 IP 嘗試過多',bad_current:'目前密碼錯誤'}
+const REASON={bad_password:'密碼錯誤',bad_password_locked:'密碼錯誤，已鎖定',locked:'帳號鎖定中',unknown_user:'帳號不存在',inactive:'帳號已停用',ip_throttled:'來源 IP 嘗試過多',bad_current:'目前密碼錯誤',no_password:'帳號沒有密碼',not_linked:'Tailscale 帳號沒有綁定',no_identity:'沒有 Tailscale 身分',admin_identity:'管理員只能用密碼',closed:'沒有開放註冊',invalid:'連結無效',full:'帳號數已滿',name_taken:'帳號名稱不能使用',no_admin:'還沒有管理員'}
 const device=ua=>{if(!ua)return '未知裝置';const os=/iPhone|iPad/.test(ua)?'iOS':/Android/.test(ua)?'Android':/Mac OS/.test(ua)?'macOS':/Windows/.test(ua)?'Windows':/Linux/.test(ua)?'Linux':'其他';const b=/Edg\//.test(ua)?'Edge':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':/Firefox\//.test(ua)?'Firefox':/curl|python|httpx/i.test(ua)?'程式':'瀏覽器';return b+' · '+os}
-function strongEnough(p,u){return p.length>=10&&!(u&&u.length>=3&&p.toLowerCase().includes(u.toLowerCase()))&&new Set(p).size>=4}
 function randomPassword(){const a=new Uint8Array(12);crypto.getRandomValues(a);return Array.from(a,x=>'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x%55]).join('')+'-'+(10+a[0]%90)}
 
 export function LoginPage({status,onDone}){
- const [form,setForm]=useState({username:'',password:'',remember:false}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unsent,setUnsent]=useState(0)
+ const [form,setForm]=useState({username:'',password:'',remember:false}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unsent,setUnsent]=useState(0),permit=usePermit(status?.signup),[choice,setChoice]=useState(null)
+ const may=permit.valid||status?.signup==='open',making=may&&(choice??(permit.valid&&!!permit.link)),known=status?.tailscale   // a sign-up link opens the form; somebody invited may have an account already
  useEffect(()=>{waitingForAnyone().then(setUnsent).catch(()=>{})},[])
  async function submit(e){e.preventDefault();setError('');setBusy(true);try{await post('/auth/login',form);onDone()}catch(x){setError(x.message)}finally{setBusy(false)}}
  return <main className="login"><div className="login-card"><span className="brand-icon"><PiggyBank size={27}/></span><h1>Wealth OS</h1>
   {status?.setup_required?<><p>尚未建立任何帳號。請先執行 <code>sh scripts/configure.sh</code> 產生 <code>INITIAL_ADMIN_PASSWORD</code>，重啟 API 後以 <code>admin</code> 登入；或在容器內執行：</p><pre className="login-code">podman compose exec api python -m app.core.users create-admin 你的帳號</pre></>:
-  <><p>請登入。每位使用者的自選股、策略、記帳與淨值彼此分開。</p>{unsent>0&&<Notice>這台裝置有 {unsent} 筆交易還沒送出，用當時記帳的帳號登入後會自動送出。</Notice>}<form onSubmit={submit}><ErrorBox message={error}/>
-   <Field label="帳號"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} autoComplete="username" autoCapitalize="none" required autoFocus/></Field>
+  <>{making?<p>建立你的帳號。自選股、記帳與淨值從空白開始，只有你自己看得到。</p>:<p>請登入。每位使用者的自選股、策略、記帳與淨值彼此分開。</p>}
+   {permit.invite&&!permit.refused&&<Notice>你收到共用帳本的邀請。{making?'建立帳號後就可以加入。':may?'已經有帳號請登入，還沒有的話可以建立一個。':permit.waiting?'':'登入後就可以加入。'}</Notice>}{permit.refused&&<Notice>{permit.refused}{permit.invite?' 已經有帳號的話，登入後仍然可以加入。':''}</Notice>}
+   {known&&!unsent&&<TailscaleSignIn person={known} permit={permit} onDone={onDone}/>}
+   {making?<><RegisterForm permit={permit} onDone={onDone}/><Button ghost onClick={()=>setChoice(false)}>已經有帳號，改為登入</Button></>:<>{unsent>0&&<Notice>這台裝置有 {unsent} 筆交易還沒送出，用當時記帳的帳號登入後會自動送出。</Notice>}<form onSubmit={submit}><ErrorBox message={error}/>
+   <Field label="帳號"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} autoComplete="username" autoCapitalize="none" required autoFocus={!known}/></Field>
    <Field label="密碼"><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete="current-password" required/></Field>
    <Check checked={form.remember} onChange={e=>setForm({...form,remember:e.target.checked})}>在這台裝置保持登入 30 天</Check>
-   <Button type="submit" busy={busy}>登入</Button></form><p className="muted small">連續輸入錯誤 5 次會鎖定 15 分鐘；忘記密碼請聯絡系統管理員重設。</p></>}
+   <Button type="submit" busy={busy}>登入</Button></form><p className="muted small">連續輸入錯誤 5 次會鎖定 15 分鐘；忘記密碼請聯絡系統管理員重設。</p>{may&&<Button secondary onClick={()=>setChoice(true)}><UserPlus size={15}/>建立新帳號</Button>}</>}</>}
  </div></main>
 }
 
@@ -41,10 +48,10 @@ export function PasswordForm({user,forced,onDone}){
  return <form className="form-stack" onSubmit={submit}><ErrorBox message={error}/>{done&&<Notice>{done}</Notice>}
   {forced&&<Notice>這是第一次登入或系統管理員剛重設密碼，請先設定只有你知道的新密碼。</Notice>}
   <input type="text" autoComplete="username" value={user?.username||''} readOnly hidden/>
-  <Field label="目前密碼"><input type="password" value={form.current_password} onChange={e=>setForm({...form,current_password:e.target.value})} autoComplete="current-password" required/></Field>
+  {user?.has_password===false?<Notice>你的帳號還沒有密碼。設定時會用綁定的 Tailscale 確認是你，請從 Tailscale 的網址開啟這一頁。</Notice>:<Field label="目前密碼"><input type="password" value={form.current_password} onChange={e=>setForm({...form,current_password:e.target.value})} autoComplete="current-password" required/></Field>}
   <Field label="新密碼" hint="至少 10 個字元，不可包含帳號名稱；建議使用密碼管理器產生。"><input type="password" value={form.new_password} onChange={e=>setForm({...form,new_password:e.target.value})} autoComplete="new-password" required/></Field>
   <Field label="再輸入一次新密碼" hint={mismatch?'兩次輸入不一致':''}><input type="password" value={form.confirm} onChange={e=>setForm({...form,confirm:e.target.value})} autoComplete="new-password" required/></Field>
-  <Button type="submit" busy={busy} disabled={!strongEnough(form.new_password,user?.username)||mismatch}>變更密碼</Button>
+  <Button type="submit" busy={busy} disabled={!strongEnough(form.new_password,user?.username)||mismatch}>{user?.has_password===false?'設定密碼':'變更密碼'}</Button>
  </form>
 }
 
@@ -58,10 +65,10 @@ export function Account(props){
  const [tab,setTab]=useState('profile'),[refresh,setRefresh]=useState(0)
  const {data:me}=useLoad('/auth/me',props.refresh+refresh)
  return <><div className="page-heading"><div><h1>帳號與登入</h1><p>你的密碼、登入裝置、程式存取權杖與登入紀錄。資料只屬於你的帳號。</p></div></div>
-  <div className="stats-row"><Stat label="帳號" value={me?.username||'—'} detail={ROLE[me?.role]}/><Stat label="上次登入" value={me?.last_login_at?dateTime(me.last_login_at).split(' ')[0]:'—'} detail={me?.last_login_at?dateTime(me.last_login_at):''}/><Stat label="密碼更新" value={me?.password_changed_at?dateTime(me.password_changed_at).split(' ')[0]:'—'}/><Stat label="目前連線方式" value={me?.via==='session'?'瀏覽器登入':me?.via==='token'?'存取權杖':'系統權杖'}/></div>
+  <div className="stats-row"><Stat label="帳號" value={me?.username||'—'} detail={ROLE[me?.role]}/><Stat label="上次登入" value={me?.last_login_at?dateTime(me.last_login_at).split(' ')[0]:'—'} detail={me?.last_login_at?dateTime(me.last_login_at):''}/><Stat label="密碼更新" value={me?.has_password===false?'還沒設定':me?.password_changed_at?dateTime(me.password_changed_at).split(' ')[0]:'—'}/><Stat label="目前連線方式" value={me?.via==='session'?'瀏覽器登入':me?.via==='token'?'存取權杖':'系統權杖'}/></div>
   <Tabs tab={tab} setTab={setTab} items={[['profile','個人資料與密碼'],['sessions','登入裝置'],['tokens','存取權杖'],['events','登入紀錄']]}/>
-  {tab==='profile'&&<div className="two-columns"><Panel title="個人資料"><Profile me={me} act={props.act} onSaved={()=>setRefresh(x=>x+1)}/></Panel><Panel title="變更密碼" description="變更後，除了這個裝置以外的登入都會被登出。"><PasswordForm user={me} onDone={()=>setRefresh(x=>x+1)}/></Panel></div>}
-  {tab==='profile'&&<><Appearance/><InstallApp/></>}
+  {tab==='profile'&&<div className="two-columns"><Panel title="個人資料"><Profile me={me} act={props.act} onSaved={()=>setRefresh(x=>x+1)}/></Panel><Panel title={me?.has_password===false?'設定密碼':'變更密碼'} description="變更後，除了這個裝置以外的登入都會被登出。"><PasswordForm user={me} onDone={()=>setRefresh(x=>x+1)}/></Panel></div>}
+  {tab==='profile'&&<><WaysIn key={String(me?.has_password)} me={me} onChanged={()=>setRefresh(x=>x+1)}/><Appearance/><InstallApp/>{me&&<LeavePanel me={me}/>}</>}
   {tab==='sessions'&&<Sessions act={props.act} refresh={props.refresh}/>}
   {tab==='tokens'&&<Tokens act={props.act} refresh={props.refresh} spaces={(props.spaces||[]).filter(x=>!x.archived)}/>}
   {tab==='events'&&<Events path="/auth/me/events" refresh={props.refresh}/>}
@@ -108,7 +115,7 @@ function Events({path,refresh,showUser}){
  const [failed,setFailed]=useState(false)
  const {data,error}=useLoad(path+(showUser&&failed?'?failed_only=true':''),refresh)
  return <Panel title="登入紀錄" description="保留登入成功與失敗、密碼與帳號異動，用來發現可疑嘗試。" action={showUser&&<Check checked={failed} onChange={e=>setFailed(e.target.checked)}>只看失敗</Check>}>
-  <ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'時間',render:x=>dateTime(x.created_at)},...(showUser?[{label:'帳號',key:'username'}]:[]),{label:'事件',render:x=>EVENT[x.event]||x.event},{label:'結果',render:x=><Badge status={x.success?'ok':'failed'}>{x.success?'成功':REASON[x.reason]||x.reason||'失敗'}</Badge>},{label:'來源',render:x=><span>{x.ip||'—'}<small className="block muted">{device(x.user_agent)}</small></span>}]}/></Panel>
+  <ErrorBox message={error}/><DataTable rows={data||[]} columns={[{label:'時間',render:x=>dateTime(x.created_at)},...(showUser?[{label:'帳號',key:'username'}]:[]),{label:'事件',render:x=><span>{EVENT[x.event]||x.event}{wayOf(x)&&<small className="block muted">{wayOf(x)}</small>}</span>},{label:'結果',render:x=><Badge status={x.success?'ok':'failed'}>{x.success?'成功':REASON[x.reason]||x.reason||'失敗'}</Badge>},{label:'來源',render:x=><span>{x.ip||'—'}<small className="block muted">{device(x.user_agent)}</small></span>}]}/></Panel>
 }
 
 export function Users(props){
@@ -119,16 +126,17 @@ export function Users(props){
  const admins=(data||[]).filter(x=>x.role==='admin'&&x.active).length
  return <><div className="page-heading"><div><h1>使用者管理</h1><p>建立家人或其他使用者的帳號。每個帳號的自選股、策略、記帳、淨值、報告與 Telegram bot 各自獨立；模型、Agent、排程與資料來源只有系統管理員能操作。</p></div><div className="heading-actions"><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></div></div>
   <div className="stats-row"><Stat label="帳號數" value={data?.length??'—'}/><Stat label="啟用中的系統管理員" value={admins}/><Stat label="已鎖定" value={(data||[]).filter(x=>x.locked).length}/><Stat label="待變更密碼" value={(data||[]).filter(x=>x.must_change_password).length}/></div>
-  <Tabs tab={tab} setTab={setTab} items={[['users','帳號'],['quota','AI 額度預設值'],['events','全部登入紀錄']]}/>
+  <Tabs tab={tab} setTab={setTab} items={[['users','帳號'],['signup','註冊與登入方式'],['quota','AI 額度預設值'],['events','全部登入紀錄']]}/>
   {tab==='users'&&<Panel title="帳號"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[
    {label:'使用者',render:x=><div className="source-name"><span className="source-icon"><ShieldCheck size={16}/></span><div><strong>{x.display_name||x.username}</strong><small>{x.username}{x.id===props.me?.id?' · 你':''}</small></div></div>},
    {label:'角色',render:x=><select className="role-select" value={x.role} disabled={x.id===props.me?.id} onChange={e=>change(x,{role:e.target.value},'角色已更新')}>{Object.entries(ROLE).map(([k,n])=><option key={k} value={k}>{n}</option>)}</select>},
    {label:'開放的功能',render:x=><button className="text-button" title="點一下調整這個帳號能用的功能" onClick={()=>setRights(x)}>{switchedOff(x).join('、')||'全部'}</button>},
-   {label:'狀態',render:x=><span>{x.active?<Badge status="ok">啟用</Badge>:<Badge>停用</Badge>} {x.locked&&<Badge status="failed">鎖定中</Badge>} {x.must_change_password&&<Badge>待改密碼</Badge>}</span>},
+   {label:'狀態',render:x=><span>{x.active?<Badge status="ok">啟用</Badge>:<Badge>停用</Badge>} {x.locked&&<Badge status="failed">鎖定中</Badge>} {x.must_change_password&&<Badge>待改密碼</Badge>} {x.tailscale&&<Badge>Tailscale</Badge>} {!x.has_password&&<Badge>沒有密碼</Badge>}</span>},
    {label:'上次登入',render:x=>x.last_login_at?dateTime(x.last_login_at):'從未登入'},{label:'裝置',key:'active_sessions'},
    {label:'AI 用量',render:x=><button className="text-button" title="過去 24 小時的互動呼叫／本月付費金額，點一下調整上限" onClick={()=>setLimit(x)}><span className="nowrap">{x.ai_quota.daily_calls.used}／{x.ai_quota.daily_calls.limit??'不限'} 次<small className="block">US${Number(x.ai_quota.monthly_usd.used).toFixed(2)}／{x.ai_quota.monthly_usd.limit==null?'不限':Number(x.ai_quota.monthly_usd.limit).toFixed(2)}</small></span></button>},
    {label:'操作',render:x=><div className="row-actions">{x.locked&&<Button ghost onClick={()=>change(x,{unlock:true},'已解除鎖定')}><Unlock size={14}/>解鎖</Button>}
     {x.id!==props.me?.id&&<><Button ghost onClick={()=>setReset(x)}>重設密碼</Button><Button ghost onClick={()=>change(x,{active:!x.active},x.active?'已停用並登出':'已啟用')}>{x.active?'停用':'啟用'}</Button><Button ghost onClick={()=>setRemove(x)}>刪除</Button></>}</div>}]}/></Panel>}
+  {tab==='signup'&&<SignupSettings act={props.act} ModuleFields={ModuleFields}/>}
   {tab==='quota'&&<QuotaDefaults act={props.act} onSaved={reload}/>}
   {rights&&<ModuleSwitches user={rights} act={props.act} onClose={()=>{setRights(null);reload()}}/>}
   {limit&&<PersonalQuota user={limit} act={props.act} onClose={()=>{setLimit(null);reload()}}/>}
@@ -148,13 +156,17 @@ function QuotaDefaults({act,onSaved}){
   {field('member_monthly_usd','每人每月付費模型上限（美元）','只計算付費模型；地端免費模型不受此限','0.01')}<Button type="submit">保存</Button></form></Panel>
 }
 
-function ModuleSwitches({user,act,onClose}){
- const [off,setOff]=useState(user.disabled_scopes),[error,setError]=useState(''),viewer=user.role==='viewer'
+function ModuleFields({off,setOff,viewer=false}){
  const level=k=>off.includes(k+':read')?'off':viewer||off.includes(k+':write')?'read':'write'
  const choose=(k,v)=>setOff([...off.filter(x=>!x.startsWith(k+':')),...(v==='write'?[]:v==='read'?(viewer?[]:[k+':write']):[k+':read',k+':write'])])
+ return <>{MODULE.map(([k,name,hint])=><Field key={k} label={name} hint={hint}><select value={level(k)} onChange={e=>choose(k,e.target.value)}>{!viewer&&<option value="write">可以查看與修改</option>}<option value="read">只能查看</option><option value="off">不開放</option></select></Field>)}
+  {!viewer&&<Check checked={!off.includes('ai:use')} onChange={e=>setOff(e.target.checked?off.filter(x=>x!=='ai:use'):[...off,'ai:use'])}>可以使用 AI（財務顧問、財報問答、AI 策略草稿）</Check>}</>
+}
+
+function ModuleSwitches({user,act,onClose}){
+ const [off,setOff]=useState(user.disabled_scopes),[error,setError]=useState('')
  return <Modal title={'開放的功能：'+user.username} onClose={onClose}><form className="form-stack" onSubmit={async e=>{e.preventDefault();setError('');try{await act(()=>patch('/auth/users/'+user.id,{disabled_scopes:off}),'已更新開放的功能');onClose()}catch(x){setError(x.message)}}}><ErrorBox message={error}/>
-  {MODULE.map(([k,name,hint])=><Field key={k} label={name} hint={hint}><select value={level(k)} onChange={e=>choose(k,e.target.value)}>{!viewer&&<option value="write">可以查看與修改</option>}<option value="read">只能查看</option><option value="off">不開放</option></select></Field>)}
-  {!viewer&&<Check checked={!off.includes('ai:use')} onChange={e=>setOff(e.target.checked?off.filter(x=>x!=='ai:use'):[...off,'ai:use'])}>可以使用 AI（財務顧問、財報問答、AI 策略草稿）</Check>}
+  <ModuleFields off={off} setOff={setOff} viewer={user.role==='viewer'}/>
   <Notice>立即生效，也會限制這個帳號的 Telegram bot、Apple Pay 捷徑與存取權杖。已有的資料會保留，重新開放後就看得到。</Notice>
   <div className="modal-actions"><Button type="submit">保存</Button></div></form></Modal>
 }

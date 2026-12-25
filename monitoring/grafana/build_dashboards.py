@@ -35,7 +35,7 @@ overview=dashboard('wealth-os-overview','Wealth OS · 總覽',[
     panel('HTTP 請求率（依狀態）',['sum by (status) (rate(http_requests_total[5m]))'],0,5,12,8,unit='reqps',legend=['{{status}}']),
     panel('HTTP 錯誤率',['sum(rate(http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(http_requests_total[5m])),1e-9)'],12,5,12,8,unit='percentunit',legend=['5xx ratio']),
     panel('P95／P99 延遲（前 8 路由）',['topk(8, route:http_request_duration_seconds:p95_5m)','topk(8, route:http_request_duration_seconds:p99_5m)'],0,13,24,9,unit='s',legend=['p95 {{route}}','p99 {{route}}']),
-    panel('登入結果（24 小時）',['sum by (result) (increase(auth_login_total[1d]))'],0,22,12,7,'bargauge',legend=['{{result}}'],description='bad_password／locked／ip_throttled 突增代表有人在猜密碼'),
+    panel('登入結果（24 小時）',['sum by (method,result) (increase(auth_login_total[1d]))'],0,22,12,7,'bargauge',legend=['{{method}} {{result}}'],description='bad_password／locked／ip_throttled 突增代表有人在猜密碼'),
     panel('登入失敗率',['sum(rate(auth_login_total{result!="success"}[15m]))*900'],12,22,12,7,unit='short',legend=['15 分鐘失敗次數'],thresholds=[(20,'red')]),
 ],['api'])
 

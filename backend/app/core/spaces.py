@@ -136,14 +136,20 @@ def purge_ledger(db,space_id):
     return removed
 
 
-def prepare_deletion(db,user):
-    """Before an account is deleted: a household must not be left without anybody who can manage it."""
-    mine=db.execute(select(Space,SpaceMember).join(SpaceMember,SpaceMember.space_id==Space.id).where(SpaceMember.user_id==user.id,SpaceMember.left_at.is_(None),Space.kind=='household')).all()
-    alone=[]
+def deletion_plan(db,user):
+    """(every household of the person, those that go with the account, those that would be left without an owner)."""
+    mine=db.execute(select(Space,SpaceMember).join(SpaceMember,SpaceMember.space_id==Space.id).where(SpaceMember.user_id==user.id,SpaceMember.left_at.is_(None),Space.kind=='household').order_by(Space.created_at,Space.id)).all()
+    alone,stuck=[],[]
     for space,member in mine:
-        others=[m for m in active_members(db,space.id) if m.user_id!=user.id]
-        if not others:alone.append(space)
-        elif member.role=='owner' and not other_owners(db,space.id,user.id):raise ValueError('這個帳號是共用帳本的唯一擁有者，請對方先把擁有者交給另一位成員，再刪除帳號')
+        if all(m.user_id==user.id for m in active_members(db,space.id)):alone.append(space)
+        elif member.role=='owner' and not other_owners(db,space.id,user.id):stuck.append(space)
+    return mine,alone,stuck
+
+
+def prepare_deletion(db,user,own=False):
+    """Before an account is deleted: a household must not be left without anybody who can manage it."""
+    mine,alone,stuck=deletion_plan(db,user)
+    if stuck:raise ValueError(f'你是「{"」「".join(s.name for s in stuck)}」的唯一擁有者，請先到「家庭共享」把擁有者交給另一位成員，再刪除帳號' if own else '這個帳號是共用帳本的唯一擁有者，請對方先把擁有者交給另一位成員，再刪除帳號')
     rls.allow(db,user.id,*[space.id for space,_ in mine])
     for space,member in mine:
         if space in alone:purge_ledger(db,space.id);db.delete(space)

@@ -41,7 +41,7 @@ def test_login_cookie_csrf_and_logout(db):
     make_user(db,'alice')
     c=TestClient(app)
     assert c.get('/api/v1/dashboard').status_code==401
-    assert c.get('/api/v1/auth/status').json()=={'authenticated':False,'setup_required':False,'user':None}
+    assert c.get('/api/v1/auth/status').json()=={'authenticated':False,'setup_required':False,'user':None,'signup':'closed','tailscale':None}
     assert c.post('/api/v1/auth/login',json={'username':'alice','password':'nope'}).status_code==401
     r=c.post('/api/v1/auth/login',json={'username':'Alice','password':PW})
     assert r.status_code==200 and 'httponly' in r.headers['set-cookie'].lower() and 'samesite=strict' in r.headers['set-cookie'].lower()

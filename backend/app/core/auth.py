@@ -22,7 +22,7 @@ from sqlalchemy import select,func,update,delete,text,exists
 from starlette.requests import HTTPConnection
 from ..config import settings
 from ..db import Session,now
-from . import policy,rls
+from . import net,policy,rls
 from .models import User,UserSession,ApiToken,LoginEvent,Space,ROLES
 
 COOKIE='wos_session'
@@ -87,6 +87,12 @@ def normalize_username(username):
     return value
 
 
+NO_PASSWORD='!'   # nothing can match it: an account that signs in as somebody known elsewhere (core/signup.py)
+
+
+def has_password(user):return user.password_hash!=NO_PASSWORD
+
+
 def digest(raw):return hashlib.sha256(raw.encode()).hexdigest()
 
 # ---------- principal ----------
@@ -125,9 +131,7 @@ def system_owner(db):
     return db.scalar(select(User).where(User.role=='admin',User.active.is_(True)).order_by(User.created_at,User.id).limit(1))
 
 
-def client_ip(connection):
-    # The web proxy sets X-Real-IP; direct calls fall back to the socket peer.
-    return (connection.headers.get('x-real-ip') or (connection.client.host if connection.client else '') or '')[:64]
+def client_ip(connection):return net.source(connection)[0]
 
 
 def _session_principal(db,raw):
@@ -169,7 +173,7 @@ def resolve(connection):
 
 # ---------- authorization policy ----------
 
-PUBLIC=re.compile(r'^(/api/v1/webhooks/|/metrics$|/health/live$|/api/v1/auth/(status|login)$)')
+PUBLIC=re.compile(r'^(/api/v1/webhooks/|/metrics$|/health/live$|/api/v1/auth/(status|login|register|signup/check|tailscale(/enabled)?)$)')
 PASSWORD_CHANGE_ALLOWED=re.compile(r'^/api/v1/auth/')
 
 
@@ -213,8 +217,9 @@ def require_admin(principal:Principal=Depends(current_user)):
 def record(db,event,success,user=None,username='',reason='',ip='',user_agent='',detail=None):
     if event=='login':
         from .metrics import LOGIN
-        LOGIN.labels('success' if success else reason or 'failed').inc()
-    db.add(LoginEvent(user_id=user.id if user else None,username=(user.username if user else username)[:40],event=event,success=success,reason=reason[:300],ip=ip[:64],user_agent=user_agent[:300],detail=detail or {}))
+        LOGIN.labels('success' if success else reason or 'failed',(detail or {}).get('method','password')).inc()
+    row=LoginEvent(user_id=user.id if user else None,username=(user.username if user else username)[:40],event=event,success=success,reason=reason[:300],ip=ip[:64],user_agent=user_agent[:300],detail=detail or {});db.add(row)
+    return row
 
 
 class LoginFailed(Exception):
@@ -234,6 +239,10 @@ def login(db,username,password,ip='',user_agent='',remember=False):
         burn_time(password)
         record(db,'login',False,user=user,username=name,reason='unknown_user' if not user else 'inactive',ip=ip,user_agent=user_agent);db.commit()
         raise LoginFailed(401,'帳號或密碼錯誤')
+    if not has_password(user):
+        burn_time(password)
+        record(db,'login',False,user=user,reason='no_password',ip=ip,user_agent=user_agent);db.commit()
+        raise LoginFailed(401,'帳號或密碼錯誤')
     if user.locked_until and user.locked_until>stamp:
         burn_time(password)
         record(db,'login',False,user=user,reason='locked',ip=ip,user_agent=user_agent);db.commit()
@@ -247,7 +256,7 @@ def login(db,username,password,ip='',user_agent='',remember=False):
         raise LoginFailed(401,'帳號或密碼錯誤'+('，帳號已暫時鎖定' if reason.endswith('locked') else ''))
     user.failed_attempts=0;user.locked_until=None;user.last_login_at=stamp
     raw,row=new_session(db,user,ip,user_agent,remember)
-    record(db,'login',True,user=user,ip=ip,user_agent=user_agent,detail={'session_id':row.id,'remember':remember})
+    record(db,'login',True,user=user,ip=ip,user_agent=user_agent,detail={'method':'password','session_id':row.id,'remember':remember})
     return raw,row,user
 
 
@@ -290,19 +299,20 @@ def active_admins(db,exclude=None):
     return db.scalar(q)
 
 
-def create_user(db,username,password,role='member',display_name='',must_change=True,actor=None,disabled_scopes=()):
+def create_user(db,username,password,role='member',display_name='',must_change=True,actor=None,disabled_scopes=(),by='system'):
+    """`password` None: the account has no password and needs another way in."""
     name=normalize_username(username)
     if role not in ROLES:raise ValueError('角色只能是 '+'、'.join(ROLES))
-    check_password_policy(password,name)
+    if password is not None:check_password_policy(password,name)
     if db.scalar(select(User.id).where(User.username==name)):raise ValueError('帳號已存在')
     first=not db.scalar(select(func.count()).select_from(User))
     if first:role='admin'
     from .spaces import create_personal
-    user=User(username=name,display_name=(display_name or name)[:80],role=role,password_hash=hash_password(password),must_change_password=must_change,disabled_scopes=policy.switched_off(disabled_scopes))
+    user=User(username=name,display_name=(display_name or name)[:80],role=role,password_hash=hash_password(password) if password is not None else NO_PASSWORD,must_change_password=must_change,disabled_scopes=policy.switched_off(disabled_scopes))
     db.add(user);db.flush()
     if first:claim_legacy(db,user.id)
     seed_user(db,user.id);create_personal(db,user)
-    record(db,'user_created',True,user=user,detail={'by':actor.username if actor else 'system','role':role})
+    record(db,'user_created',True,user=user,detail={'by':actor.username if actor else by,'role':role})
     return user
 
 
@@ -334,11 +344,11 @@ def claim_legacy(db,user_id):
     return claimed
 
 
-def delete_user(db,user):
+def delete_user(db,user,own=False):
     """Remove one account and everything it owns. Shared market data is untouched, and so is what the
-    person recorded in a household that others still use."""
+    person recorded in a household that others still use. `own`: they do it themselves."""
     from . import spaces
-    uid=user.id;p={'u':uid};rls.allow(db,uid);spaces.prepare_deletion(db,user)
+    uid=user.id;p={'u':uid};rls.allow(db,uid);spaces.prepare_deletion(db,user,own)
     statements=[
         'DELETE FROM signal_outcomes WHERE signal_id IN (SELECT s.id FROM strategy_signals s JOIN strategies t ON t.id=s.strategy_id WHERE t.user_id=:u)',
         'DELETE FROM strategy_signals WHERE strategy_id IN (SELECT id FROM strategies WHERE user_id=:u)',
@@ -384,6 +394,6 @@ def ensure_initial_admin(db):
 
 
 def user_view(user):
-    return {'id':user.id,'username':user.username,'display_name':user.display_name,'role':user.role,'disabled_scopes':user.disabled_scopes,'active':user.active,'must_change_password':user.must_change_password,
+    return {'id':user.id,'username':user.username,'display_name':user.display_name,'role':user.role,'disabled_scopes':user.disabled_scopes,'active':user.active,'must_change_password':user.must_change_password,'has_password':has_password(user),
             'ai_daily_calls':user.ai_daily_calls,'ai_monthly_usd':user.ai_monthly_usd,
             'locked':bool(user.locked_until and user.locked_until>now()),'locked_until':user.locked_until,'last_login_at':user.last_login_at,'password_changed_at':user.password_changed_at,'created_at':user.created_at}

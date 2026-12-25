@@ -31,7 +31,7 @@ podman compose up -d --build prometheus grafana
 - LLM：`llm_tokens_total{module,model,type}`、`llm_request_duration_seconds`、`llm_cost_usd_total`、`llm_fallback_total`
 - Embedding：`embedding_request_duration_seconds`、`embedding_errors_total{reason}`、`embedding_texts_total`
 - 外部連線：`external_mcp_calls_total{server,status}`、`system_alert_messages_total{result}`
-- 登入：`auth_login_total{result}`（success、bad_password、bad_password_locked、locked、unknown_user、inactive、ip_throttled）
+- 登入：`auth_login_total{result,method}`。`method` 是 password 或 tailscale；`result` 是 success、bad_password、bad_password_locked、locked、unknown_user、inactive、no_password、ip_throttled，以及 Tailscale 的 no_identity、not_linked、admin_identity
 - 記帳：`ledger_webhook_total{status}`、`ledger_classification_source_total{source}`、`ledger_classification_override_total`、`ledger_reconcile_lines_total`
 - 備份：`database_backup_age_seconds`、`database_backup_size_bytes`（由 API 提供）、`database_backup_free_bytes`（由 `backup` 服務量測）
 - 資料庫（每次被抓取時查詢）：`jobs_queue_depth`、`jobs_oldest_pending_seconds`、`jobs_failed_24h`、`jobs_failed_recent{kind}`、`market_source_sync_status`、`ledger_transactions{status}`、`ledger_merchant_memory{embedded}`、`market_document_chunks{embedded}`、`llm_usage_cost_usd_today`、`wealth_os_database_up`

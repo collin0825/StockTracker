@@ -32,6 +32,7 @@ from .manual_refresh import start_refresh,status as refresh_status
 from .research_context import overview_context,ordered_watchlist,set_watch,watch_ids,with_watch
 from .core.auth import auth,current_user,require_admin,token_principal,resolve as resolve_principal
 from .core.auth_router import router as auth_router
+from .core.signup_router import router as signup_router
 from .core.spaces_router import router as spaces_router
 from .core import backup,policy,quota
 from .history import plan_instrument,settings_state as history_settings
@@ -60,6 +61,7 @@ from .modules.reminders.router import router as reminder_router
 from .modules.wealth.router import router as wealth_router,market_router as rag_router
 from .core.metrics import MetricsMiddleware,metrics_response,register_database_collector
 app.include_router(auth_router)
+app.include_router(signup_router)
 app.include_router(spaces_router)
 app.include_router(strategy_router)
 app.include_router(telegram_router)

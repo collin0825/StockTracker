@@ -10,6 +10,31 @@ export const check=(ok,what)=>{console.log(ok?'ok  ':'BAD ',what);if(!ok)problem
 
 const browser=await puppeteer.launch({executablePath:process.env.CHROME||'/usr/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--lang=zh-TW']})
 
+/** Runs in the page: what is hard to read or does not fit, one line for each kind. */
+function audit(){
+  const numbers=c=>{const m=(c.match(/[\d.]+/g)||[]).map(Number);return [m[0]||0,m[1]||0,m[2]||0,m[3]??1]}
+  const over=(a,b)=>[0,1,2].map(i=>a[i]*a[3]+b[i]*(1-a[3])).concat(1)
+  const light=c=>{const f=v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4};return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2])}
+  const found=new Set(),dialog=document.querySelector('dialog[open]'),root=dialog||document.body,texts=document.createTreeWalker(root,NodeFilter.SHOW_TEXT)
+  while(texts.nextNode()){
+    const words=texts.currentNode.textContent.trim(),e=texts.currentNode.parentElement
+    if(!words||e.closest('script,style,option,:disabled,.chart')||!e.checkVisibility({opacityProperty:true,visibilityProperty:true}))continue
+    const range=document.createRange();range.selectNodeContents(texts.currentNode);const box=range.getBoundingClientRect()
+    if(!box.width||box.right<=0||box.left>=innerWidth)continue
+    const style=getComputedStyle(e),size=parseFloat(style.fontSize),layers=[];let seen=1,behind=[255,255,255,1]
+    for(let p=e;p;p=p===dialog?null:p.parentElement){const s=getComputedStyle(p),c=numbers(s.backgroundColor);seen*=Number(s.opacity);if(c[3]>0)layers.push(c);if(c[3]===1)break}
+    for(const layer of layers.reverse())behind=over(layer,behind)
+    const ink=numbers(e.closest('svg')?style.fill:style.color);ink[3]*=seen
+    const [hi,lo]=[light(over(ink,behind)),light(behind)].sort((a,b)=>b-a),ratio=(hi+.05)/(lo+.05),large=size>=24||size>=18.66&&Number(style.fontWeight)>=600
+    const where=`${e.tagName.toLowerCase()}.${String(e.className?.baseVal??e.className).trim().replace(/ +/g,'.')}`
+    if(ratio<(large?3:4.5))found.add(`contrast ${ratio.toFixed(2)} in ${where}`)
+    if(size<12)found.add(`${size}px writing in ${where}`)
+  }
+  if(document.documentElement.scrollWidth>innerWidth+1||dialog&&dialog.scrollWidth>dialog.clientWidth+1)found.add('wider than the screen')
+  return [...found]
+}
+export const show=(who,theme)=>who.page.evaluate(t=>{localStorage.setItem('theme',t);window.applyTheme()},theme)
+
 /** Somebody at a screen `width` wide. `base`: through another address; `device`: the browser of an earlier person. */
 export async function person(name,width,{base=BASE,device}={}){
   const phone=width<500,context=device||await browser.createBrowserContext(),page=await context.newPage()
@@ -49,6 +74,12 @@ export async function person(name,width,{base=BASE,device}={}){
     await page.evaluate((s,v,n)=>{const e=document.querySelectorAll(s)[n],p=e.tagName==='SELECT'?HTMLSelectElement:HTMLInputElement;Object.getOwnPropertyDescriptor(p.prototype,'value').set.call(e,v);e.dispatchEvent(new Event(e.tagName==='SELECT'?'change':'input',{bubbles:true}))},sel,value,n)
   }
   who.ledger=async id=>{await who.fill('.space-bar select',id||await page.$eval('.space-bar option',o=>o.value));await who.quiet()}
+  /** What cannot be read or does not fit on the screen as it is now, in both looks. */
+  who.looks=async where=>{
+    const bad=[];await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}])   // colours that fade over would be measured halfway
+    for(const theme of ['light','dark']){await show(who,theme);bad.push(...(await page.evaluate(audit)).map(x=>`${where} ${theme}: ${x}`))}
+    return bad
+  }
   who.done=async()=>check(await who.until(async()=>!await page.$('dialog')),`${name}: the window closes`)
   if(!device)await who.visit(base)
   return who

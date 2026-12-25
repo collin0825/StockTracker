@@ -29,7 +29,7 @@ podman compose --profile funnel up -d webhook-gateway
 | A：僅 tailnet | `tailscale serve --bg 8089` | 已登入你 tailnet 的裝置 | **預設**。iPhone 的 Tailscale 開「隨選 VPN」 |
 | B：公開 Funnel | `tailscale funnel --bg 8089` | 網際網路上任何人（仍需 X-API-Key） | 不想在手機常駐 VPN 時使用 |
 
-網址為 `https://<電腦名稱>.<tailnet>.ts.net/api/v1/webhooks/apple-pay`。`tailscale serve status` 可查看目前設定，`tailscale serve reset` 會關閉全部 serve／funnel。
+網址為 `https://<電腦名稱>.<tailnet>.ts.net/api/v1/webhooks/apple-pay`。同一台電腦也用 `tailscale serve --bg 8088` 開放網站時，兩者不能共用 443，這裡改成 `--https=8443`，網址加上 `:8443`。`tailscale serve status` 可查看目前設定，`tailscale serve reset` 會關閉全部 serve／funnel。
 
 閘道後方所有請求看起來都來自同一來源 IP，因此限流實際上是全域的，個人使用足夠。
 

@@ -53,6 +53,45 @@ Windows 不用安裝 Python 或 Docker。
 
 網站只開在伺服器的 `127.0.0.1:8088`。建議在伺服器安裝 Tailscale 後執行 `tailscale serve --bg 8088`，手機和 Mac 就能用 HTTPS 連線，不必開放連接埠。先看 [開放到 Tailscale 之前](auth.md#開放到-tailscale-之前)。
 
+### 開放給自己和家人的裝置
+
+> 還沒有執行過，要等部署時一起做並逐項確認。指令與規則取自 Tailscale 官方文件：[Serve](https://tailscale.com/kb/1242/tailscale-serve)、[分享主機](https://tailscale.com/kb/1084/sharing)、[存取規則](https://tailscale.com/kb/1337/policy-syntax)。
+
+1. 在伺服器執行：
+
+   ```powershell
+   tailscale serve --bg 8088
+   tailscale serve status
+   ```
+
+   網址是 `https://<主機名稱>.<tailnet>.ts.net`。取消：`tailscale serve --https=443 off`。`tailscale serve reset` 會清掉**全部**設定，包括 Apple Pay 用的那一個。
+2. **不要對 8088 用 `tailscale funnel`**，那會把整個網站放上網際網路。Apple Pay 捷徑若要走 `webhook-gateway`，用另一個連接埠，例如 `tailscale serve --bg --https=8443 8089`。
+3. 家人在自己的 tailnet 時，用「分享主機」把這台伺服器分享給他，不必讓他加入你的 tailnet。
+4. **分享之前先限制存取規則。** 預設規則的來源是 `*`，官方文件寫明它包含分享進來的人，所以對方也連得到遠端桌面（3389）、Ollama（11434）等等。到 Tailscale 管理頁的 Access controls，把全開的那一條換成：
+
+   ```json
+   {
+     "grants": [
+       { "src": ["autogroup:member"], "dst": ["*"], "ip": ["*"] },
+       { "src": ["autogroup:shared"], "dst": ["*"], "ip": ["tcp:443"] }
+     ],
+     "tests": [
+       { "src": "family@example.com", "accept": ["100.100.100.100:443"], "deny": ["100.100.100.100:3389", "100.100.100.100:11434", "100.100.100.100:22"] }
+     ]
+   }
+   ```
+
+   第一條讓你自己的裝置照舊，第二條讓分享進來的人只能連 HTTPS。`tests` 的帳號與位址換成對方和伺服器的，存檔時 Tailscale 會檢查（如果不接受分享進來的帳號，就拿掉 `tests`，改用對方的手機實測）。原本若有別的規則，請保留需要的，只移除來源是 `*` 的那一條。
+
+部署後逐項確認：
+
+- [ ] 手機開得了 `https://….ts.net`，而且從手機連不到伺服器的 3389、11434（分享給家人後，用家人的手機再試一次）。
+- [ ] 「使用者管理 → 註冊與登入方式」最下面的「你現在的連線」是 `100.` 開頭的位址，並寫著經由這台電腦上的代理。寫著有代理不在信任清單時，先照 [來源位址](auth.md#來源位址) 處理。
+- [ ] 開啟 Tailscale 登入後重新整理，那一行會出現你的 Tailscale 帳號。
+- [ ] 家人的手機看得到「以某某繼續」，中文名字顯示正常；登出後不會自動登入。
+- [ ] 分享進來的人算不算免費方案的 6 人上限：官方文件沒有寫，要在管理頁的帳務頁面看實際人數。
+- [ ] Android 手機從 Chrome 安裝本站、離線開啟都正常。
+
 ## 日常操作（在伺服器上）
 
 ```powershell

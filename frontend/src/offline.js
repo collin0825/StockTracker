@@ -44,6 +44,8 @@ export function useWaiting(user){
 // The server may have it although the answer got lost: then only sending it again is safe, not changing it.
 export const mayBeRecorded=x=>x.tries>0&&!x.error
 const GONE='這筆剛剛已經送出，要修改請到記帳總覽'
+/** Everything this device keeps for somebody whose account was deleted. */
+export const forgetPerson=user=>alone(async()=>{for(const x of await waiting(user))await drop(x.ref);await dropKits()})
 export const forget=ref=>alone(async()=>{if(!await entry(ref))throw new Error(GONE.replace('修改','刪除'));await drop(ref)})
 // Not crypto.randomUUID: that one needs https.
 function reference(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;return [...b].map((x,i)=>([4,6,8,10].includes(i)?'-':'')+x.toString(16).padStart(2,'0')).join('')}

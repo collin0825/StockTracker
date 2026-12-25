@@ -71,15 +71,20 @@ function Rename({space,act,onClose}){
  return <Modal title="改名稱" onClose={onClose}><form className="form-stack" onSubmit={e=>{e.preventDefault();act(()=>patch('/spaces/'+space.id,{name}),'名稱已更新').then(onClose).catch(()=>{})}}><Field label="名稱"><input required maxLength={40} value={name} onChange={e=>setName(e.target.value)}/></Field><div className="modal-actions"><Button type="submit">保存</Button></div></form></Modal>
 }
 
+// A link to hand to somebody, and a warning when it would only open on this computer.
+const LocalOnly=()=>/^(localhost|127\.|\[::1\])/.test(location.hostname)&&<Notice>你現在用 <code>{location.host}</code> 開啟，其他裝置打不開這個網址。請改用家人也連得到的網址開啟本頁再產生。</Notice>
+export function ShareLink({title,link}){
+ const [copied,setCopied]=useState(false)
+ return <><code className="secret">{link}</code><LocalOnly/><div className="modal-actions">{navigator.share&&<Button secondary onClick={()=>navigator.share({title,url:link}).catch(()=>{})}><Share2 size={15}/>分享</Button>}<Button onClick={()=>navigator.clipboard?.writeText(link).then(()=>setCopied(true))}>{copied?<CheckIcon size={15}/>:<Copy size={15}/>}{copied?'已複製':'複製連結'}</Button></div></>
+}
+
 function Invite({space,act,onClose}){
- const [role,setRole]=useState('contributor'),[made,setMade]=useState(null),[copied,setCopied]=useState(false)
- const link=made&&location.origin+'/#join='+made.token,local=/^(localhost|127\.|\[::1\])/.test(location.hostname)
+ const [role,setRole]=useState('contributor'),[made,setMade]=useState(null),{data:site}=useLoad('/auth/status')
  return <Modal title={`邀請加入「${space.name}」`} onClose={onClose}><div className="form-stack">
   {!made?<><Field label="角色"><select value={role} onChange={e=>setRole(e.target.value)}>{Object.entries(ROLE_NAME).map(([k,n])=><option key={k} value={k}>{n}：{ROLE_HELP[k]}</option>)}</select></Field>{role==='owner'&&<Notice>擁有者可以移除任何人，包含你。通常選「編輯者」或「記帳者」就夠了。</Notice>}
-   <Notice>連結 72 小時內有效、只能用一次。對方要先有這個系統的帳號，由系統管理員在「使用者管理」建立。</Notice>{local&&<Notice>你現在用 <code>{location.host}</code> 開啟，其他裝置打不開這個網址。請改用家人也連得到的網址開啟本頁再產生。</Notice>}
+   <Notice>連結 72 小時內有效、只能用一次。{!site||site.signup==='closed'?'對方要先有這個系統的帳號，由系統管理員在「使用者管理」建立。':'對方還沒有帳號時，可以用這個連結直接建立一個。'}</Notice><LocalOnly/>
    <div className="modal-actions"><Button onClick={()=>act(()=>post(`/spaces/${space.id}/invites`,{role}),'已產生邀請連結').then(setMade).catch(()=>{})}><Link2 size={15}/>產生連結</Button></div></>
-  :<><p>把這個連結傳給對方（{ROLE_NAME[made.role]}）。<strong>關閉後就看不到了</strong>，需要時再產生新的。</p><code className="secret">{link}</code>
-   <div className="modal-actions">{navigator.share&&<Button secondary onClick={()=>navigator.share({title:'加入 '+space.name,url:link}).catch(()=>{})}><Share2 size={15}/>分享</Button>}<Button onClick={()=>navigator.clipboard?.writeText(link).then(()=>setCopied(true))}>{copied?<CheckIcon size={15}/>:<Copy size={15}/>}{copied?'已複製':'複製連結'}</Button></div></>}</div></Modal>
+  :<><p>把這個連結傳給對方（{ROLE_NAME[made.role]}）。<strong>關閉後就看不到了</strong>，需要時再產生新的。</p><ShareLink title={'加入 '+space.name} link={location.origin+'/#join='+made.token}/></>}</div></Modal>
 }
 
 // Who may look into one account. In the personal ledger: which households. In a household: which members see less, and one's own part.

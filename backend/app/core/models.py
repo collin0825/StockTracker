@@ -1,7 +1,7 @@
 """Login accounts, browser sessions, personal access tokens and the login audit trail (schema core)."""
 from datetime import datetime
 from decimal import Decimal
-from sqlalchemy import String,Boolean,DateTime,Integer,Numeric,Text,ForeignKey,Index,text
+from sqlalchemy import String,Boolean,DateTime,Integer,Numeric,Text,ForeignKey,Index,UniqueConstraint,text
 from sqlalchemy.dialects.postgresql import ARRAY,JSONB
 from sqlalchemy.orm import Mapped,mapped_column
 from ..db import Base,now
@@ -63,6 +63,35 @@ class ApiToken(Base):
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
     last_used_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
     expires_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+    revoked_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+
+class UserIdentity(Base):
+    """Another way to sign in as a user: somebody a provider vouches for (core/signup.py)."""
+    __tablename__='user_identities'
+    __table_args__=(UniqueConstraint('provider','subject'),{'schema':SCHEMA})
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id:Mapped[str]=mapped_column(ForeignKey('core.users.id',ondelete='CASCADE'),index=True)
+    provider:Mapped[str]=mapped_column(String(40))       # tailscale; free text, others may follow
+    subject:Mapped[str]=mapped_column(String(200))       # who, in the provider's own terms
+    email:Mapped[str]=mapped_column(String(200),default='')
+    email_verified:Mapped[bool]=mapped_column(Boolean,default=False)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    last_used_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+
+class SignupLink(Base):
+    """Lets several people make their own account; only the hash of the link's secret is stored."""
+    __tablename__='signup_links'
+    __table_args__={'schema':SCHEMA}
+    id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    token_hash:Mapped[str]=mapped_column(String(64),unique=True)
+    note:Mapped[str]=mapped_column(String(80),default='')
+    max_uses:Mapped[int]=mapped_column(Integer)
+    uses:Mapped[int]=mapped_column(Integer,default=0)
+    created_by:Mapped[str]=mapped_column(String(36))
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    expires_at:Mapped[datetime]=mapped_column(DateTime(timezone=True))
     revoked_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
 
 

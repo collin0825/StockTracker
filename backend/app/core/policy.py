@@ -41,9 +41,9 @@ R,W='GET','POST PUT PATCH DELETE'
 _RULES=[
     # ---- own account and user management: a leaked token must not be able to escalate
     (R,r'auth/me',()),
-    (R,r'auth/me/(sessions|tokens|tokens/scopes|events)',(SESSION,)),
+    (R,r'auth/me/(sessions|tokens|tokens/scopes|events|identities|deletion)',(SESSION,)),
     (W,r'auth/(logout|me)(/.*)?',(SESSION,)),
-    (R+' '+W,r'auth/(users|events)(/.*)?',('admin',SESSION)),
+    (R+' '+W,r'auth/(users|events|signup)(/.*)?',('admin',SESSION)),
     # ---- household spaces; roles inside a space are checked in core/spaces_router.py
     (R,r'spaces',()),
     (R,r'spaces/.+',('ledger:read',SESSION)),

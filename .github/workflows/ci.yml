@@ -79,7 +79,9 @@ jobs:
             -c 'promtool check rules rules.yml && promtool test rules rules.test.yml'
       - run: sh scripts/configure.sh
       - run: docker compose --profile funnel config -q
-      - run: docker compose build api web
+      - run: docker compose --profile funnel build api web webhook-gateway
+      - name: The web servers let nobody claim an identity or an address
+        run: sh scripts/test-proxy.sh
       - run: docker compose up -d web
       - name: The web page and the API behind it answer
         run: |
@@ -93,7 +95,7 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/v1/wealth/overview)" = 401
       - name: A backup can be made, checked and restored with the programs in the image
         run: sh scripts/test.sh -q tests/test_backup.py
-      - name: A shared ledger and a phone without a network, in a browser
+      - name: A shared ledger, a phone without a network, every page and registering, in a browser
         run: sh scripts/test-ui.sh
         timeout-minutes: 12
       - if: failure()

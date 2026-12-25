@@ -8,8 +8,8 @@ from sqlalchemy import select,func
 from ..config import settings
 from ..db import get_db,now
 from ..data import json_value
-from . import auth as A,policy,quota
-from .models import User,UserSession,ApiToken,LoginEvent,Space,SpaceMember
+from . import auth as A,policy,quota,signup
+from .models import User,UserIdentity,UserSession,ApiToken,LoginEvent,Space,SpaceMember
 
 Role=Literal['admin','member','viewer']
 
@@ -49,8 +49,9 @@ def status(request:Request,db=Depends(get_db)):
     """Lets the login page decide what to show; never requires a session."""
     users=db.scalar(select(func.count()).select_from(User))
     principal=A.resolve(request)
-    body={'authenticated':bool(principal and principal.id),'setup_required':not users,'user':None}
+    config=signup.load(db);body={'authenticated':bool(principal and principal.id),'setup_required':not users,'user':None,'signup':config.mode,'tailscale':None}
     if principal and principal.id:body['user']=me_view(db,principal)
+    else:body['tailscale']=signup.greeting(db,config,request)
     return body
 
 
@@ -96,7 +97,7 @@ def profile(data:ProfileInput,user=Depends(A.current_user),db=Depends(get_db)):
 
 
 class PasswordChange(Strict):
-    current_password:str=Field(min_length=1,max_length=128)
+    current_password:str=Field('',max_length=128)   # empty: the account has none yet, and Tailscale says who it is
     new_password:str=Field(min_length=1,max_length=128)
 
 
@@ -104,9 +105,7 @@ class PasswordChange(Strict):
 def change_password(data:PasswordChange,request:Request,user=Depends(A.current_user),db=Depends(get_db)):
     if user.via!='session':raise HTTPException(403,'請用瀏覽器登入後變更密碼')
     row=db.get(User,user.id)
-    if not A.verify_password(data.current_password,row.password_hash):
-        A.record(db,'password_change',False,user=row,reason='bad_current',ip=A.client_ip(request),user_agent=ua(request));db.commit()
-        raise HTTPException(400,'目前密碼不正確')
+    signup.confirm_person(db,request,row,data.current_password)
     A.set_password(db,row,data.new_password)
     revoked=A.revoke_sessions(db,row.id,keep=user.session_id)
     A.record(db,'password_change',True,user=row,ip=A.client_ip(request),user_agent=ua(request),detail={'other_sessions_revoked':revoked});db.commit()
@@ -143,7 +142,7 @@ def my_events(limit:int=Query(50,ge=1,le=200),user=Depends(A.current_user),db=De
     return json_value([event_view(x) for x in rows])
 
 
-def event_view(x):return {'id':x.id,'username':x.username,'event':x.event,'success':x.success,'reason':x.reason,'ip':x.ip,'user_agent':x.user_agent,'created_at':x.created_at}
+def event_view(x):return {'id':x.id,'username':x.username,'event':x.event,'success':x.success,'reason':x.reason,'method':(x.detail or {}).get('method',''),'how':(x.detail or {}).get('how',''),'ip':x.ip,'user_agent':x.user_agent,'created_at':x.created_at}
 
 
 def token_view(x):return {'id':x.id,'name':x.name,'prefix':x.prefix,'scopes':x.scopes,'space_ids':x.space_ids,'created_at':x.created_at,'last_used_at':x.last_used_at,'expires_at':x.expires_at,'revoked':x.revoked_at is not None}
@@ -190,7 +189,8 @@ def users(admin=Depends(A.require_admin),db=Depends(get_db)):
     active=dict(db.execute(select(UserSession.user_id,func.count()).where(UserSession.revoked_at.is_(None),UserSession.expires_at>now()).group_by(UserSession.user_id)).all())
     # How many households, never which ones: that is not an administrator's business.
     shared=dict(db.execute(select(SpaceMember.user_id,func.count()).join(Space,Space.id==SpaceMember.space_id).where(Space.kind=='household',Space.archived_at.is_(None),SpaceMember.left_at.is_(None)).group_by(SpaceMember.user_id)).all())
-    return json_value([{**A.user_view(x),'active_sessions':active.get(x.id,0),'households':shared.get(x.id,0),'ai_quota':quota.status(db,x)} for x in db.scalars(select(User).order_by(User.created_at))])
+    linked=set(db.scalars(select(UserIdentity.user_id)))
+    return json_value([{**A.user_view(x),'tailscale':x.id in linked,'active_sessions':active.get(x.id,0),'households':shared.get(x.id,0),'ai_quota':quota.status(db,x)} for x in db.scalars(select(User).order_by(User.created_at))])
 
 
 class UserCreate(Strict):
@@ -231,6 +231,10 @@ def user_patch(uid:str,data:UserPatch,admin=Depends(A.require_admin),db=Depends(
     losing_admin=(demoted and row.role=='admin') or (data.active is False and row.role=='admin' and row.active)
     if losing_admin and not A.active_admins(db,exclude=row.id):raise ValueError('至少要保留一位啟用中的管理員')
     if uid==admin.id and (data.active is False or demoted):raise ValueError('不能停用或降級自己的帳號')
+    if data.role=='admin' and row.role!='admin':
+        if not A.has_password(row):raise ValueError('這個帳號沒有密碼，只用 Tailscale 登入。系統管理員必須用密碼登入，請先替對方重設密碼')
+        if signup.drop_identities(db,row):   # whoever is signed in that way must not become an administrator
+            A.revoke_sessions(db,row.id);A.record(db,'identity_removed',True,user=row,detail={'by':admin.username,'why':'admin'})
     if data.display_name is not None:row.display_name=data.display_name.strip()
     if data.role:row.role=data.role
     if data.disabled_scopes is not None:row.disabled_scopes=policy.switched_off(data.disabled_scopes)
