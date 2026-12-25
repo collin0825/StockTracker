@@ -360,7 +360,7 @@ def delete_user(db,user):
         'DELETE FROM notification_outbox WHERE user_id=:u',
         'DELETE FROM reports WHERE user_id=:u',
         "DELETE FROM jobs WHERE payload->>'user_id'=:u",
-        "DELETE FROM app_settings WHERE key IN ('telegram:'||:u,'budget_alerts_sent:'||:u,'tg_setup:personal:'||:u,'tg_setup:alerts:'||:u,'tg_setup:join:'||:u,'tg_ask:'||:u,'tg_chats:'||:u)",
+        "DELETE FROM app_settings WHERE key IN ('telegram:'||:u,'budget_alerts_sent:'||:u,'tg_setup:personal:'||:u,'tg_setup:alerts:'||:u,'tg_setup:join:'||:u,'tg_ask:'||:u,'tg_expect:'||:u,'tg_chats:'||:u)",
         "UPDATE app_settings SET value=value #- ARRAY['people',CAST(:u AS text)] WHERE key='telegram_alerts'",
     ]
     removed=spaces.purge_ledger(db,uid)

@@ -3,7 +3,7 @@ import puppeteer from 'puppeteer-core'
 
 const BASE=process.env.BASE_URL
 export const SHOTS=process.env.SHOTS
-export const LEDGER_PAGES=['wealth','ledger','review','imports','advisor','ledger-settings','family','telegram']
+export const LEDGER_PAGES=['wealth','ledger','reminders','review','imports','advisor','ledger-settings','family','telegram']
 export const problems=[]
 export const wait=ms=>new Promise(r=>setTimeout(r,ms))
 export const check=(ok,what)=>{console.log(ok?'ok  ':'BAD ',what);if(!ok)problems.push(what)}

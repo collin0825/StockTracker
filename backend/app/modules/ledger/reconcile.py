@@ -8,6 +8,9 @@ candidate within one day is also accepted. Each transaction matches at most one 
 A purchase in a foreign currency is billed in TWD at the card's own rate. Such a line matches
 a purchase whose value at that day's board rate is close to it, and what was billed replaces
 the estimate, so spending, budgets and balances agree with the bank.
+
+A payment line matches a transfer to this card that is already in the ledger (typed in, or recorded with
+已繳 in a reminder): the same amount, a few days apart. Otherwise the card would be paid twice.
 """
 import csv
 import hashlib
@@ -31,6 +34,7 @@ DESC_HEADERS=('消費明細','交易說明','說明','摘要','商店名稱','�
 AMOUNT_HEADERS=('新臺幣金額','新台幣金額','台幣金額','臺幣金額','消費金額','交易金額','金額','amount','twd amount')
 PAYMENT_WORDS=('繳款','自動扣繳','扣繳','轉帳繳','payment','感謝您')
 MAX_ROWS=2000
+PAYMENT_DAYS=5   # until a transfer appears on the statement, over a long weekend
 BILLED=(Decimal('0.97'),Decimal('1.05'))  # against the board rate: the card's rate, the later day it takes, and a fee of about 1.5 %
 
 
@@ -124,7 +128,11 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
         else:
             start=datetime.combine(row['date']-window,time.min,TZ);end=datetime.combine(row['date']+window,time.max,TZ)
             T=LedgerTransaction;open_ones=select(T).where(T.space_id==space_id,T.is_reconciled.is_(False),T.direction==direction,T.occurred_at>=start,T.occurred_at<=end,(T.account_id==account_id)|(T.account_id.is_(None)),T.id.not_in(consumed))
-            match=None if is_payment else best(db.scalars(open_ones.where(T.amount==row['amount'],T.currency==row['currency'])),row)
+            if is_payment:
+                days=lambda t:abs((t.occurred_at.astimezone(TZ).date()-row['date']).days);wide=timedelta(days=max(PAYMENT_DAYS,window_days));arrived=(T.amount==row['amount'])&(T.currency==row['currency'])|(T.counter_amount==row['amount'])&(row['currency']==account.currency)
+                paid=db.scalars(select(T).where(T.space_id==space_id,T.is_reconciled.is_(False),T.direction=='transfer',T.counter_account_id==account_id,arrived,T.occurred_at>=datetime.combine(row['date']-wide,time.min,TZ),T.occurred_at<=datetime.combine(row['date']+wide,time.max,TZ),T.id.not_in(consumed)))
+                near=sorted(paid,key=lambda t:(days(t),t.created_at));match=(1.0,days(near[0]),near[0]) if near else None
+            else:match=best(db.scalars(open_ones.where(T.amount==row['amount'],T.currency==row['currency'])),row)
             if not match and not is_payment and row['currency']==account.currency==fx.BASE:
                 worth={};low,high=BILLED
                 for c in db.scalars(open_ones.where(T.currency!=fx.BASE)):
@@ -136,7 +144,8 @@ def import_statement(db,account_id,csv_text,filename='',mapping=None,window_days
                     tx.raw_payload={**(tx.raw_payload or {}),'estimated_twd':str(worth[tx])};tx.amount_twd=row['amount']
             if match:
                 score,_,tx=match;status='matched';tx_id=tx.id;consumed.add(tx.id)
-                tx.is_reconciled=True;tx.account_id=tx.account_id or account_id;tx.updated_at=now()
+                tx.is_reconciled=True;tx.updated_at=now()
+                if not is_payment:tx.account_id=tx.account_id or account_id   # where a payment came from, the card does not know
             else:
                 occurred=datetime.combine(row['date'],time(12,0),TZ)
                 norm=normalize_merchant(row['description'])

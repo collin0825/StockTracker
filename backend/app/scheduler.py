@@ -150,4 +150,8 @@ if __name__=='__main__':
             from .modules.jobs import maintenance
             with transaction() as db:maintenance(db,now())
         except Exception as exc:logging.warning('Scheduler: %s',type(exc).__name__)
+        try:   # on its own: trouble with anything above must not cost somebody a reminder
+            from .modules.reminders.service import tick
+            with transaction() as db:tick(db,now())
+        except Exception as exc:logging.warning('Reminders: %s',type(exc).__name__)
         clock_time.sleep(15)

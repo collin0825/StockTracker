@@ -201,10 +201,19 @@ class AccountInput(Strict):
     due_day:int|None=Field(None,ge=1,le=31)
     archived:bool=False
     version:int|None=None
+    remind_due:bool|None=None   # 提醒我繳款, for a credit card of one's own; None: as it is
 
     @field_validator('currency')
     @classmethod
     def known_currency(cls,v):return fx.check(v)
+
+    def fields(self):return self.model_dump(exclude={'version','remind_due'})
+
+
+def remind_due(db,space,row,on):
+    from ..reminders.service import follow_card
+    if space.personal:follow_card(db,row,on,now())
+    elif on:raise ValueError('共用帳本沒有繳款提醒，只有自己個人帳本的信用卡可以設定')
 
 
 @router.get('/accounts')
@@ -219,12 +228,16 @@ def accounts(space=Depends(current_space),db=Depends(get_db)):
         given={}
         for g in db.scalars(select(AccountGrant).where(AccountGrant.account_id.in_([x['id'] for x in rows if not x.get('shared_by')]))):given.setdefault(g.account_id,[]).append({'kind':g.grantee_kind,'id':g.grantee_id,'level':g.level})
         for x in rows:x['grants']=given.get(x['id'],[])
+    if space.personal:
+        from ..reminders.models import Reminder
+        on=set(db.scalars(select(Reminder.account_id).where(Reminder.user_id==space.user_id,Reminder.follows_card,Reminder.status=='active')))
+        for x in rows:x['remind_due']=x['id'] in on
     return rows
 
 
 @router.post('/accounts',status_code=201)
 def account_create(data:AccountInput,space=Depends(current_space),db=Depends(get_db)):
-    row=LedgerAccount(space_id=space.space_id,**data.model_dump(exclude={'version'}));db.add(row);db.flush()
+    row=LedgerAccount(space_id=space.space_id,**data.fields());db.add(row);db.flush();remind_due(db,space,row,data.remind_due)
     spaces.log(db,space.space_id,space.user_id,'account_created',f'新增帳戶「{row.name}」',row.id,(row.id,))
     if row.currency!=fx.BASE:fx.sync_soon(db,space.user_id)
     db.commit();return json_value(public(row))
@@ -235,7 +248,8 @@ def account_update(aid:str,data:AccountInput,space=Depends(current_space),db=Dep
     row=changeable_account(db,space,aid);fresh(space,row,data.version,lambda x:json_value(public(x)))
     if data.currency!=row.currency and db.scalar(select(LedgerTransaction.id).where(or_(LedgerTransaction.account_id==aid,LedgerTransaction.counter_account_id==aid)).limit(1)):
         raise ValueError('帳戶已有交易，不能更改幣別；請另建帳戶')
-    for k,v in data.model_dump(exclude={'version'}).items():setattr(row,k,v)
+    for k,v in data.fields().items():setattr(row,k,v)
+    remind_due(db,space,row,data.remind_due)
     if row.currency!=fx.BASE:fx.sync_soon(db,space.user_id)
     spaces.log(db,space.space_id,space.user_id,'account_changed',f'修改帳戶「{row.name}」'+('（已封存）' if row.archived else ''),aid,(aid,))
     db.commit();return json_value(public(row))
@@ -435,8 +449,15 @@ def transaction_create(data:ManualInput,space=Depends(current_space),db=Depends(
         tx.counter_amount=data.counter_amount
     if data.split and not duplicate and (data.split.parts or data.split.paid_by):split.assign(db,space,tx,data.split.paid_by,data.split.method,data.split.pairs())
     if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,space.user_id)
+    if tx.direction=='transfer' and tx.counter_account_id:bills_paid(db,space)
     db.commit()
     return {**tx_view(db,tx,category_map(db,space.space_id)),'duplicate':duplicate}
+
+
+def bills_paid(db,space):
+    """Money reached a card: a reminder for that bill is done."""
+    from ..reminders.service import settle_all
+    if space.personal:db.flush();settle_all(db,space.user_id,now())
 
 
 @router.patch('/transactions/{tid}')
@@ -601,6 +622,7 @@ def statement_import(data:ImportInput,space=Depends(current_space),user=Depends(
     if space.personal:split.rebill(db,user,[r['transaction_id'] for r in results if r['billed']])
     spaces.log(db,space.space_id,space.user_id,'imported',f'匯入帳單「{batch.filename or "CSV"}」：對到 {batch.matched}、新增 {batch.created}',batch.id,(data.account_id,))
     for tid in created:enqueue(db,'ledger_classify',{'transaction_id':tid,'user_id':space.user_id},queue='ledger',priority=40)
+    if any(r['direction']=='transfer' for r in results):bills_paid(db,space)
     db.commit()
     return {'import':json_value(public(batch)),'results':results,'errors':errors}
 

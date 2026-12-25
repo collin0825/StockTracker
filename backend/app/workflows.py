@@ -191,6 +191,10 @@ def create_outbox(db,report):
     return box
 
 
+class NotSent(ValueError):
+    """Telegram was out of reach and has certainly received nothing."""
+
+
 def send_outbox(box_id):
     from .telegram import configuration,call
     with transaction() as db:
@@ -215,12 +219,19 @@ def send_outbox(box_id):
                     if not report:raise ValueError('報告已依保存期限清理，無法寄出舊圖表')
                     png=render_chart(report)
                 result=call(config['token'],'sendPhoto',{'chat_id':config['chat_id'],'caption':part['caption']},photo=png)
-            else:result=call(config['token'],'sendMessage',{'chat_id':config['chat_id'],'text':part,'link_preview_options':{'is_disabled':True}})
+            else:
+                part=part if isinstance(part,dict) else {'text':part}
+                result=call(config['token'],'sendMessage',{'chat_id':config['chat_id'],'text':part['text'],'link_preview_options':{'is_disabled':True},**({'reply_markup':{'inline_keyboard':part['keyboard']}} if part.get('keyboard') else {})})
             delivered.append(result['message_id'])
             with transaction() as db:db.get(Outbox,box_id).message_ids=list(delivered)
         with transaction() as db:db.get(Outbox,box_id).status='sent'
         return {'status':'sent','parts':len(delivered)}
-    except Exception:
+    except Exception as exc:
+        again=getattr(exc,'unsent',False) and not delivered and box.report_id.startswith('reminder:')   # a computer that just woke up has no network yet
+        with transaction() as db:
+            box=db.get(Outbox,box_id)
+            if again:box.status='pending'
+        if again:raise NotSent('暫時連不上 Telegram，稍後再試') from None
         with transaction() as db:
             box=db.get(Outbox,box_id)
             box.status='unknown'
@@ -394,6 +405,7 @@ def handle_job(db,job):
         elif aid=='A10':
             from .modules.jobs import snapshot_all
             result=snapshot_all(db)
+        elif aid=='A11':result={'status':'waiting','message':'收到帳單照片或口語的提醒時才會執行'}
         else:result={'status':'replay_ready','message':'監控引擎可重播，正式行情待接入'}
         agent.last_run_at=now()
         agent.last_status='ok'

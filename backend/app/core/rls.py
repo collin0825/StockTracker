@@ -82,7 +82,7 @@ OWN_ACCOUNT='EXISTS (SELECT 1 FROM ledger.accounts a WHERE a.id={0}.account_id A
 
 # Tables whose rows name their space.
 SPACE_COLUMN={
-    'ledger.accounts':'user_id','ledger.categories':'user_id','ledger.transactions':'user_id','ledger.merchant_memory':'user_id',
+    'ledger.accounts':'user_id','ledger.reminders':'user_id','ledger.categories':'user_id','ledger.transactions':'user_id','ledger.merchant_memory':'user_id',
     'ledger.statement_imports':'user_id','ledger.settlements':'space_id','wealth.holdings':'user_id','wealth.net_worth_snapshots':'user_id',
     'wealth.advisor_questions':'user_id',  # who asked, whichever ledger it was about
     'core.space_events':'space_id',        # the activity list quotes merchants and amounts
@@ -98,6 +98,7 @@ POLICIES|={
         ('give_back','DELETE',"grantee_kind='space' AND "+mine('grantee_id'),None)],   # when a member leaves
     'ledger.account_owners':[('own_account','ALL',_owners,_owners),('my_part','SELECT',mine('user_id'),None)],
     'ledger.transaction_shares':[(('own_transaction','ALL')+2*('EXISTS (SELECT 1 FROM ledger.transactions t WHERE t.id=transaction_shares.transaction_id AND '+mine('t.user_id')+')',))],
+    'ledger.reminder_events':[(('own_reminder','ALL')+2*('EXISTS (SELECT 1 FROM ledger.reminders r WHERE r.id=reminder_events.reminder_id AND '+mine('r.user_id')+')',))],
     'ledger.statement_lines':[(('own_import','ALL')+2*('EXISTS (SELECT 1 FROM ledger.statement_imports i WHERE i.id=statement_lines.import_id AND '+mine('i.user_id')+')',))],
     # Seen from both sides; made only by somebody who may use both.
     'ledger.transaction_links':[(name,command,using,check) for either in [mine('origin_space_id')+' OR '+mine('space_id')] for name,command,using,check in (

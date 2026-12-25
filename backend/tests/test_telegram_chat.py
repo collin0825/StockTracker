@@ -86,7 +86,7 @@ def test_unclear_messages_are_asked_not_recorded(db,phone):
     assert '哪一個是金額' in phone.send('iPhone 15 30000');phone.press('30,000 元');assert booked(db)[-1].merchant_raw=='iPhone 15'
     assert '是什麼' in phone.send('77') and '哪一類' in phone.press('記一筆');tx=booked(db)[-1];assert (tx.amount,tx.merchant_norm,tx.status)==(77,'','needs_review')
     phone.press('外食');assert not db.query(MerchantMemory).filter(MerchantMemory.merchant_norm.in_(['','未填品項'])).count()
-    count=len(booked(db));assert '不是花費' in phone.send('ATM 3000') and '看不懂' in phone.send('你好') and '只看得懂文字' in phone.send('',photo=[1]) and len(booked(db))==count
+    count=len(booked(db));assert '不是花費' in phone.send('ATM 3000') and '看不懂' in phone.send('你好') and '只看得懂文字' in phone.send('',voice={}) and len(booked(db))==count
 
 
 def test_accounts_dates_income_currency_and_several_lines(db,phone):

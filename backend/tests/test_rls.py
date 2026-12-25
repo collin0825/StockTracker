@@ -13,6 +13,7 @@ from app.db import Base,Session,engine,now,owner_engine
 from app.models import Instrument
 from app.modules.ledger import router as ledger_router
 from app.modules.ledger.models import AccountGrant,AccountOwner,Category,LedgerAccount,LedgerTransaction,MerchantMemory,Settlement,StatementImport,StatementLine,TransactionLink,TransactionShare
+from app.modules.reminders.models import Reminder,ReminderEvent
 from app.modules.wealth import queries
 from app.modules.wealth.models import AdvisorQuestion,Holding,NetWorthSnapshot
 from test_auth import make_user,signed_in as login
@@ -25,6 +26,7 @@ def fill(db,sid,uid):
     """One row in every protected table for a space; returns its account and transaction."""
     account=LedgerAccount(space_id=sid,name='帳戶',kind='bank');db.add(account);db.flush()
     tx=LedgerTransaction(space_id=sid,account_id=account.id,occurred_at=now(),amount=100,direction='expense',merchant_raw='店',merchant_norm='店',created_by=uid);db.add(tx);db.flush()
+    bill=Reminder(user_id=sid,name='卡費',due_on=date(2026,1,1),cycle_on=date(2026,1,1),anchor_day=1);db.add(bill);db.flush();db.add(ReminderEvent(reminder_id=bill.id,due_on=date(2026,1,1),step='d0',result='queued'))
     copy=LedgerTransaction(space_id=sid,occurred_at=now(),amount=100,direction='expense',merchant_raw='店',created_by=uid);batch=StatementImport(space_id=sid,account_id=account.id);db.add_all([copy,batch]);db.flush()
     category=db.scalar(select(Category.id).where(Category.space_id==sid).limit(1))
     db.add_all([MerchantMemory(space_id=sid,merchant_norm='店',category_id=category,source='user'),StatementLine(import_id=batch.id,account_id=account.id,occurred_on=date(2026,1,1),amount=1,description='x',fingerprint=sid,status='unmatched'),

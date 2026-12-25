@@ -14,12 +14,13 @@ from .models import AppSetting
 from .db import now
 
 class TelegramError(ValueError):
-    """Telegram refused, or could not be reached (code 0). The text is safe to show."""
-    def __init__(self,message,code=0):super().__init__(message);self.code=code
+    """Telegram refused, or could not be reached (code 0). The text is safe to show.
+    `unsent`: certainly nothing arrived there, so trying again cannot send it twice."""
+    def __init__(self,message,code=0,unsent=False):super().__init__(message);self.code=code;self.unsent=unsent or code==429
 
 
 LEGACY_KEY='telegram'
-TOPICS=('reports','budget_alerts','system_alerts')
+TOPICS=('reports','budget_alerts','system_alerts','reminders')
 
 
 def key_for(user_id):return 'telegram:'+user_id
@@ -62,7 +63,7 @@ def recipients(db,topic):
     """[(user id, configuration)] of active people whose own bot is on and who want this kind of message."""
     from .core.auth import principal_for
     from .core.models import User
-    needs={'reports':'research:read','budget_alerts':'ledger:read','system_alerts':'admin'}[topic];found=[]
+    needs={'reports':'research:read','budget_alerts':'ledger:read','reminders':'ledger:read','system_alerts':'admin'}[topic];found=[]
     for user in db.scalars(select(User).where(User.active.is_(True)).order_by(User.created_at,User.id)):
         if not principal_for(user,'telegram').has(needs):continue
         try:config=configuration(db,user.id)
@@ -117,7 +118,7 @@ def check_token(token):
 
 
 def call(token,method,payload=None,photo=None,timeout=None):
-    if method not in {'getMe','getChat','getUpdates','sendMessage','sendPhoto','setMySettings','getManagedBotToken','setManagedBotAccessSettings','setMyCommands','answerCallbackQuery','editMessageText'}:raise ValueError('不支援的 Telegram 操作')
+    if method not in {'getMe','getChat','getUpdates','sendMessage','sendPhoto','setMySettings','getManagedBotToken','setManagedBotAccessSettings','setMyCommands','answerCallbackQuery','editMessageText','getFile'}:raise ValueError('不支援的 Telegram 操作')
     if not token:raise ValueError('尚未設定 Telegram Bot Token')
     from .connectors import client
     logging.getLogger('httpx').setLevel(logging.WARNING)
@@ -138,7 +139,23 @@ def call(token,method,payload=None,photo=None,timeout=None):
             return data['result']
     except (httpx.RequestError,ValueError) as exc:
         if isinstance(exc,TelegramError):raise
-        raise TelegramError('Telegram 連線未確認，請稍後檢查；錯誤內容已隱藏憑證') from None
+        raise TelegramError('Telegram 連線未確認，請稍後檢查；錯誤內容已隱藏憑證',unsent=isinstance(exc,(httpx.ConnectError,httpx.ConnectTimeout,httpx.PoolTimeout))) from None
+
+
+def download(token,file_id,limit):
+    """A file somebody sent to the bot, kept in memory only."""
+    path=call(token,'getFile',{'file_id':file_id}).get('file_path','')
+    if not re.fullmatch(r'[\w./-]{1,300}',path) or '..' in path:raise TelegramError('Telegram：沒有拿到檔案')
+    from .connectors import client
+    try:
+        with client() as http,http.stream('GET',f"{settings().telegram_api_url.rstrip('/')}/file/bot{token}/{path}",follow_redirects=False) as response:
+            if response.status_code!=200:raise TelegramError('Telegram：沒有拿到檔案',response.status_code)
+            data=b''
+            for part in response.iter_bytes():
+                data+=part
+                if len(data)>limit:raise ValueError(f'照片太大，請傳 {limit//1_000_000} MB 以內的照片。')
+            return data
+    except httpx.RequestError:raise TelegramError('Telegram：沒有拿到檔案') from None
 
 
 def split_text(text,limit=3500):

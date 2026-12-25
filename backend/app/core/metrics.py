@@ -31,7 +31,7 @@ CLASSIFY=Counter('ledger_classification_source_total','How each transaction was 
 OVERRIDE=Counter('ledger_classification_override_total','User changed an automatic category',['previous_source'])
 RECONCILE=Counter('ledger_reconcile_lines_total','Statement lines by outcome',['status'])
 
-AGENT_MODULE={'A9':'ledger','A10':'wealth'}
+AGENT_MODULE={'A9':'ledger','A10':'wealth','A11':'ledger'}
 
 
 def module_for(agent_id):return AGENT_MODULE.get(agent_id,'market')

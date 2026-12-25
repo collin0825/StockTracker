@@ -74,6 +74,9 @@ _RULES=[
     (W,r'ledger/(accounts|categories|imports|memory)(/[^/]+)?',('ledger:write',),'manage'),
     (R,r'ledger/.+',('ledger:read',)),
     (W,r'ledger/.+',('ledger:write',)),
+    # ---- reminders of the caller; never about a shared ledger
+    (R,r'reminders',('ledger:read',)),
+    (W,r'reminders(/.+)?',('ledger:write',)),
     # ---- wealth; the advisor and what-if read spending as well as net worth
     (W,r'wealth/ask',('ai:use','wealth:read','ledger:read'),'view'),
     (R,r'wealth/what-if',('wealth:read','ledger:read'),'view'),
@@ -155,12 +158,12 @@ def normalize(scopes,held):
 # ---------- background jobs ----------
 
 def job_module(kind):
-    if kind.startswith('ledger_') or kind=='fx_sync':return 'ledger'
+    if kind.startswith(('ledger_','reminder_')) or kind=='fx_sync':return 'ledger'
     if kind in ('wealth_ask','net_worth_snapshot','budget_alert'):return 'wealth'
     return 'research'
 
 
-JOB_KINDS={'ledger':('ledger_classify','ledger_embed_memory','fx_sync'),'wealth':('wealth_ask','net_worth_snapshot','budget_alert')}
+JOB_KINDS={'ledger':('ledger_classify','ledger_embed_memory','fx_sync','reminder_send','reminder_read'),'wealth':('wealth_ask','net_worth_snapshot','budget_alert')}
 
 
 def hidden_job_kinds(principal):

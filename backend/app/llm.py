@@ -1,4 +1,5 @@
 """Native provider adapters. All real inference is OFF until explicitly configured."""
+import base64
 import json
 import re
 import os
@@ -77,6 +78,17 @@ def normalize(kind,data):
     raise ValueError('未知的回應格式')
 
 
+MAX_IMAGES=4
+IMAGE_TOKENS=1500   # more than a model takes for one picture
+
+
+def add_images(provider,body,images):
+    """Pictures are private: they stay in the house. Counted by number, not by the length of their base64 text."""
+    if provider.kind!='ollama' or not provider.is_free or re.search(r'[:-]cloud$',provider.model.lower()):raise ValueError('照片只能交給地端模型，不會送到雲端')
+    if len(images)>MAX_IMAGES:raise ValueError(f'一次最多讀 {MAX_IMAGES} 張照片')
+    body['messages'][-1]['images']=[base64.b64encode(x).decode() for x in images];return len(images)*IMAGE_TOKENS
+
+
 def reserve(provider,agent_id,input_bound):
     with transaction() as db:
         budget=db.scalar(select(Budget).where(Budget.id=='global').with_for_update())
@@ -109,7 +121,7 @@ def reserve(provider,agent_id,input_bound):
         return usage.id
 
 
-def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output_model=ResearchOutput,system_prompt=None):
+def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output_model=ResearchOutput,system_prompt=None,images=()):
     with transaction() as db:
         if not llm_flags(db)['enabled'] and not local_only:raise ValueError('全域 LLM 開關已關閉，沒有呼叫模型')
         agent=db.get(Agent,agent_id)
@@ -131,6 +143,7 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
         if not packed['items']:raise ValueError('輸入額度不足以容納結構化回應契約，請增加上限')
         packed['items'].pop()
         packed['omitted_items']+=1
+    if images:bound+=add_images(provider,body,images)
     usage_id=reserve(provider,agent_id,bound)
     stage='request';reason='';truncated=False;error_message=''
     started=time.monotonic()

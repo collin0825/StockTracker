@@ -8,8 +8,8 @@ from .config import settings
 from zoneinfo import ZoneInfo
 from .data import upsert_instrument,save_bar,digest
 
-AGENTS=[('A1','台股資料收集','行情、營收、財報、法人與交易日曆'),('A2','美股與總經','美股觀測、利率、匯率與原物料'),('A3','全球事件整理','RSS／公告去重及證據整理'),('A4','資料品質','價格、缺漏、延遲與來源完整度'),('A5','量化研究與風控','選股、回測與模擬帳務'),('A6','綜合研判','結合來源證據與反向觀察'),('A7','報告與通知','盤前規則報告與 Telegram Outbox'),('A8','盤中監控','條件觸發與去重；等待行情接入'),('A9','記帳分類','商家記憶、向量比對與模型分類；不確定者進待審核'),('A10','財務顧問','跨記帳與台股的唯讀查詢工具問答，附數據依據')]
-AGENT_CALLS={'A9':300,'A10':40}
+AGENTS=[('A1','台股資料收集','行情、營收、財報、法人與交易日曆'),('A2','美股與總經','美股觀測、利率、匯率與原物料'),('A3','全球事件整理','RSS／公告去重及證據整理'),('A4','資料品質','價格、缺漏、延遲與來源完整度'),('A5','量化研究與風控','選股、回測與模擬帳務'),('A6','綜合研判','結合來源證據與反向觀察'),('A7','報告與通知','盤前規則報告與 Telegram Outbox'),('A8','盤中監控','條件觸發與去重；等待行情接入'),('A9','記帳分類','商家記憶、向量比對與模型分類；不確定者進待審核'),('A10','財務顧問','跨記帳與台股的唯讀查詢工具問答，附數據依據'),('A11','圖片與提醒解讀','讀帳單照片與口語的提醒；只用地端模型，照片不保存，結果要本人確認')]
+AGENT_CALLS={'A9':300,'A10':40,'A11':100}
 
 SOURCES=[
  ('finmind_night','FinMind・台指期夜盤','TW','https://api.finmindtrade.com/api/v4/data','api','FINMIND_TOKEN','https://finmind.github.io/tutor/TaiwanMarket/Derivative/',False),
@@ -59,7 +59,9 @@ def seed(db):
     from .strategy_service import seed_strategies
     ensure_personal(db);seed_strategies(db)
     for aid,name,desc in AGENTS:
-        if not db.get(Agent,aid):db.add(Agent(id=aid,name=name,description=desc,llm_enabled=False,config={'max_calls':AGENT_CALLS.get(aid,4),'schedule':'依系統工作流','daily_budget':0}))
+        if not db.get(Agent,aid):
+            db.add(Agent(id=aid,name=name,description=desc,llm_enabled=False,config={'max_calls':AGENT_CALLS.get(aid,4),'schedule':'依系統工作流','daily_budget':0}));db.flush()
+            if aid=='A11':seed_reader(db)
     from .core.auth import ensure_initial_admin
     ensure_initial_admin(db)
     for sid,name,group,url,access,key,license_url,enabled in SOURCES:
@@ -87,6 +89,15 @@ def seed(db):
             ('event-postclose','每日盤後整理','17:50',[0,1,2,3,4],True,{}),
         ]:
             if db.get(WorkflowEvent,eid):db.add(Schedule(name=name,event_id=eid,time=time,weekdays=weekdays,trading_days_only=trade,action='event',source_ids=[],config=config))
+
+
+def seed_reader(db):
+    """Once: the reader of pictures gets settings of its own on the model that already runs at home, so that it
+    does not use up the few calls of the research reports. The same context size, or the model would be loaded again."""
+    base=db.scalar(select(Provider).where(Provider.kind=='ollama',Provider.enabled.is_(True),Provider.is_free.is_(True),Provider.model!='').order_by(Provider.name).limit(1))
+    if not base:return
+    own=Provider(name='看圖與提醒（地端）',kind='ollama',base_url=base.base_url,model=base.model,enabled=True,thinking=False,context_tokens=base.context_tokens,is_free=True,max_input_tokens=12000,max_output_tokens=800,daily_calls=100,timeout_seconds=180);db.add(own);db.flush()
+    agent=db.get(Agent,'A11');agent.provider_id=own.id;agent.llm_enabled=True
 
 
 def seed_demo(db):

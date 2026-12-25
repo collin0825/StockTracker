@@ -9,7 +9,7 @@ from ..workflows import enqueue
 
 TZ=ZoneInfo('Asia/Taipei')
 PAST_DAY='已經跨日，不能用今天的數字代替'
-KINDS={'ledger_classify','ledger_embed_memory','rag_index','rag_ask','wealth_ask','net_worth_snapshot','budget_alert','fx_sync','database_backup'}
+KINDS={'ledger_classify','ledger_embed_memory','rag_index','rag_ask','wealth_ask','net_worth_snapshot','budget_alert','fx_sync','database_backup','reminder_send','reminder_read'}
 
 
 def handle(db,job):
@@ -61,6 +61,12 @@ def handle(db,job):
         from ..core.backup import make
         return make(db,manual=p.get('manual',False))
     if job.kind=='budget_alert':return budget_alert(db,p.get('user_id'))
+    if job.kind=='reminder_send':
+        from .reminders.service import prepare
+        return prepare(db,p,now())
+    if job.kind=='reminder_read':
+        from .reminders.reader import read
+        return read(db,p)
 
 
 def snapshot_all(db,day=None):
@@ -130,6 +136,8 @@ def maintenance(db,stamp):
     if tw.minute%10==0:
         enqueue(db,'rag_index',{},queue='ledger',dedup_key='maintenance:rag_index:'+slot,priority=70)
         enqueue(db,'ledger_embed_memory',{},queue='ledger',dedup_key='maintenance:embed_memory:'+slot,priority=60)
+        from .reminders.service import tidy
+        tidy(db,stamp)
     # Bank rates for foreign-currency accounts: after the bank closes, and every half hour while a
     # transaction is still waiting for its first rate (e.g. an overseas Apple Pay purchase).
     from .wealth import fx

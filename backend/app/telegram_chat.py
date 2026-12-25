@@ -4,7 +4,7 @@ Only the person who connected the bot is answered, only in their private chat, a
 rights of their role. No model is asked here. What cannot be read in one way is asked back.
 
 Nothing is recorded twice: a transaction is identified by the message it came from, so a repeated
-update, a double tap or a restart finds the first one again.
+update, a double tap or a restart finds the first one again. Reminders are in modules/reminders/bot.py.
 """
 import base64
 import logging
@@ -29,7 +29,7 @@ TZ=ZoneInfo('Asia/Taipei')
 NO_ITEM='未填品項'
 MAX_LINES=20
 ASK_HOURS=48
-COMMANDS=[('today','今天花了多少'),('month','本月支出與分類'),('budget','預算還剩多少'),('recent','最近幾筆'),('stock','查收盤價，例如 /stock 2330'),('report','最新的研究報告'),('assets','總資產（要先在網站開啟）'),('owe','共用帳本：誰該還誰多少'),('help','怎麼使用')]
+COMMANDS=[('today','今天花了多少'),('month','本月支出與分類'),('budget','預算還剩多少'),('recent','最近幾筆'),('stock','查收盤價，例如 /stock 2330'),('report','最新的研究報告'),('assets','總資產（要先在網站開啟）'),('reminders','繳款與其他提醒，可以修改'),('remind','設定提醒，例如 /remind 1/5 繳卡費 12846'),('owe','共用帳本：誰該還誰多少'),('help','怎麼使用')]
 WORDS={'今天':'today','今日':'today','今日支出':'today','今天花多少':'today','今天花了多少':'today','本月':'month','這個月':'month','本月支出':'month','這個月花多少':'month','預算':'budget','最近':'recent','報告':'report','總資產':'assets','資產':'assets','餘額':'assets','分帳':'owe','欠款':'owe','誰欠誰':'owe','說明':'help','幫助':'help','?':'help','？':'help'}
 HELP='''直接傳一行就能記帳：
 午餐 120
@@ -38,6 +38,13 @@ HELP='''直接傳一行就能記帳：
 拉麵 1200日圓
 
 一次傳多行，會記成多筆。最後面可以加上帳戶或卡片名稱。
+
+設定提醒：
+提醒我 1/5 繳國泰卡費 12846
+每個月 5 號提醒我繳房租 15000
+下週五早上九點提醒我繳電話費
+或傳帳單的照片，說明寫「帳單提醒」
+/reminders 提醒清單，可以修改或刪除
 
 查詢：
 /today 今天花了多少
@@ -113,7 +120,10 @@ class Chat:
                 try:self.press(self.query.get('data') or '')
                 finally:self.answered()
             elif self.message.get('text'):self.read(self.message['text'])
-            elif any(k in self.message for k in ('photo','voice','audio','video','document','sticker','location','contact')):self.say('目前只看得懂文字，例如：午餐 120')
+            elif self.message.get('photo') or self.message.get('document'):
+                from .modules.reminders.bot import Flow
+                Flow(self).photo(self.message)
+            elif any(k in self.message for k in ('voice','audio','video','sticker','location','contact')):self.say('目前只看得懂文字和照片，例如：午餐 120')
         except TelegramError:raise
         except ValueError as exc:self.say(str(exc)[:500])
 
@@ -123,13 +133,23 @@ class Chat:
         except TelegramError:pass
 
     def read(self,text):
+        from .modules.reminders import words
+        from .modules.reminders.bot import Flow
         text=text.strip();first,_,rest=text.partition(' ')
         if text.startswith('/'):return self.command(first[1:].split('@')[0].lower(),rest.strip())
         if text in WORDS:return self.command(WORDS[text],'')
+        if words.is_list(text):return Flow(self).list()
+        if words.is_bill_photo(text) and Flow(self).pointed(text):return
+        if Flow(self).answered(text):return
         lines=[x.strip() for x in text.splitlines() if x.strip()]
         if len(lines)>MAX_LINES:raise Refused(f'一次最多 {MAX_LINES} 筆，請分開傳。')
         sent=datetime.fromtimestamp(self.message['date'],TZ) if self.message.get('date') else now().astimezone(TZ)
-        for n,line in enumerate(lines):self.line(line,f'{self.message["message_id"]}.{n}',sent,alone=len(lines)==1)
+        for n,line in enumerate(lines):
+            ref=f'{self.message["message_id"]}.{n}'
+            if words.is_reminder(line):   # before anything looks for an amount: 提醒我 1/5 繳卡費 12846 is no expense
+                try:Flow(self).text(line,ref)
+                except Refused as exc:self.say(str(exc))   # the other lines still count
+            else:self.line(line,ref,sent,alone=len(lines)==1)
 
     # ---------- bookkeeping ----------
     def line(self,line,ref,sent,alone=True):
@@ -201,6 +221,9 @@ class Chat:
     # ---------- buttons ----------
     def press(self,data):
         kind,_,rest=data.partition(':')
+        if kind[:1]=='r':
+            from .modules.reminders.bot import Flow
+            return Flow(self).press(kind,rest)
         if kind in ('b','a'):
             ref,_,number=rest.rpartition(':')
             with transaction() as db:
@@ -258,6 +281,10 @@ class Chat:
             if not argument:raise Refused('請加上股票代號或名稱，例如：/stock 2330')
             return self.quote(argument)
         if name=='report':return self.report()
+        if name in ('reminders','remind'):
+            from .modules.reminders.bot import EXAMPLE,Flow
+            if name=='reminders' or not argument:return Flow(self).list() if name=='reminders' else self.say('要提醒你什麼？'+EXAMPLE)
+            return Flow(self).text(argument.splitlines()[0],f'{self.message["message_id"]}.0')
         view={'today':today_view,'month':month_view,'budget':budget_view,'recent':recent_view,'assets':assets_view,'owe':owe_view}.get(name)
         if not view:raise Refused('沒有這個指令。傳 /help 看用法。')
         with transaction() as db:
@@ -402,19 +429,26 @@ def exact_instrument(db,text):
 def _asked(space_id):return 'tg_ask:'+space_id
 
 
-def keep(db,space_id,ref,line,sent):
-    """The text a question is about; for a short time and only the newest twenty."""
+def keep(db,space_id,ref,line,sent,**more):
+    """The text a question is about, or Telegram's number for a photo; for a short time and only the newest twenty."""
     row=db.get(AppSetting,_asked(space_id),with_for_update=True);limit=(now()-timedelta(hours=ASK_HOURS)).isoformat()
     items={k:v for k,v in (row.value if row else {}).items() if v['at']>limit}
-    items[ref]={'line':line or '','sent':sent.isoformat(),'at':now().isoformat()};items=dict(sorted(items.items(),key=lambda x:x[1]['at'])[-MAX_LINES:])
+    items[ref]={'line':line or '','sent':sent.isoformat(),'at':now().isoformat(),**{k:v for k,v in more.items() if v}};items=dict(sorted(items.items(),key=lambda x:x[1]['at'])[-MAX_LINES:])
     if row:row.value=items
     else:db.add(AppSetting(key=_asked(space_id),value=items))
     db.flush()
 
 
-def kept(db,space_id,ref):
+def kept(db,space_id,ref,part=None):
     row=db.get(AppSetting,_asked(space_id));item=(row.value if row else {}).get(ref)
+    if part:return item.get(part) if item and now()-datetime.fromisoformat(item['at'])<timedelta(hours=ASK_HOURS) else None
     return (item['line'],datetime.fromisoformat(item['sent']).astimezone(TZ)) if item else ('',now().astimezone(TZ))
+
+
+def last_photo(db,space_id,since,group=None):
+    """(Telegram's number, the message) of the newest photo since then, or of an album."""
+    row=db.get(AppSetting,_asked(space_id));found=[(v['at'],v['photo'],ref) for ref,v in (row.value if row else {}).items() if v.get('photo') and datetime.fromisoformat(v['at'])>=since and (group is None or v.get('group')==group)]
+    return max(found)[1:] if found else None
 
 
 # ---------- called from outside ----------

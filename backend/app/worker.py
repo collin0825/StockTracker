@@ -5,7 +5,7 @@ from datetime import timedelta
 from sqlalchemy import select,or_,and_,update
 from .db import transaction,now
 from .models import Job,Source,Agent
-from .workflows import handle_job,send_outbox
+from .workflows import NotSent,handle_job,send_outbox
 from .connectors import SourceRateLimited
 from .core.quota import acting_for
 
@@ -58,9 +58,9 @@ def run_one(queue):
     except Exception as exc:
         with transaction() as db:
             job=db.get(Job,jid)
-            if isinstance(exc,SourceRateLimited):
+            if isinstance(exc,(SourceRateLimited,NotSent)):
                 job.status='pending'
-                job.scheduled_at=exc.retry_at
+                job.scheduled_at=getattr(exc,'retry_at',None) or now()+timedelta(minutes=1)
                 job.attempts=max(0,job.attempts-1)
                 job.lease_until=None
                 job.error=str(exc)

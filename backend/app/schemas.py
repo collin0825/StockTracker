@@ -43,6 +43,7 @@ class TelegramInput(Strict):
     reports: bool = True
     budget_alerts: bool = True
     system_alerts: bool = True
+    reminders: bool = True
     system_alert_level: Literal['warning','info'] = 'warning'
     # Bookkeeping by message; None = leave as it is.
     chat: bool | None = None

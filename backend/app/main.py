@@ -42,7 +42,7 @@ from .source_guide import free_key_guide
 from .sector_analysis import market_industries
 
 
-LLM_AGENTS=('A3','A6','A9','A10')
+LLM_AGENTS=('A3','A6','A9','A10','A11')
 
 
 @asynccontextmanager
@@ -56,6 +56,7 @@ from .strategy_api import router as strategy_router
 from .telegram_api import router as telegram_router
 from .modules.external_mcp.router import router as external_mcp_router
 from .modules.ledger.router import router as ledger_router,webhooks as webhook_router
+from .modules.reminders.router import router as reminder_router
 from .modules.wealth.router import router as wealth_router,market_router as rag_router
 from .core.metrics import MetricsMiddleware,metrics_response,register_database_collector
 app.include_router(auth_router)
@@ -63,7 +64,7 @@ app.include_router(spaces_router)
 app.include_router(strategy_router)
 app.include_router(telegram_router)
 app.include_router(external_mcp_router)
-for module_router in (ledger_router,webhook_router,wealth_router,rag_router):app.include_router(module_router)
+for module_router in (ledger_router,reminder_router,webhook_router,wealth_router,rag_router):app.include_router(module_router)
 register_database_collector()
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(CORSMiddleware,allow_origins=settings().cors_origins.split(','),allow_credentials=False,allow_methods=['GET','POST','PATCH','PUT','DELETE'],allow_headers=['Authorization','Content-Type','Idempotency-Key','X-Requested-With'])
@@ -646,7 +647,7 @@ def cancel(jid:str,user=Depends(current_user),db=Depends(get_db)):
 def reports(user=Depends(current_user),db=Depends(get_db)):
     """The caller's own reports and deliveries, for administrators too."""
     newest=lambda model:db.scalars(select(model).where(owned_by(db,model,user.id)).order_by(model.created_at.desc()).limit(30))
-    return json_value({'reports':[public(x) for x in newest(Report)],'deliveries':[public(x) for x in newest(Outbox)]})
+    return json_value({'reports':[public(x) for x in newest(Report)],'deliveries':[public(x) for x in newest(Outbox) if not x.report_id.startswith('reminder:')]})
 
 
 def own_report(db,rid,user):

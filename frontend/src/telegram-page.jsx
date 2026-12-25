@@ -5,7 +5,7 @@ import {Badge,Button,Field,Check,ErrorBox,Notice,Panel,useLoad} from './componen
 import {ConnectFlow,ago,usePolling} from './telegram-connect'
 import {Heading} from './research-pages'
 
-const EMPTY={enabled:false,include_charts:true,chat_id:'',bot_token:'',clear_token:false,reports:true,budget_alerts:true,system_alerts:true,system_alert_level:'warning',chat:true,show_balances:false,ledger:''}
+const EMPTY={enabled:false,include_charts:true,chat_id:'',bot_token:'',clear_token:false,reports:true,budget_alerts:true,reminders:true,system_alerts:true,system_alert_level:'warning',chat:true,show_balances:false,ledger:''}
 
 // Everyone's own bot. Nobody, administrators included, can see or use another person's.
 export function Telegram(props){
@@ -34,6 +34,7 @@ export function Telegram(props){
     <Check checked={form.reports} onChange={e=>set('reports',e.target.checked)}>盤前／盤後報告（內容是我的自選股與策略）</Check>
     <Check checked={form.include_charts} disabled={!form.reports} onChange={e=>set('include_charts',e.target.checked)}>報告附上大盤與產業圖表</Check>
     <Check checked={form.budget_alerts} onChange={e=>set('budget_alerts',e.target.checked)}>我的預算提醒（接近或超過預算時）</Check>
+    <Check checked={form.reminders} onChange={e=>set('reminders',e.target.checked)}>繳款與自訂提醒（在 <a href="#reminders">提醒</a> 設定）</Check>
     {admin&&(data?.alerts_by_alert_bot?<p className="small muted">系統告警由獨立的告警 bot 發送，在 <a href="#telegram-bots">Telegram 機器人</a> 設定。</p>:<><Check checked={form.system_alerts} onChange={e=>set('system_alerts',e.target.checked)}>系統告警（連接 <a href="#telegram-bots">告警 bot</a> 之前，先由這個機器人發送）</Check>
      {form.system_alerts&&<Field label="告警等級"><select value={form.system_alert_level} onChange={e=>set('system_alert_level',e.target.value)}><option value="warning">嚴重與警告（建議）</option><option value="info">全部，包含單一資料來源失敗等提醒</option></select></Field>}</>)}
     <Button type="submit" busy={props.busy} disabled={!data?.configured}>儲存</Button></form></Panel></div>
@@ -44,7 +45,7 @@ export function Telegram(props){
     {!!shared.length&&<Field label="傳訊息時記到" hint="記到個人時，每一筆下面都有按鈕可以分享到共用帳本。"><select value={form.ledger} onChange={e=>set('ledger',e.target.value)}><option value="">我的個人帳本</option>{shared.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}{form.ledger&&!shared.some(x=>x.id===form.ledger)&&<option value={form.ledger}>已不能使用（改記到個人帳本）</option>}</select></Field>}
     <p className="small muted">訊息會經過 Telegram 的伺服器，所以餘額預設不顯示。只有你本人的私人對話有作用。</p>
     <Button type="submit" busy={props.busy}>儲存</Button></form>
-   <ul className="chat-examples"><li><code>午餐 120</code>記一筆，之後可以改分類或復原</li><li><code>昨天 計程車 250 現金</code>指定日期和帳戶</li><li><code>+50000 薪水</code>記收入</li><li><code>/today</code>今天花了多少</li><li><code>/budget</code>預算還剩多少</li><li><code>/stock 2330</code>查收盤價</li><li><code>/help</code>全部用法</li></ul></div></Panel>}
+   <ul className="chat-examples"><li><code>午餐 120</code>記一筆，之後可以改分類或復原</li><li><code>昨天 計程車 250 現金</code>指定日期和帳戶</li><li><code>+50000 薪水</code>記收入</li><li><code>提醒我每月 5 號繳房租 15000</code>到期前通知你</li><li>傳帳單照片，讀出金額和截止日後設成提醒（照片不保存）</li><li><code>/today</code>今天花了多少</li><li><code>/budget</code>預算還剩多少</li><li><code>/stock 2330</code>查收盤價</li><li><code>/help</code>全部用法</li></ul></div></Panel>}
   <details className="advanced"><summary>進階：使用自己在 BotFather 建立的 bot</summary><Panel><div className="two-columns"><form className="form-stack" onSubmit={save}>
     <Field label="Bot Token" hint="留空保留既有設定，儲存後不會再顯示。"><input type="password" value={form.bot_token} onChange={e=>set('bot_token',e.target.value)} autoComplete="new-password" placeholder={data?.token_configured?'已設定，輸入新的可替換':'貼上 BotFather 提供的 Token'}/></Field>
     <Field label="Chat ID" hint="可用「載入最近對話」選擇，不必自己查。"><input value={form.chat_id} onChange={e=>set('chat_id',e.target.value)} placeholder="例如 123456789"/></Field>
