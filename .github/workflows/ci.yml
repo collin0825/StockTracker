@@ -69,6 +69,8 @@ jobs:
     # file or web proxy before the images are published and scripts/deploy.py picks them up.
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      ENGINE: docker   # podman is installed there too, but the images are built with docker
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s scripts/tests

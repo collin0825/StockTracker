@@ -9,7 +9,7 @@
 #   KEEP=1 sh scripts/test-ui.sh     leaves the copy running to look at; the next run removes it
 set -eu
 cd "$(dirname "$0")/.."
-engine=$(command -v podman || command -v docker)
+engine=${ENGINE:-$(command -v podman || command -v docker)}   # GitHub's machines have both; the images are in one of them
 name=wealth-os-ui-test
 backend=${BACKEND_IMAGE:-localhost/twstock-backend:0.2}
 web=${WEB_IMAGE:-localhost/twstock-web:0.2}
