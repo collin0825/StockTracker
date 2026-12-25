@@ -12,6 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends age && rm -rf /
 COPY --from=postgres /client /opt/postgres
 COPY --chown=10001:10001 backend/ ./
 # The compose file travels with the release so a deploy host never mixes versions (docs/deploy.md).
+# The folder first: BuildKit would give a folder it makes for the copy the mode of the file, and nobody could enter it.
+RUN mkdir release
 COPY --chmod=0644 compose.yaml ./release/compose.yaml
 RUN useradd --create-home --uid 10001 research
 USER research

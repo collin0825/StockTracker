@@ -90,10 +90,11 @@ else { & $wsl --terminate $Distro }
 # --- Start at boot, without a login ----------------------------------------------------------
 # WSL belongs to a user and refuses the SYSTEM account, so the task runs as the current user (S4U:
 # no password is stored). The endless sleep also keeps the instance alive.
+# Priority 4 is normal; tasks get 7 otherwise, which puts their processor and disk work behind everything else.
 $action = New-ScheduledTaskAction -Execute $wsl -Argument "-d $Distro -u root --exec /bin/sleep infinity"
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType S4U -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -Priority 4 -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue
 Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName $Task

@@ -142,6 +142,12 @@ class DeployTest(Case):
         with self.assertRaises(deploy.DeployError) as caught:host.run('sh','-c','printf "pulling 10%%\\rContainer api unhealthy\\nError: executing docker-compose --env-file x: exit status 1\\n" >&2; exit 1')
         self.assertIn('api unhealthy',str(caught.exception));self.assertNotIn('--env-file',str(caught.exception))
 
+    def test_the_compose_file_is_read_as_root(self):
+        """Images up to 860a3e5 keep it in a folder that only root can enter."""
+        host=self.saved[1]({**deploy.DEFAULTS,"engine":"docker"});asked=[]
+        host.run=lambda *args,**kw:asked.append(args) or SimpleNamespace(stdout=b"image: ${IMAGE_TAG}")
+        self.assertIn("IMAGE_TAG",host.release_compose("x/","sha-1"));self.assertEqual(asked[0][asked[0].index("--user")+1],"0")
+
     def test_timer_never_contains_secrets(self):
         text=json.dumps({str(k):v for k,v in deploy.timer_files({**deploy.DEFAULTS}).items()})
         self.assertIn('deploy.py',text);self.assertNotIn('PASSWORD',text)

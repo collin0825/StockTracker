@@ -41,5 +41,5 @@ if command -v launchctl >/dev/null; then
   launchctl bootout "gui/$(id -u)/com.wealth-os.deploy" 2>/dev/null || true
   rm -f "$HOME/Library/LaunchAgents/com.wealth-os.deploy.plist"
 fi
-echo "已打包到 $folder（$(du -h "$folder/database.dump" | cut -f1)）。裡面有全部帳務資料與金鑰，搬完請刪除"
+echo "已打包到 ${folder}（$(du -h "$folder/database.dump" | cut -f1)）。裡面有全部帳務資料與金鑰，搬完請刪除"
 echo "這台電腦的資料沒有刪除；要改回這裡執行：$(basename "$engine") start" $services

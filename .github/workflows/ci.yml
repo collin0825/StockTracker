@@ -94,6 +94,9 @@ jobs:
       - run: sh scripts/configure.sh
       - run: docker compose --profile funnel config -q
       - run: docker compose --profile funnel build api web webhook-gateway
+      - name: A deployment host can take the compose file out of the image
+        # As scripts/deploy.py does it, as the user the image runs as.
+        run: docker run --rm --network none --entrypoint cat localhost/twstock-backend:0.2 /app/release/compose.yaml | cmp - compose.yaml
       - name: The web servers let nobody claim an identity or an address
         run: sh scripts/test-proxy.sh
       - run: docker compose up -d web

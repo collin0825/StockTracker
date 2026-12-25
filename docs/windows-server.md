@@ -13,7 +13,7 @@ Windows Server
 
 Windows 不用安裝 Python 或 Docker。
 
-> **狀態（2026-12-25）**：Linux 端與搬資料已在隔離的 Ubuntu 24.04 實際演練（見文末）。`setup.ps1` 只做過語法與設定檔合併測試，**還沒在真正的 Windows Server 執行過**，尤其要確認「重開機且沒人登入時會自動啟動」。
+> **狀態（2026-12-25）**：正式環境已搬到一台 Windows 11 企業版主機，Mac 上的正式版已停止。實際執行過的指令、結果與日常操作見 [部署紀錄](deployment-log.md)。Windows Server 本身還沒有試過。
 
 ## 需求
 
@@ -47,7 +47,7 @@ Windows 不用安裝 Python 或 Docker。
 6. **驗收**：登入、帳務筆數、AI 分類、發送測試告警；**重新開機且不登入**，幾分鐘後網站仍要打得開。
 7. **刪除兩邊的搬家資料夾**。裡面有全部帳務資料與金鑰。
 
-要退回 Mac：先在伺服器停止服務，再執行 `export.sh` 最後印出的那行 `podman start …`。切換後新增的資料不會回到 Mac，所以要儘早驗收。
+要退回 Mac：先在伺服器停止服務，再執行 `export.sh` 最後印出的那行 `podman start …`（完整指令見 [部署紀錄](deployment-log.md#退回-mac)）。切換後新增的資料不會回到 Mac，所以要儘早驗收。
 
 ## 從其他裝置連線
 
@@ -107,8 +107,8 @@ wsl -d wealth-os -u root -- tail -f /root/.wealth-os/deploy.log
 
 ## `setup.ps1` 對 Windows 做了什麼
 
-- 沒有 WSL 時安裝它；安裝一個名為 `wealth-os` 的 Ubuntu 24.04，不影響其他 WSL 系統。
-- 在使用者的 `.wslconfig` 設定 `instanceIdleTimeout=-1` 與 `vmIdleTimeout=-1`，其他設定保留，原檔備份為 `.wslconfig.before-wealth-os`。沒有這兩項，WSL 會在閒置約 15 秒後停止，[systemd 服務也擋不住](https://learn.microsoft.com/windows/wsl/systemd)。
+- 沒有 WSL 時安裝它（微軟的安裝檔，先核對簽章；在 SSH 裡也能執行）；安裝一個名為 `wealth-os` 的 Ubuntu 24.04，不影響其他 WSL 系統。
+- 在使用者的 `.wslconfig` 設定 `instanceIdleTimeout=-1` 與 `vmIdleTimeout=-1`，並在沒有設定過時加上 `memory=6GB`，免得 WSL 和同一台的模型伺服器搶記憶體（要改用 `setup.ps1 -Memory 8GB`）。其他設定保留，原檔備份為 `.wslconfig.before-wealth-os`。沒有這兩項，WSL 會在閒置約 15 秒後停止，[systemd 服務也擋不住](https://learn.microsoft.com/windows/wsl/systemd)。
 - 建立工作排程器工作「Wealth OS」：開機時以目前使用者的身分啟動，不需要登入，也不儲存密碼。
 - 只有加入 `database.dump` 的資料夾才會匯入資料；重複執行不會覆蓋已經安裝的系統。
 

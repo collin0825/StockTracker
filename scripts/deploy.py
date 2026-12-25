@@ -202,7 +202,8 @@ class Host:
         for name in IMAGES:self.run(self.engine,'pull','-q',f'{prefix}{name}:{tag}')
 
     def release_compose(self,prefix,tag):
-        text=self.run(self.engine,'run','--rm','--network','none','--entrypoint','cat',f'{prefix}backend:{tag}','/app/release/compose.yaml').stdout.decode()
+        # As root: the folder in the images up to 860a3e5 can only be entered by root.
+        text=self.run(self.engine,'run','--rm','--network','none','--user','0','--entrypoint','cat',f'{prefix}backend:{tag}','/app/release/compose.yaml').stdout.decode()
         if 'IMAGE_TAG' not in text:raise DeployError('這個版本的映像沒有附 compose.yaml')
         return text
 
