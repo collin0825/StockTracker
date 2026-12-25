@@ -545,6 +545,6 @@ podman compose up -d
 | 記帳 | [記帳說明](docs/ledger.md)、[Apple Pay 捷徑](docs/apple-pay-shortcut.md)、[Telegram](docs/telegram.md) |
 | 研究 | [策略研究](docs/strategy-research.md)、[籌碼流向](docs/institutional-flows.md)、[事件與排程](docs/events-and-schedules.md) |
 | 資料與模型 | [資料來源](docs/data-sources.md)、[免費 API 金鑰](docs/free-api-keys.md)、[模型接入](docs/model-routing.md)、[向量服務](docs/embedding-server.md)、[MCP](docs/mcp.md) |
-| 介面與監控 | [介面與主題](docs/ui.md)、[監控](docs/observability.md) |
+| 介面與監控 | [介面設計](docs/design.md)、[監控](docs/observability.md) |
 
 TradingView Lightweight Charts™，Copyright (с) 2025 TradingView, Inc. [https://www.tradingview.com/](https://www.tradingview.com/)。圖表內署名與頁尾連結依授權保留，套件採 Apache 2.0，見 [第三方署名](docs/third-party-notices.md)。各資料來源的內容授權依來源規定。

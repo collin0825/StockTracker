@@ -4,7 +4,7 @@ import {fmt} from './api'
 const money=v=>'NT$'+fmt(v)
 const WEEK=['日','一','二','三','四','五','六']
 // One hue in four steps, the most spent farthest from the background; colours in styles.css.
-const STEPS=['step-1','step-2','step-3','step-4']
+const STEPS=['heat-1','heat-2','heat-3','heat-4']
 
 // ---------- one cell per day ----------
 
@@ -33,7 +33,7 @@ export function SpendingCalendar({month,days,selected,onSelect,onShow}){
 // ---------- parts of the month ----------
 
 // Fixed order, checked for color blindness between neighbours; a category keeps its color from month to month.
-const HUES=[1,2,3,4,5,6].map(n=>`var(--hue-${n})`),OTHER='var(--hue-other)'
+const HUES=[1,2,3,4,5,6].map(n=>`var(--cat-${n})`),OTHER='var(--cat-other)'
 
 /** Leaf totals → at most six top-level groups and 「其他」, each with the category ids it stands for. */
 export function groupSpending(rows,categories){

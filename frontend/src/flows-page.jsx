@@ -3,8 +3,8 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Download} from 'lucide-react'
 import {fmt,post} from './api'
-import {Badge,Button,DataTable,Empty,ErrorBox,Notice,Panel,useLoad} from './components'
-import {Heading} from './research-pages'
+import {Heading,TabBar,Badge,Button,DataTable,Empty,ErrorBox,Notice,Panel,useLoad} from './components'
+import {useTab} from './site'
 
 const WHO=[['total','三大法人'],['foreign','外資'],['trust','投信']],WEEK='日一二三四五六'
 const plain=d=>new Date(d+'T00:00:00'),day=d=>{const x=plain(d);return `${x.getMonth()+1}/${x.getDate()}`},dayLong=d=>`${day(d)}（${WEEK[plain(d).getDay()]}）`
@@ -112,13 +112,13 @@ function Missing({sessions,progress,needs,why=''}){
 }
 
 export function Flows(props){
- const [who,setWho]=useState('total'),[selected,select]=useState(''),{data,error,loading}=useLoad('/market/flows?who='+who,props.refresh),s=data?.sessions,group=data?.groups.find(g=>g.id===selected),detail=useRef(null)
- const open=id=>{props.setSelected(id);props.go('research')}
+ const [who,setWho]=useTab(WHO.map(x=>x[0])),[selected,select]=useState(''),{data,error,loading}=useLoad('/market/flows?who='+who,props.refresh),s=data?.sessions,group=data?.groups.find(g=>g.id===selected),detail=useRef(null)
+ const open=id=>{props.setSelected(id);props.go('research/stock')}
  function choose(id,jump){select(id);if(id&&jump)requestAnimationFrame(()=>detail.current?.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'}))}
- return <><Heading title="籌碼流向" subtitle={s?.last?`外資、投信和自營商買賣了哪些產業。資料到 ${dayLong(s.last)}`:'外資、投信和自營商買賣了哪些產業。'}>
+ return <><Heading note={s?.last&&`資料到 ${dayLong(s.last)}`}>
    {s&&!s.ready&&!data.progress.waiting&&props.me?.role==='admin'&&<Button secondary busy={props.busy} onClick={()=>props.act(()=>post('/sources/twse_institutional_history/sync'),'已開始在背景補抓，完成後會顯示在這裡').catch(()=>{})}><Download size={15}/>現在補抓</Button>}</Heading>
   <ErrorBox message={error}/>
-  {data&&<><div className="tabs page-tabs" role="group" aria-label="買賣的人">{WHO.map(([id,label])=><button key={id} aria-pressed={who===id} className={who===id?'active':''} onClick={()=>setWho(id)}>{label}</button>)}</div>
+  {data&&<><TabBar pill label="買賣的人" items={WHO.map(([id,name])=>({id,name}))} current={who} onPick={setWho}/>
    <div className={loading?'flow-loading':''}><div className={s.ready?'flow-layout':''}><Panel title={`產業買賣超｜${data.who_name}`} description={s.ready?`${day(s.first)}–${day(s.last)}，${s.need} 個交易日。點泡泡或清單看細節。`:''}>
      {s.ready?<><Bubbles groups={data.groups} quadrants={data.quadrants} selected={selected} onSelect={id=>choose(id,true)} who={data.who_name}/>
       <ul className="flow-legend"><li><i className="bought"/>近 20 日買超</li><li><i className="sold"/>近 20 日賣超</li><li><i className="sizes"/>越大，近 20 日金額越大</li></ul>

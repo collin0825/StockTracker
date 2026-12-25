@@ -1,13 +1,13 @@
 import React,{useEffect,useState} from 'react'
 import {InstallApp} from './install-app'
-import {PiggyBank,Sun,Moon,SunMoon,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Unlock} from 'lucide-react'
+import {Sun,Moon,SunMoon,KeyRound,LogOut,Monitor,ShieldCheck,UserPlus,Trash2,Copy,Unlock} from 'lucide-react'
 import {api,post,patch,del,dateTime} from './api'
-import {Button,Field,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
+import {Button,Field,Heading,TabBar,Check,Badge,ErrorBox,Notice,Panel,Stat,Modal,DataTable,useLoad} from './components'
 import {waitingForAnyone} from './offline'
 import {chooseTheme,useChosenTheme} from './theme'
+import {ROLE,useTab} from './site'
 import {LeavePanel,RegisterForm,SignupSettings,TailscaleSignIn,WaysIn,strongEnough,usePermit} from './signup-pages'
 
-const ROLE={admin:'系統管理員',member:'一般使用者',viewer:'只能查看'}
 const MODULE=[['research','台股研究','行情、自選股、策略、報告'],['ledger','記帳','交易、分類、預算、對帳'],['wealth','淨值與持股','總資產、實盤持股']]
 // users.disabled_scopes in words, for the user list.
 const switchedOff=u=>[...MODULE.flatMap(([k,n])=>u.disabled_scopes.includes(k+':read')?['沒有'+n]:u.disabled_scopes.includes(k+':write')&&u.role!=='viewer'?[n+'唯讀']:[]),...(u.disabled_scopes.includes('ai:use')&&u.role!=='viewer'?['沒有 AI']:[])]
@@ -27,7 +27,7 @@ export function LoginPage({status,onDone}){
  const may=permit.valid||status?.signup==='open',making=may&&(choice??(permit.valid&&!!permit.link)),known=status?.tailscale   // a sign-up link opens the form; somebody invited may have an account already
  useEffect(()=>{waitingForAnyone().then(setUnsent).catch(()=>{})},[])
  async function submit(e){e.preventDefault();setError('');setBusy(true);try{await post('/auth/login',form);onDone()}catch(x){setError(x.message)}finally{setBusy(false)}}
- return <main className="login"><div className="login-card"><span className="brand-icon"><PiggyBank size={27}/></span><h1>Wealth OS</h1>
+ return <main className="login"><div className="login-card"><div className="login-brand"><span className="brand-mark" aria-hidden="true">W</span><h1>Wealth OS</h1></div>
   {status?.setup_required?<><p>尚未建立任何帳號。請先執行 <code>sh scripts/configure.sh</code> 產生 <code>INITIAL_ADMIN_PASSWORD</code>，重啟 API 後以 <code>admin</code> 登入；或在容器內執行：</p><pre className="login-code">podman compose exec api python -m app.core.users create-admin 你的帳號</pre></>:
   <>{making?<p>建立你的帳號。自選股、記帳與淨值從空白開始，只有你自己看得到。</p>:<p>請登入。每位使用者的自選股、策略、記帳與淨值彼此分開。</p>}
    {permit.invite&&!permit.refused&&<Notice>你收到共用帳本的邀請。{making?'建立帳號後就可以加入。':may?'已經有帳號請登入，還沒有的話可以建立一個。':permit.waiting?'':'登入後就可以加入。'}</Notice>}{permit.refused&&<Notice>{permit.refused}{permit.invite?' 已經有帳號的話，登入後仍然可以加入。':''}</Notice>}
@@ -36,7 +36,7 @@ export function LoginPage({status,onDone}){
    <Field label="帳號"><input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} autoComplete="username" autoCapitalize="none" required autoFocus={!known}/></Field>
    <Field label="密碼"><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete="current-password" required/></Field>
    <Check checked={form.remember} onChange={e=>setForm({...form,remember:e.target.checked})}>在這台裝置保持登入 30 天</Check>
-   <Button type="submit" busy={busy}>登入</Button></form><p className="muted small">連續輸入錯誤 5 次會鎖定 15 分鐘；忘記密碼請聯絡系統管理員重設。</p>{may&&<Button secondary onClick={()=>setChoice(true)}><UserPlus size={15}/>建立新帳號</Button>}</>}</>}
+   <Button type="submit" busy={busy} className="yuzu">登入</Button></form><p className="muted small">連續輸入錯誤 5 次會鎖定 15 分鐘；忘記密碼請聯絡系統管理員重設。</p>{may&&<Button secondary onClick={()=>setChoice(true)}><UserPlus size={15}/>建立新帳號</Button>}</>}</>}
  </div></main>
 }
 
@@ -56,17 +56,17 @@ export function PasswordForm({user,forced,onDone}){
 }
 
 export function ForcedPassword({user,onDone,onLogout}){
- return <main className="login"><div className="login-card"><KeyRound size={28}/><h1>設定新密碼</h1><p>{user?.display_name||user?.username}，繼續使用前請先變更密碼。變更後其他裝置會被登出。</p><PasswordForm user={user} forced onDone={onDone}/><Button ghost onClick={onLogout}><LogOut size={14}/>改用其他帳號</Button></div></main>
+ return <main className="login"><div className="login-card"><div className="login-brand"><span className="brand-mark" aria-hidden="true"><KeyRound size={18}/></span><h1>設定新密碼</h1></div><p>{user?.display_name||user?.username}，繼續使用前請先變更密碼。變更後其他裝置會被登出。</p><PasswordForm user={user} forced onDone={onDone}/><Button ghost onClick={onLogout}><LogOut size={14}/>改用其他帳號</Button></div></main>
 }
 
-function Tabs({tab,setTab,items}){return <div className="tabs page-tabs">{items.map(([k,l])=><button key={k} className={tab===k?'active':''} onClick={()=>setTab(k)}>{l}</button>)}</div>}
+const PARTS=[['profile','個人資料與密碼'],['sessions','登入裝置'],['tokens','存取權杖'],['events','登入紀錄']],ADMIN_PARTS=[['users','帳號'],['signup','註冊與登入方式'],['quota','AI 額度預設值'],['events','全部登入紀錄']]
+function Tabs({tab,setTab,items,label}){return <TabBar pill label={label} items={items.map(([id,name])=>({id,name}))} current={tab} onPick={setTab}/>}
 
 export function Account(props){
- const [tab,setTab]=useState('profile'),[refresh,setRefresh]=useState(0)
+ const [tab,setTab]=useTab(PARTS.map(x=>x[0])),[refresh,setRefresh]=useState(0)
  const {data:me}=useLoad('/auth/me',props.refresh+refresh)
- return <><div className="page-heading"><div><h1>帳號與登入</h1><p>你的密碼、登入裝置、程式存取權杖與登入紀錄。資料只屬於你的帳號。</p></div></div>
-  <div className="stats-row"><Stat label="帳號" value={me?.username||'—'} detail={ROLE[me?.role]}/><Stat label="上次登入" value={me?.last_login_at?dateTime(me.last_login_at).split(' ')[0]:'—'} detail={me?.last_login_at?dateTime(me.last_login_at):''}/><Stat label="密碼更新" value={me?.has_password===false?'還沒設定':me?.password_changed_at?dateTime(me.password_changed_at).split(' ')[0]:'—'}/><Stat label="目前連線方式" value={me?.via==='session'?'瀏覽器登入':me?.via==='token'?'存取權杖':'系統權杖'}/></div>
-  <Tabs tab={tab} setTab={setTab} items={[['profile','個人資料與密碼'],['sessions','登入裝置'],['tokens','存取權杖'],['events','登入紀錄']]}/>
+ return <>  <div className="stats-row"><Stat label="帳號" value={me?.username||'—'} detail={ROLE[me?.role]}/><Stat label="上次登入" value={me?.last_login_at?dateTime(me.last_login_at).split(' ')[0]:'—'} detail={me?.last_login_at?dateTime(me.last_login_at):''}/><Stat label="密碼更新" value={me?.has_password===false?'還沒設定':me?.password_changed_at?dateTime(me.password_changed_at).split(' ')[0]:'—'}/><Stat label="目前連線方式" value={me?.via==='session'?'瀏覽器登入':me?.via==='token'?'存取權杖':'系統權杖'}/></div>
+  <Tabs label="帳號與登入" tab={tab} setTab={setTab} items={PARTS}/>
   {tab==='profile'&&<div className="two-columns"><Panel title="個人資料"><Profile me={me} act={props.act} onSaved={()=>setRefresh(x=>x+1)}/></Panel><Panel title={me?.has_password===false?'設定密碼':'變更密碼'} description="變更後，除了這個裝置以外的登入都會被登出。"><PasswordForm user={me} onDone={()=>setRefresh(x=>x+1)}/></Panel></div>}
   {tab==='profile'&&<><WaysIn key={String(me?.has_password)} me={me} onChanged={()=>setRefresh(x=>x+1)}/><Appearance/><InstallApp/>{me&&<LeavePanel me={me}/>}</>}
   {tab==='sessions'&&<Sessions act={props.act} refresh={props.refresh}/>}
@@ -119,14 +119,14 @@ function Events({path,refresh,showUser}){
 }
 
 export function Users(props){
- const [n,setN]=useState(0),[tab,setTab]=useState('users'),[create,setCreate]=useState(false),[reset,setReset]=useState(null),[remove,setRemove]=useState(null),[limit,setLimit]=useState(null),[rights,setRights]=useState(null)
+ const [n,setN]=useState(0),[tab,setTab]=useTab(ADMIN_PARTS.map(x=>x[0])),[create,setCreate]=useState(false),[reset,setReset]=useState(null),[remove,setRemove]=useState(null),[limit,setLimit]=useState(null),[rights,setRights]=useState(null)
  const {data,error}=useLoad('/auth/users',props.refresh+n)
  const reload=()=>setN(x=>x+1)
  const change=(u,body,msg)=>props.act(()=>patch('/auth/users/'+u.id,body),msg).then(reload).catch(()=>{})
  const admins=(data||[]).filter(x=>x.role==='admin'&&x.active).length
- return <><div className="page-heading"><div><h1>使用者管理</h1><p>建立家人或其他使用者的帳號。每個帳號的自選股、策略、記帳、淨值、報告與 Telegram bot 各自獨立；模型、Agent、排程與資料來源只有系統管理員能操作。</p></div><div className="heading-actions"><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></div></div>
+ return <><Heading><Button onClick={()=>setCreate(true)}><UserPlus size={15}/>新增使用者</Button></Heading>
   <div className="stats-row"><Stat label="帳號數" value={data?.length??'—'}/><Stat label="啟用中的系統管理員" value={admins}/><Stat label="已鎖定" value={(data||[]).filter(x=>x.locked).length}/><Stat label="待變更密碼" value={(data||[]).filter(x=>x.must_change_password).length}/></div>
-  <Tabs tab={tab} setTab={setTab} items={[['users','帳號'],['signup','註冊與登入方式'],['quota','AI 額度預設值'],['events','全部登入紀錄']]}/>
+  <Tabs label="使用者管理" tab={tab} setTab={setTab} items={ADMIN_PARTS}/>
   {tab==='users'&&<Panel title="帳號"><ErrorBox message={error}/><DataTable rows={data||[]} columns={[
    {label:'使用者',render:x=><div className="source-name"><span className="source-icon"><ShieldCheck size={16}/></span><div><strong>{x.display_name||x.username}</strong><small>{x.username}{x.id===props.me?.id?' · 你':''}</small></div></div>},
    {label:'角色',render:x=><select className="role-select" value={x.role} disabled={x.id===props.me?.id} onChange={e=>change(x,{role:e.target.value},'角色已更新')}>{Object.entries(ROLE).map(([k,n])=><option key={k} value={k}>{n}</option>)}</select>},
@@ -206,8 +206,4 @@ function DeleteUser({user,act,onClose}){
   <Notice>這會<strong>永久刪除</strong>此帳號的自選股、策略與選股紀錄、回測、模擬帳戶、條件監控、研究筆記、記帳交易、帳戶、分類、商家記憶、Webhook 金鑰、持股與淨值快照。無法復原；只想暫停使用請改用「停用」。</Notice>
   <Field label={`輸入帳號名稱「${user.username}」以確認`}><input value={confirm} onChange={e=>setConfirm(e.target.value)} autoComplete="off"/></Field>
   <div className="modal-actions"><Button type="submit" disabled={confirm!==user.username}><Trash2 size={14}/>永久刪除</Button></div></form></Modal>
-}
-
-export function UserBadge({me,onLogout,go}){
- return <div className="sidebar-user"><button className="text-button" onClick={()=>go('account')} title="帳號與登入"><span className="user-avatar">{(me?.display_name||me?.username||'?').slice(0,1).toUpperCase()}</span><div><strong>{me?.display_name||me?.username}</strong><small>{ROLE[me?.role]}</small></div></button><button className="icon-button" onClick={onLogout} aria-label="登出" title="登出"><LogOut size={16}/></button></div>
 }

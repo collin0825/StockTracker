@@ -36,7 +36,7 @@ export function RegisterForm({permit,onDone}){
   <Field label="密碼" hint="至少 10 個字元，不可包含帳號名稱"><input name="new-password" type="password" value={form.password} onChange={e=>set('password',e.target.value)} autoComplete="new-password" maxLength={128} required/></Field>
   <Field label="再輸入一次密碼" hint={mismatch?'兩次輸入不一致':''}><input name="new-password-again" type="password" value={form.again} onChange={e=>set('again',e.target.value)} autoComplete="new-password" maxLength={128} required/></Field>
   <Check checked={form.remember} onChange={e=>set('remember',e.target.checked)}>在這台裝置保持登入 30 天</Check>
-  <Button type="submit" busy={busy} disabled={!strongEnough(form.password,form.username)||!!mismatch}><UserPlus size={15}/>建立帳號</Button></form>
+  <Button type="submit" className="yuzu" busy={busy} disabled={!strongEnough(form.password,form.username)||!!mismatch}><UserPlus size={15}/>建立帳號</Button></form>
 }
 
 /** Offered, never done by itself: whoever signed out stays signed out until the button is pressed. */
@@ -45,7 +45,7 @@ export function TailscaleSignIn({person,permit,onDone}){
  const fresh=person.state==='new'||person.state==='needs_link'&&permit.valid
  async function go(){setError('');setBusy(true);try{await post('/auth/tailscale',{remember,link:permit.link,invite:permit.invite});sessionStorage.removeItem('signup');onDone()}catch(x){setError(x.message)}finally{setBusy(false)}}
  return <section className="tailscale-in" aria-label="用 Tailscale 登入"><ErrorBox message={error}/>
-  {person.state==='ready'||fresh?<><Button busy={busy} onClick={go}><ShieldCheck size={16}/>以 {person.name} {fresh?'建立帳號並繼續':'繼續'}</Button>
+  {person.state==='ready'||fresh?<><Button className="yuzu" busy={busy} onClick={go}><ShieldCheck size={16}/>以 {person.name} {fresh?'建立帳號並繼續':'繼續'}</Button>
    <small>{fresh?<>第一次使用，會為 Tailscale 帳號 {person.login} 建立一個新帳號，不需要密碼。<strong>已經有帳號的話，請先用帳號密碼登入</strong>，再到「帳號與登入」綁定，才不會變成兩個。</>:<>Tailscale 帳號 {person.login}</>}</small>
    <Check checked={remember} onChange={e=>setRemember(e.target.checked)}>在這台裝置保持登入 30 天</Check></>
   :<small>{person.state==='blocked'?`Tailscale 帳號 ${person.login} 目前不能登入，請聯絡系統管理員。`:`Tailscale 帳號 ${person.login} 還沒有連到這裡的帳號。先用帳號密碼登入，再到「帳號與登入」綁定，下次就能直接繼續。`}</small>}

@@ -2,7 +2,7 @@
 import React,{useContext,useEffect,useMemo,useRef,useState} from 'react'
 import {CloudUpload,Delete,PencilLine,Plus,Trash2,WifiOff} from 'lucide-react'
 import {dateTime} from './api'
-import {Button,Check,ErrorBox,Field,Modal,Notice,Space} from './components'
+import {ask,Button,Check,ErrorBox,Field,Modal,Notice,Space} from './components'
 import {ReceiptFacts,usePhoto} from './receipt'
 import {SplitFields,newSplit,shown,splitBody,splitProblem} from './split-panel'
 import {forget,kit,lastKit,loadNames,mayBeRecorded,record,remember,useWaiting} from './offline'
@@ -63,7 +63,7 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
   const wrong=problem();if(wrong){setError(wrong);return}
   const when=form.day==='today'?new Date():form.day==='yesterday'?new Date(Date.now()-864e5):new Date(form.at)
   const body={amount:form.amount,merchant:name,direction:form.direction,occurred_at:when.toISOString(),currency:foreign||null,account_id:account||null,counter_account_id:transfer&&form.counter_account_id||null,counter_amount:exchange&&Number(form.counter_amount)?form.counter_amount:null,category_id:category?.id||(names?null:form.category_id||null),note:form.note||'',split:together?splitBody(split):null,...(form.invoice&&form.direction==='expense'?{invoice:form.invoice}:{})}
-  const same=[form.direction,form.amount,name].join('|');if(same===last.current&&!confirm(`剛剛才記過「${name} ${shown(form.amount,currency)}」，要再記一筆嗎？`))return
+  const same=[form.direction,form.amount,name].join('|');if(same===last.current&&!await ask(`剛剛才記過「${name} ${shown(form.amount,currency)}」，要再記一筆嗎？`,{yes:'再記一筆'}))return
   const text=there=>there?ledgers.length>1?`已記到「${ledger.name}」`:'已新增交易':'已存在這台裝置，連上主機後會自動送出'
   setBusy(true);setError('')
   try{
@@ -103,7 +103,7 @@ export function Waiting({me,ledgers,act,sync,sending,offline=false,onOpen}){
  useEffect(()=>{if(!some){setShow(false);return}const t=setTimeout(()=>setShow(true),1500);return()=>clearTimeout(t)},[some])   // not for the blink every entry takes
  useEffect(()=>{onOpen?.(open||!!changing)},[open,changing])
  async function remove(x){
-  if(!confirm(mayBeRecorded(x)?`「${x.body.merchant}」可能已經送到主機，只是沒收到回覆。從這裡刪除後，請到記帳總覽確認有沒有這一筆。要刪除嗎？`:`刪除「${x.body.merchant} ${shown(x.body.amount,x.currency)}」？它還沒有送出，刪除後就沒有了。`))return
+  if(!await ask(mayBeRecorded(x)?`「${x.body.merchant}」可能已經送到主機，只是沒收到回覆。從這裡刪除後，請到記帳總覽確認有沒有這一筆。要刪除嗎？`:`刪除「${x.body.merchant} ${shown(x.body.amount,x.currency)}」？它還沒有送出，刪除後就沒有了。`,{yes:'刪除',danger:true}))return
   await act(()=>forget(x.ref),'已刪除').catch(()=>{})
  }
  if(changing)return <EntryForm me={me} ledgers={ledgers} act={act} entry={changing} offline={offline} onClose={()=>change(null)}/>
@@ -122,8 +122,8 @@ export function OfflineStart({retry}){
  useEffect(()=>{if(busy)return;const seen=()=>document.visibilityState==='visible'&&retry(),timer=setInterval(seen,15000);window.addEventListener('online',seen);document.addEventListener('visibilitychange',seen);return()=>{clearInterval(timer);window.removeEventListener('online',seen);document.removeEventListener('visibilitychange',seen)}},[busy])
  const me=names&&{id:names.user,display_name:names.name},ledgers=names?.ledgers?.length?names.ledgers:me&&[{id:me.id,name:'個人',members:[]}]
  const act=async(fn,message)=>{const r=await fn();say(typeof message==='function'?message(r):message);return r}
- return <main className="login"><div className="login-card"><WifiOff size={28}/><h1>連不上 Wealth OS</h1>
-  {names===undefined?null:names?<><p>{names.name}，你還是可以記帳。會先存在這台裝置，連上主機後自動送出。</p><Button onClick={()=>{say('');setAdding(true)}}><Plus size={17}/>記一筆</Button>{said&&<p className="entry-saved" role="status">{said}</p>}</>:<p>請確認手機有網路，而且和主機連得上（例如 Tailscale 已開啟）。恢復後會自動重試。</p>}
+ return <main className="login"><div className="login-card"><div className="login-brand"><span className="brand-mark" aria-hidden="true"><WifiOff size={18}/></span><h1>連不上 Wealth OS</h1></div>
+  {names===undefined?null:names?<><p>{names.name}，你還是可以記帳。會先存在這台裝置，連上主機後自動送出。</p><Button className="yuzu" onClick={()=>{say('');setAdding(true)}}><Plus size={17}/>記一筆</Button>{said&&<p className="entry-saved" role="status">{said}</p>}</>:<p>請確認手機有網路，而且和主機連得上（例如 Tailscale 已開啟）。恢復後會自動重試。</p>}
   {me&&<Waiting me={me} ledgers={ledgers} act={act} offline onOpen={setReading}/>}
   <Button secondary busy={trying} onClick={again}>重新連線</Button>{names&&<p className="muted small">看帳目、統計和其他功能要連上主機才能用。</p>}
   {adding&&<EntryForm me={me} ledgers={ledgers} act={act} offline onClose={()=>setAdding(false)}/>}</div></main>

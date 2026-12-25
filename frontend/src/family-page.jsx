@@ -1,25 +1,17 @@
 import React,{useContext,useState} from 'react'
 import {Check as CheckIcon,Copy,HousePlus,Link2,LogOut,Share2,Trash2,Archive,ArchiveRestore} from 'lucide-react'
 import {post,put,patch,del,dateTime} from './api'
-import {Badge,Button,DataTable,Empty,ErrorBox,Field,Modal,Notice,Panel,Rights,Space,useLoad} from './components'
-import {Heading} from './research-pages'
+import {ask,Heading,Badge,Button,DataTable,Empty,ErrorBox,Field,Modal,Notice,Panel,Rights,Space,useLoad} from './components'
 
 export const ROLE_NAME={owner:'擁有者',editor:'編輯者',contributor:'記帳者',viewer:'檢視者'}
-const ROLE_HELP={owner:'全部，包含邀請與移除成員',editor:'記帳、修改所有交易、帳戶與預算',contributor:'記帳，只能改自己記的',viewer:'只能查看'}
+export const ROLE_HELP={owner:'全部，包含邀請與移除成員',editor:'記帳、修改所有交易、帳戶與預算',contributor:'記帳，只能改自己記的',viewer:'只能查看'}
 const LINK=/join_[\w-]+/
 
 // An invitation is opened as #join=…: keep it while signing in, and take it out of the address bar and history.
 export function takeInvitation(){
  const token=location.hash.match(/^#join=(.+)$/)?.[1]
  if(!token)return false
- sessionStorage.setItem('invitation',decodeURIComponent(token));history.replaceState(null,'','#family');return true
-}
-
-// Which ledger the page shows. People without a shared ledger never see it.
-export function SpaceBar({space,spaces,me,enter}){
- const open=spaces.filter(x=>!x.archived)
- if(!open.length)return null
- return <div className={'space-bar '+(space.personal?'':'shared')}><label><span>帳本</span><select value={space.id} onChange={e=>enter(e.target.value)}><option value={me.id}>個人</option>{open.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><small>{space.personal?'只有你看得到':`共用帳本 · 你是${ROLE_NAME[space.role]}（${ROLE_HELP[space.role]}）`}</small></div>
+ sessionStorage.setItem('invitation',decodeURIComponent(token));history.replaceState(null,'','#ledger/family');return true
 }
 
 export function JoinDialog({token,act,onDone}){
@@ -35,7 +27,7 @@ export function JoinDialog({token,act,onDone}){
 
 export function Family(props){
  const can=useContext(Rights),write=can('ledger:write'),[name,setName]=useState(''),[code,setCode]=useState(''),[joining,setJoining]=useState(null)
- return <><Heading title="家庭共享" subtitle="和家人一起記一本帳。個人帳本永遠只有你自己看得到。"/>
+ return <><Heading note="個人帳本永遠只有你自己看得到。"/>
   {props.spaces.map(x=><Household key={x.id} space={x} {...props}/>)}
   <div className="two-columns">{write&&<Panel title={props.spaces.length?'再建立一本':'建立共用帳本'} description="有自己的帳戶、分類與預算，和你的個人帳本分開。"><form className="form-stack padded" onSubmit={e=>{e.preventDefault();props.act(()=>post('/spaces',{name}),`已建立「${name}」`).then(()=>setName('')).catch(()=>{})}}><Field label="名稱"><input required maxLength={40} placeholder="例如 我們家" value={name} onChange={e=>setName(e.target.value)}/></Field><Button type="submit" busy={props.busy} disabled={!name.trim()}><HousePlus size={15}/>建立</Button></form></Panel>}
    <Panel title="用邀請連結加入" description="直接點連結即可；打不開時，把整個連結貼在這裡。"><form className="form-stack padded" onSubmit={e=>{e.preventDefault();setJoining(code.match(LINK)?.[0])}}><Field label="邀請連結"><input value={code} onChange={e=>setCode(e.target.value)} placeholder="https://…/#join=join_…"/></Field><Button type="submit" secondary disabled={!LINK.test(code)}><Link2 size={15}/>查看邀請</Button></form></Panel></div>
@@ -48,14 +40,14 @@ function Household({space,act,me,refresh,enter,go}){
  const {data:invites}=useLoad(owner&&!space.archived?path+'/invites':null,refresh)
  const quiet=p=>p.catch(()=>{})
  // Open balances: the server says how much, the person decides.
- const end=(id,said)=>act(()=>del(`${path}/members/${id}`),said).catch(e=>{if(e.code==='unsettled'&&confirm(e.message))quiet(act(()=>del(`${path}/members/${id}?confirm=true`),said))})
- if(space.archived)return <Panel title={space.name} description="已封存：沒有人能使用，資料都還在。" action={<div className="row-actions"><Button secondary onClick={()=>quiet(act(()=>patch(path,{archived:false}),'已重新開啟'))}><ArchiveRestore size={14}/>重新開啟</Button><Button ghost onClick={()=>{const typed=prompt(`永久刪除「${space.name}」的所有帳戶、交易與紀錄，無法復原。請輸入名稱確認：`);if(typed!=null)quiet(act(()=>del(path+'?confirm='+encodeURIComponent(typed)),'已永久刪除'))}}><Trash2 size={14}/>永久刪除</Button></div>}/>
+ const end=(id,said)=>act(()=>del(`${path}/members/${id}`),said).catch(async e=>{if(e.code==='unsettled'&&await ask(e.message,{yes:'仍要繼續',danger:true}))quiet(act(()=>del(`${path}/members/${id}?confirm=true`),said))})
+ if(space.archived)return <Panel title={space.name} description="已封存：沒有人能使用，資料都還在。" action={<div className="row-actions"><Button secondary onClick={()=>quiet(act(()=>patch(path,{archived:false}),'已重新開啟'))}><ArchiveRestore size={14}/>重新開啟</Button><Button ghost onClick={async()=>{if(await ask(`永久刪除「${space.name}」的所有帳戶、交易與紀錄，無法復原。`,{yes:'永久刪除',danger:true,type:space.name}))quiet(act(()=>del(path+'?confirm='+encodeURIComponent(space.name)),'已永久刪除'))}}><Trash2 size={14}/>永久刪除</Button></div>}/>
  return <Panel title={space.name} description={`${there.length} 位成員 · 你是${ROLE_NAME[space.role]}`} action={<div className="row-actions"><Button secondary onClick={()=>{enter(space.id);go('ledger')}}>打開這本帳</Button>{owner&&<Button onClick={()=>setInviting(true)}><Share2 size={14}/>邀請</Button>}</div>}>
   <DataTable rows={there.map(m=>({...m,id:m.user_id}))} columns={[{label:'成員',render:m=><span>{m.display_name}{m.id===me.id?'（你）':''}</span>},{label:'角色',render:m=>owner?<select aria-label={m.display_name+' 的角色'} value={m.role} onChange={e=>quiet(act(()=>patch(`${path}/members/${m.id}`,{role:e.target.value}),'角色已更新'))}>{Object.entries(ROLE_NAME).map(([k,n])=><option key={k} value={k}>{n}</option>)}</select>:ROLE_NAME[m.role]},{label:'可以做什麼',render:m=><small className="muted">{ROLE_HELP[m.role]}</small>},{label:'加入',render:m=>dateTime(m.joined_at).split(' ')[0]},
-   {label:'',render:m=>m.id===me.id?<Button ghost onClick={()=>confirm(`離開「${space.name}」？你會立刻看不到這本帳；你記過的交易會留給其他成員，你分享過去的個人帳戶會自動收回。`)&&end(m.id,'已離開')}><LogOut size={14}/>離開</Button>:owner&&<Button ghost onClick={()=>confirm(`移除 ${m.display_name}？對方會立刻看不到這本帳，記過的交易會保留。`)&&end(m.id,'已移除')}>移除</Button>}]}/>
+   {label:'',render:m=>m.id===me.id?<Button ghost onClick={async()=>await ask(`離開「${space.name}」？你會立刻看不到這本帳；你記過的交易會留給其他成員，你分享過去的個人帳戶會自動收回。`,{yes:'離開',danger:true})&&end(m.id,'已離開')}><LogOut size={14}/>離開</Button>:owner&&<Button ghost onClick={async()=>await ask(`移除 ${m.display_name}？對方會立刻看不到這本帳，記過的交易會保留。`,{yes:'移除',danger:true})&&end(m.id,'已移除')}>移除</Button>}]}/>
   {!!invites?.length&&<div className="padded"><strong className="small">還沒使用的邀請</strong>{invites.map(x=><div key={x.id} className="invite-row"><Badge>{ROLE_NAME[x.role]}</Badge><small className="muted">{dateTime(x.expires_at).slice(0,-3)} 前有效</small><Button ghost onClick={()=>quiet(act(()=>del(`${path}/invites/${x.id}`),'邀請已撤銷'))}>撤銷</Button></div>)}</div>}
   <details className="padded" onToggle={e=>setLog(e.currentTarget.open)}><summary>最近的活動</summary>{log&&<Activity path={path} refresh={refresh}/>}</details>
-  {owner&&<div className="padded row-actions"><Button ghost onClick={()=>setEditing(true)}>改名稱</Button><Button ghost onClick={()=>confirm(`封存「${space.name}」？所有成員都不能再使用，資料會保留，擁有者可以重新開啟。`)&&quiet(act(()=>patch(path,{archived:true}),'已封存'))}><Archive size={14}/>封存</Button></div>}
+  {owner&&<div className="padded row-actions"><Button ghost onClick={()=>setEditing(true)}>改名稱</Button><Button ghost onClick={async()=>await ask(`封存「${space.name}」？所有成員都不能再使用，資料會保留，擁有者可以重新開啟。`,{yes:'封存'})&&quiet(act(()=>patch(path,{archived:true}),'已封存'))}><Archive size={14}/>封存</Button></div>}
   {inviting&&<Invite space={space} act={act} onClose={()=>setInviting(false)}/>}
   {editing&&<Rename space={space} act={act} onClose={()=>setEditing(false)}/>}
  </Panel>

@@ -279,7 +279,7 @@ if enqueue_job and tx.status=='pending':
 
 ### 4.10 前端
 
-`main.jsx` 有一張頁面清單，依網址 `#` 後面的名稱決定顯示哪一頁，沒有用路由套件。每頁用 `useLoad('/路徑')` 讀資料，用 `act()` 執行動作並顯示結果。所有請求都經過 `api.js`，它會自動帶上目前所在的帳本。畫面會先隱藏沒有權限的按鈕，但真正的檢查在後端。
+`site.js` 是網站地圖，`main.jsx` 依網址 `#` 後面的名稱決定顯示哪一頁，沒有用路由套件。每頁用 `useLoad('/路徑')` 讀資料，用 `act()` 執行動作並顯示結果。所有請求都經過 `api.js`，它會自動帶上目前所在的帳本。畫面會先隱藏沒有權限的按鈕，但真正的檢查在後端。
 
 ## 5. 後端檔案對照
 
@@ -419,13 +419,15 @@ if enqueue_job and tx.status=='pending':
 
 ## 6. 前端檔案對照
 
-前端沒有使用路由套件。`main.jsx` 有一份頁面清單，依網址 `#` 後面的名稱決定顯示哪一頁。
+前端沒有使用路由套件。`site.js` 列出所有頁面、需要的權限與舊網址，`main.jsx` 依網址 `#` 後面的名稱決定顯示哪一頁。外觀與版面的規則見[介面設計規格](design.md)。
 
 | 檔案 | 做什麼 |
 | --- | --- |
-| `main.jsx` | 進入點：登入狀態、選單、手機底部導覽、目前在哪本帳 |
+| `main.jsx` | 進入點：登入狀態、目前在哪一頁與哪本帳 |
+| `site.js` | 網站地圖：六個入口、每頁的網址與權限、舊網址轉到哪裡 |
+| `shell.jsx` | 外框：側邊欄、手機頂列與底列、「更多」、分頁列、帳本切換 |
 | `api.js` | 呼叫後端的唯一出口，會自動帶上目前的帳本 |
-| `components.jsx` | 共用按鈕、面板、K 線圖 |
+| `components.jsx` | 共用按鈕、面板、表格、視窗與確認、K 線圖 |
 | `styles.css`、`theme.js` | 全站的顏色與版面、跟隨系統或固定淺色深色 |
 | `wealth-pages.jsx` | 總資產、記帳、待審核、對帳、AI 顧問、記帳設定 |
 | `quick-entry.jsx`、`offline.js` | 數字鍵盤記帳、沒有網路時的暫存與補送 |
@@ -640,7 +642,7 @@ podman compose up -d
 | 研究流程的步驟或報告 | `flow_steps.py`（內建的步驟）、`agent_schedule.py`（怎麼展開）、`workflows.py`（每一步做什麼）、`seed.py`（預設值） |
 | 角色可以多讀一種資料 | `modules/compose/data.py` |
 | AI 的 prompt | 可以修改的不用改程式，見 [第 8 節](#8-ai-角色模型與-prompt)；預設文字與固定規則在 `modules/prompts/catalogue.py` |
-| 選單多一頁 | `main.jsx` 的 `pages`，再加一個頁面檔 |
+| 選單多一頁 | `site.js` 加網址與權限，`main.jsx` 的 `VIEW` 對到頁面檔 |
 | 多一個 API | 對應模組的 `router.py`，並在 `core/policy.py` 登記權限 |
 | 多一個資料來源 | `seed.py` 加來源，`connectors.py` 或 `extended_sources.py` 加格式 |
 | 籌碼計算 | `modules/flows/calc.py`；選股因子則是 `strategy_engine.py` |

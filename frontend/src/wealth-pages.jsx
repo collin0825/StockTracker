@@ -2,14 +2,14 @@ import React,{useContext,useEffect,useRef,useState} from 'react'
 import {createChart,AreaSeries,LineSeries} from 'lightweight-charts'
 import {Wallet,CreditCard,Landmark,PiggyBank,Check as CheckIcon,Upload,Sparkles,KeyRound,Trash2,RefreshCw,Plus,Search,Copy,X,Users} from 'lucide-react'
 import {api,post,put,patch,waitJob,fmt,dateTime} from './api'
-import {Button,Move,Can,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Stat,Modal,DataTable,Rights,Space,useLoad} from './components'
+import {ask,Heading,TabBar,Button,Move,Can,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Stat,Modal,DataTable,Rights,Space,useLoad} from './components'
 import {AccountAccess} from './family-page'
 import {Balances,ShareDialog,SplitEditor,SplitNote} from './split-panel'
 import {CURRENCIES} from './quick-entry'
 import {DueSoon} from './reminders-page'
 import {usable} from './offline'
+import {useTab} from './site'
 import {FilePicker,OtherBill,Reading,STATUS,StatementReview,Unlock,isCsv,signed,useStatement} from './statement'
-import {Heading} from './research-pages'
 import {chartLook,tint,useTheme} from './theme'
 import {SpendingCalendar,CategoryDonut,groupSpending} from './spending-charts'
 
@@ -30,7 +30,7 @@ function NetWorthChart({series}){
  useEffect(()=>{
   if(!ref.current||!series?.length)return
   const chart=createChart(ref.current,{height:260,...chartLook(),localization:{locale:'zh-TW',dateFormat:'yyyy-MM-dd',priceFormatter:v=>fmt(v)}})
-  const area=chart.addSeries(AreaSeries,{lineColor:tint('--chart-line'),topColor:tint('--chart-fill'),bottomColor:tint('--chart-fill-end'),lineWidth:2,title:'淨值'})
+  const area=chart.addSeries(AreaSeries,{lineColor:tint('--chart-line'),topColor:tint('--chart-area-top'),bottomColor:tint('--chart-area-bot'),lineWidth:2,title:'淨值'})
   area.setData(series.map(x=>({time:x.date,value:x.net_worth})))
   const debt=chart.addSeries(LineSeries,{color:tint('--chart-second'),lineWidth:1,lineStyle:2,title:'卡債'})
   debt.setData(series.map(x=>({time:x.date,value:x.liabilities})))
@@ -61,12 +61,12 @@ function BudgetBars({rows}){
 export function WealthOverview(props){
  const can=useContext(Rights),space=useContext(Space),[looking,look]=useState(null)
  const {data,error}=useLoad('/wealth/overview',props.refresh)
- return <><Heading title="總資產總覽" subtitle={space.personal?'現金、實盤持股與未繳卡費整合為同一個淨值；模擬帳戶分開列示。':'這本帳的帳戶，加上成員選擇分享過來的個人帳戶。'}><Button needs="add" className="desktop-only" onClick={props.add}><Plus size={15}/>記一筆</Button><Button needs="wealth:write" secondary onClick={()=>props.act(()=>post('/wealth/snapshots'),'已保存今日淨值快照').catch(()=>{})}><PiggyBank size={15}/>保存快照</Button></Heading>
+ return <><Heading><Button needs="add" className="desktop-only" onClick={props.add}><Plus size={15}/>記一筆</Button><Button needs="wealth:write" secondary onClick={()=>props.act(()=>post('/wealth/snapshots'),'已保存今日淨值快照').catch(()=>{})}><PiggyBank size={15}/>保存快照</Button></Heading>
   <ErrorBox message={error}/><Unconverted accounts={data?.unconverted_accounts} count={data?.month?.unconverted}/><HiddenPart hidden={data?.month?.hidden}/>
   <div className="stats-row with-hero"><Stat hero label="淨資產" value={money(data?.net_worth)} detail={data?.as_of?'截至 '+data.as_of+Object.entries(data.fx||{}).filter(([,r])=>r.rate).map(([c,r])=>` · 1 ${c}＝${fmt(r.rate,r.rate<1?4:2)}${r.stale?'（'+r.date+'）':''}`).join(''):''}/><Stat label="現金與存款" value={money(data?.cash)} detail="銀行、現金、證券戶交割金"/><Stat label="持股市值" value={money(data?.securities)} detail={data?.unpriced_holdings?.length?'缺報價：'+data.unpriced_holdings.join('、'):'最近收盤價計價'}/><Stat label="信用卡未繳" value={money(data?.liabilities)} detail="消費 − 刷退 − 繳款"/></div>
  {space.personal&&can('ledger:read')&&<DueSoon {...props}/>}
   <div className="two-columns"><Panel title="淨值曲線" description="每日快照；最後一點為即時計算。"><NetWorthChart series={data?.series}/></Panel>
-   <Panel title={'本月預算 · '+(data?.month?.start?.slice(0,7)||'')} description={`支出 ${money(data?.month?.spending)} · 收入 ${money(data?.month?.income)}`} action={data?.review?.needs_review&&can('edit_own')?<button className="text-button" onClick={()=>props.go('review')}>{data.review.needs_review} 筆待審核</button>:null}><div className="padded"><BudgetBars rows={data?.budgets}/></div></Panel></div>
+   <Panel title={'本月預算 · '+(data?.month?.start?.slice(0,7)||'')} description={`支出 ${money(data?.month?.spending)} · 收入 ${money(data?.month?.income)}`} action={data?.review?.needs_review&&can('edit_own')?<button className="text-button" onClick={()=>props.go('ledger/review')}>{data.review.needs_review} 筆待審核</button>:null}><div className="padded"><BudgetBars rows={data?.budgets}/></div></Panel></div>
   <div className="two-columns"><Panel title="帳戶"><DataTable rows={(data?.accounts||[]).filter(x=>!x.archived)} empty="尚未建立帳戶；到「記帳設定」新增銀行與信用卡。" columns={[{label:'帳戶',render:x=><span className="source-name">{x.kind==='credit_card'?<CreditCard size={15}/>:x.kind==='securities'?<Landmark size={15}/>:<Wallet size={15}/>}<span>{x.name}<AccountNote x={x}/>{x.shared_by&&x.access==='read'&&<button type="button" className="text-button" onClick={()=>look(x)}>看交易</button>}</span></span>},{label:'類型',render:x=>kindLabel[x.kind]},{label:'餘額',render:x=><div><b><Amount value={x.balance} currency={x.currency} twd={x.balance_twd}/></b>{x.kind==='credit_card'&&x.balance>0&&<small className="block muted">未繳</small>}</div>},{label:'未對帳',render:x=>x.kind==='credit_card'?x.unreconciled??'—':'—'}]}/></Panel>
    <Panel title="實盤持股" description="手動維護；模擬帳戶不計入淨值。"><DataTable rows={data?.holdings||[]} empty="尚未登錄持股。" columns={[{label:'標的',render:x=>x.code+' '+x.name},{label:'股數',render:x=>fmt(x.quantity)},{label:'收盤',render:x=>x.price?fmt(x.price,2):'—'},{label:'市值',render:x=>money(x.market_value)},{label:'未實現',render:x=><b><Move value={x.unrealized}>{money(Math.abs(x.unrealized))}</Move></b>}]}/></Panel></div>
   <Panel title="本月支出結構"><DataTable rows={data?.month?.by_parent||[]} columns={[{label:'大類',key:'category'},{label:'金額',render:x=>money(x.amount)},{label:'筆數',key:'count'}]} empty="本月尚無支出。"/></Panel>
@@ -93,7 +93,7 @@ export function Ledger(props){
  const show=()=>list.current?.scrollIntoView({behavior:'smooth',block:'start'}),sum=(rows||[]).reduce((s,x)=>s+counts(x),0)
  const {data:accounts}=useLoad('/ledger/accounts',props.refresh),at=id=>accounts?.find(a=>a.id===id)
  const spent=(summary?.by_category||[]).reduce((s,x)=>s+x.amount,0)
- return <><Heading title="記帳總覽" subtitle={space.personal?'Apple Pay 自動入帳、帳單匯入與手動交易；分類可隨時修正，系統會記住商家。':'成員一起記的帳。每一筆都看得出是誰記的。'}><input type="month" value={month} onChange={e=>setMonth(e.target.value)} aria-label="月份"/><Button needs="add" className="desktop-only" onClick={props.add}><Plus size={15}/>新增交易</Button></Heading>
+ return <><Heading><input type="month" value={month} onChange={e=>setMonth(e.target.value)} aria-label="月份"/><Button needs="add" className="desktop-only" onClick={props.add}><Plus size={15}/>新增交易</Button></Heading>
   <ErrorBox message={error}/><Unconverted count={summary?.unconverted}/><HiddenPart hidden={summary?.hidden}/>
   <div className="stats-row"><Stat label="本月支出" value={money(spent)} detail={(summary?.by_category||[]).reduce((s,x)=>s+x.count,0)+' 筆'}/><Stat label="待審核" value={summary?.counts?.needs_review||0} detail={(summary?.counts?.pending||0)+' 筆分類中'}/><Stat label="最高分類" value={summary?.by_category?.[0]?.category||'—'} detail={money(summary?.by_category?.[0]?.amount)}/><Stat label="最常消費" value={summary?.top_merchants?.[0]?.merchant||'—'} detail={summary?.top_merchants?.[0]?summary.top_merchants[0].count+' 次':''}/></div>
   <div className="two-columns"><Panel title="每天的支出"><SpendingCalendar month={month} days={summary?.by_day} selected={day} onSelect={setDay} onShow={show}/></Panel>
@@ -105,7 +105,7 @@ export function Ledger(props){
    <DataTable cards="tx-cards" rows={rows||[]} empty={day||group?'沒有符合的交易。':'這個月份沒有交易。'} columns={[{label:'時間',render:x=>dateTime(x.occurred_at).slice(0,-3)},{label:'商家',render:x=><div><strong>{x.merchant_raw}</strong><small className="block muted">{x.direction==='transfer'&&x.counter_account_id?`${at(x.account_id)?.name||'未指定'} → ${at(x.counter_account_id)?.name||'其他帳戶'}`:x.card_label||kindLabel[at(x.account_id)?.kind]||''}{x.is_reconciled?' · 已對帳':''}{by(x)&&<span className="recorded-by">{by(x)} 記</span>}</small><SplitNote tx={x} me={props.me}/></div>},{label:'金額',render:x=><b><Amount value={x.amount} currency={x.currency} twd={x.amount_twd} billed={x.billed} arrived={x.counter_amount&&inCurrency(x.counter_amount,at(x.counter_account_id)?.currency)} sign={SIGN[x.direction]}/></b>},
     {label:'分類',render:x=>canWrite&&x.editable?<CategorySelect categories={categories||[]} kind={x.direction} value={x.category_id} onChange={v=>v&&props.act(()=>patch('/ledger/transactions/'+x.id,{category_id:v,version:x.version}),'已更新分類並記住此商家').catch(()=>{})}/>:x.category_name||'未分類'},
     {label:'來源',render:x=><Badge status={x.status==='classified'?'ok':x.status==='needs_review'?'pending':'running'}>{sourceLabel[x.classify_source]||(x.status==='pending'?'分類中':'—')}{x.ai_confidence!=null&&x.classify_source!=='memory_exact'?' '+Math.round(x.ai_confidence*100)+'%':''}</Badge>},
-    ...!canWrite?[]:[{label:'',render:x=>x.editable&&<div className="row-actions">{x.direction!=='transfer'&&(space.personal?mayShare||x.shared:space.members.filter(m=>!m.left).length>1||x.paid_by)&&<button className="icon-button" aria-label={space.personal?'分享到共用帳本':'分帳'} title={space.personal?'分享到共用帳本':'分帳'} onClick={()=>space.personal?setSharing(x):setSplitting(x)}><Users size={14}/></button>}<button className="icon-button" aria-label="刪除交易" onClick={()=>confirm(x.shared?'只刪除你個人帳本的這一筆？共用帳本那一份會留著；要一起拿掉，請先取消分享。':space.personal?'刪除這筆交易？':'刪除這筆交易？這本帳的成員都會看到你刪除了它。')&&props.act(()=>del('/ledger/transactions/'+x.id+'?version='+x.version),'已刪除').catch(()=>{})}><Trash2 size={14}/></button></div>}]]}/></Panel>
+    ...!canWrite?[]:[{label:'',render:x=>x.editable&&<div className="row-actions">{x.direction!=='transfer'&&(space.personal?mayShare||x.shared:space.members.filter(m=>!m.left).length>1||x.paid_by)&&<button className="icon-button" aria-label={space.personal?'分享到共用帳本':'分帳'} title={space.personal?'分享到共用帳本':'分帳'} onClick={()=>space.personal?setSharing(x):setSplitting(x)}><Users size={14}/></button>}<button className="icon-button" aria-label="刪除交易" onClick={async()=>await ask(x.shared?'只刪除你個人帳本的這一筆？共用帳本那一份會留著；要一起拿掉，請先取消分享。':space.personal?`刪除「${x.merchant_raw}」這筆交易？`:`刪除「${x.merchant_raw}」這筆交易？這本帳的成員都會看到你刪除了它。`,{yes:'刪除',danger:true})&&props.act(()=>del('/ledger/transactions/'+x.id+'?version='+x.version),'已刪除').catch(()=>{})}><Trash2 size={14}/></button></div>}]]}/></Panel>
   {splitting&&<SplitEditor tx={splitting} me={props.me} act={props.act} onClose={()=>setSplitting(null)}/>}{sharing&&<ShareDialog tx={sharing} spaces={props.spaces} me={props.me} act={props.act} onClose={()=>setSharing(null)}/>}
  </>
 }
@@ -114,7 +114,7 @@ export function Review(props){
  const {data,error}=useLoad('/ledger/review',props.refresh)
  const {data:categories}=useLoad('/ledger/categories',props.refresh)
  const items=data?.items||[],suggested=items.filter(x=>x.editable&&x.status==='needs_review'&&x.suggested_category_name)
- return <><Heading title="待審核清單" subtitle="AI 沒把握的交易在這裡確認；確認一次，同商家之後會直接命中商家記憶。">{!!suggested.length&&<Button onClick={()=>props.act(()=>post('/ledger/review/confirm-suggestions',{ids:suggested.map(x=>x.id)}),'已採用建議分類').catch(()=>{})}><CheckIcon size={15}/>全部採用建議（{suggested.length}）</Button>}<Button needs="edit_any" secondary onClick={()=>props.act(()=>post('/ledger/classify-pending'),'已重新排入分類').catch(()=>{})}><RefreshCw size={15}/>重跑分類中項目</Button></Heading>
+ return <><Heading note="確認一次後，同一個商家之後會自動分類。">{!!suggested.length&&<Button onClick={()=>props.act(()=>post('/ledger/review/confirm-suggestions',{ids:suggested.map(x=>x.id)}),'已採用建議分類').catch(()=>{})}><CheckIcon size={15}/>全部採用建議（{suggested.length}）</Button>}<Button needs="edit_any" secondary onClick={()=>props.act(()=>post('/ledger/classify-pending'),'已重新排入分類').catch(()=>{})}><RefreshCw size={15}/>重跑分類中項目</Button></Heading>
   <ErrorBox message={error}/>
   <div className="stats-row compact"><Stat label="待審核" value={data?.counts?.needs_review||0}/><Stat label="分類中" value={data?.counts?.pending||0}/><Stat label="已分類" value={data?.counts?.classified||0}/><Stat label="自動化比例" value={data?.counts?.classified?Math.round(100*data.counts.classified/Object.values(data.counts).reduce((a,b)=>a+b,0))+'%':'—'}/></div>
   <Panel><DataTable rows={items} empty="沒有待審核的交易。" columns={[{label:'時間',render:x=>dateTime(x.occurred_at).slice(0,-3)},{label:'商家',render:x=><div><strong>{x.merchant_raw}</strong><small className="block muted">正規化：{x.merchant_norm}</small></div>},{label:'金額',render:x=><Amount value={x.amount} currency={x.currency} twd={x.amount_twd}/>},
@@ -131,7 +131,7 @@ export function Imports(props){
  const reading=useStatement(),{found}=reading,cards=(accounts||[]).filter(a=>usable(a)&&a.kind==='credit_card'),foreign=x=>accounts?.find(a=>a.id===x.import.account_id)?.currency
  function chosen(files){setResult(null);setError('');if(files.some(isCsv)){reading.stop();setFile(files.find(isCsv))}else{setFile(null);reading.read(files)}}
  async function run(){setError('');try{const text=await file.text();const r=await props.act(()=>post('/ledger/imports',{account_id:account,csv_text:text,filename:file.name,mapping}),'帳單已匯入並完成對帳');setResult(r);setFile(null)}catch(e){setError(e.message)}}
- return <><Heading title="帳單匯入與對帳" subtitle="信用卡帳單可以用 PDF、照片或 CSV；銀行帳戶用 CSV。金額相同、日期 ±3 天、商家相似就視為同一筆，不會重複記帳；同一份帳單再匯入一次，也只會記一次。"/>
+ return <><Heading note="信用卡帳單可以用 PDF、照片或 CSV，銀行帳戶用 CSV。金額相同、日期差 3 天內、商家相似就視為同一筆，不會重複記帳。"/>
   <div className="imports-page"><div className="two-columns"><Panel title="匯入">{reading.locked?<Unlock locked={reading.locked} onUnlock={reading.unlock} onStop={reading.stop}/>:<div className="form-stack padded"><ErrorBox message={error||reading.error}/>
    {reading.busy?<Reading text={reading.busy} onStop={reading.stop}/>:<FilePicker onFiles={chosen} phone={phone}/>}
    {file?<><p className="small"><strong>{file.name}</strong></p><Field label="帳戶"><select value={account} onChange={e=>setAccount(e.target.value)}><option value="">選擇信用卡或銀行帳戶</option>{(accounts||[]).filter(usable).map(a=><option key={a.id} value={a.id}>{a.name} · {kindLabel[a.kind]}</option>)}</select></Field>
@@ -145,7 +145,7 @@ export function Imports(props){
 }
 
 export function Advisor(props){
- const space=useContext(Space),can=useContext(Rights),kinds=[['finance','記帳 × 台股問答',['wealth:read','ledger:read']],['rag','財報／新聞檢索',['research:read']]].filter(x=>x[2].every(can)),[tab,setTab]=useState(kinds[0]?.[0]),[question,setQuestion]=useState('我這三個月外食花了多少？如果下個月砍掉 20%，多出來的預算能買幾股 0050？'),[symbol,setSymbol]=useState(''),[result,setResult]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+ const space=useContext(Space),can=useContext(Rights),kinds=[['finance','記帳 × 台股問答',['wealth:read','ledger:read']],['rag','財報／新聞檢索',['research:read']]].filter(x=>x[2].every(can)),[tab,setTab]=useTab(kinds.map(x=>x[0])),[question,setQuestion]=useState('我這三個月外食花了多少？如果下個月砍掉 20%，多出來的預算能買幾股 0050？'),[symbol,setSymbol]=useState(''),[result,setResult]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
  const {data:history}=useLoad(kinds[0]?.[0]==='finance'?'/wealth/questions':null,props.refresh)
  const {data:stats}=useLoad(can('research:read')?'/market/rag/stats':null,props.refresh)
  const [search,setSearch]=useState(null),[asked,setAsked]=useState(0)
@@ -155,8 +155,8 @@ export function Advisor(props){
    else{const job=await post('/market/rag/ask',{question,symbol:symbol||null});setResult({kind:'rag',...await waitJob(job)})}
   }catch(e){setError(e.message)}finally{setBusy(false);setAsked(x=>x+1)}}
  async function find(){setError('');try{setSearch(await api('/market/rag/search?q='+encodeURIComponent(question)+(symbol?'&symbol='+encodeURIComponent(symbol):'')))}catch(e){setError(e.message)}}
- return <><Heading title="AI 財務顧問" subtitle="模型只負責挑選查詢工具與撰寫回答；所有數字由程式計算並附在下方，可逐項核對。"/>{!space.personal&&tab==='finance'&&<Notice>會用「{space.name}」中你看得到的資料回答；問題與回答只有你自己看得到。</Notice>}
-  <div className="tabs page-tabs">{kinds.map(([k,l])=><button key={k} className={tab===k?'active':''} onClick={()=>{setTab(k);setResult(null);setSearch(null)}}>{l}</button>)}</div>
+ return <><Heading note="數字都由程式計算，依據列在回答下面。"/>{!space.personal&&tab==='finance'&&<Notice>會用「{space.name}」中你看得到的資料回答；問題與回答只有你自己看得到。</Notice>}
+  <TabBar pill label="AI 財務顧問" items={kinds.map(([id,name])=>({id,name}))} current={tab} onPick={k=>{setTab(k);setResult(null);setSearch(null)}}/>
   <Panel><div className="form-stack padded"><ErrorBox message={error}/><Field label="問題"><textarea rows={3} value={question} onChange={e=>setQuestion(e.target.value)}/></Field>
    {tab==='rag'&&<Field label="限定個股（可省略）"><input value={symbol} onChange={e=>setSymbol(e.target.value)} placeholder="2330"/></Field>}
    <div className="row-actions"><Button busy={busy} disabled={left===0} onClick={ask}><Sparkles size={15}/>詢問</Button>{tab==='rag'&&<Button secondary onClick={find}><Search size={15}/>只檢索不問模型</Button>}</div>
@@ -192,7 +192,7 @@ function RouteEditor({label,value,providers,onChange}){
 }
 
 export function LedgerSettings(props){
- const can=useContext(Rights),space=useContext(Space),canWrite=can('manage'),canAdd=can('add'),[access,setAccess]=useState(null),[tab,setTab]=useState('accounts'),[editing,setEditing]=useState(null),[newKey,setNewKey]=useState(null),[config,setConfig]=useState(null)
+ const can=useContext(Rights),space=useContext(Space),canWrite=can('manage'),canAdd=can('add'),[access,setAccess]=useState(null),[editing,setEditing]=useState(null),[newKey,setNewKey]=useState(null),[config,setConfig]=useState(null)
  const {data:accounts}=useLoad('/ledger/accounts',props.refresh)
  const {data:categories}=useLoad('/ledger/categories',props.refresh)
  const {data:keys}=useLoad(canAdd?'/ledger/webhook-keys':null,props.refresh)
@@ -206,9 +206,9 @@ export function LedgerSettings(props){
  useEffect(()=>{if(settings)setConfig(settings)},[settings])
  const [cat,setCat]=useState({name:'',parent_id:'',kind:'expense',monthly_budget:''}),[hold,setHold]=useState({instrument_id:'',quantity:'',avg_cost:''})
  const parents=(categories||[]).filter(c=>!c.parent_id)
- const tabs=[['accounts','帳戶'],['categories','分類與預算'],...(can('wealth:read')?[['holdings','實盤持股']]:[]),...(admin?[['ai','AI 分類與顧問']]:[]),['memory','商家記憶'],...(canAdd?[['keys','Apple Pay 金鑰']]:[])]
- return <><Heading title="記帳設定" subtitle="帳戶、分類預算、持股、模型路由與 iOS 捷徑金鑰。"/>
-  <div className="tabs page-tabs">{tabs.map(([k,l])=><button key={k} className={tab===k?'active':''} onClick={()=>setTab(k)}>{l}</button>)}</div>
+ const tabs=[['accounts','帳戶'],['categories','分類與預算'],...(can('wealth:read')?[['holdings','實盤持股']]:[]),...(admin?[['ai','AI 分類與顧問']]:[]),['memory','商家記憶'],...(canAdd?[['keys','Apple Pay 金鑰']]:[])],[tab,setTab]=useTab(tabs.map(x=>x[0]))
+ return <><Heading/>
+  <TabBar pill label="記帳設定" items={tabs.map(([id,name])=>({id,name}))} current={tab} onPick={setTab}/>
   {tab==='accounts'&&<Panel title="帳戶" action={<Button needs="manage" onClick={()=>setEditing({})}><Plus size={15}/>新增帳戶</Button>}><DataTable rows={accounts||[]} empty="尚未建立帳戶。" columns={[{label:'名稱',render:x=><div>{x.name}<AccountNote x={x}/>{x.grants?.some(g=>g.kind==='space')&&<small className="block muted">已分享給 {x.grants.filter(g=>g.kind==='space').map(g=>props.spaces.find(s=>s.id===g.id)?.name).filter(Boolean).join('、')}</small>}{x.grants?.some(g=>g.kind==='user')&&<small className="block muted">對部分成員限制</small>}</div>},{label:'類型',render:x=>kindLabel[x.kind]},{label:'錢包卡片名稱',render:x=>(x.card_aliases||[]).join('、')||'—'},{label:'餘額',render:x=><Amount value={x.balance} currency={x.currency} twd={x.balance_twd}/>},{label:'狀態',render:x=>x.archived?'封存':'使用中'},{label:'',render:x=>!x.shared_by&&<div className="row-actions">{x.access==='full'&&<Button needs="manage" ghost onClick={()=>setEditing(x)}>編輯</Button>}{can('ledger:write')&&(space.personal?props.spaces.some(s=>!s.archived):true)&&<Button ghost onClick={()=>setAccess(x)}>{space.personal?'分享給家人':can('own')?'誰看得到・持分':'我的持分'}</Button>}</div>}]}/></Panel>}
   {access&&<AccountAccess account={access} spaces={props.spaces} me={props.me} act={props.act} onClose={()=>setAccess(null)}/>}
   {editing&&<AccountForm initial={editing.id?editing:null} onClose={()=>setEditing(null)} act={props.act}/>}
@@ -225,10 +225,10 @@ export function LedgerSettings(props){
     <Button onClick={()=>props.act(()=>put('/ledger/settings',config),'設定已保存').catch(()=>{})}>保存設定</Button></div></Panel>
    <Panel title="Embedding server（bge-m3）" action={<Badge status={embedding?.ok?'ok':'error'}>{embedding?.ok?'連線正常':'無法使用'}</Badge>}><div className="padded form-stack"><div className="inline-stats"><span>模型 <b>{embedding?.model}</b></span><span>維度 <b>{embedding?.dimensions||'—'}</b></span><span>延遲 <b>{embedding?.latency_ms!=null?embedding.latency_ms+' ms':'—'}</b></span><span>主機 <b>{embedding?.host||'—'}</b></span></div>{embedding?.message&&<Notice>{embedding.message}</Notice>}
     <small className="muted">商家記憶：{embedding?.memory?.embedded??0} 已向量化／{embedding?.memory?.missing??0} 待補；RAG 段落：{embedding?.document_chunks?.embedded??0}／{embedding?.document_chunks?.missing??0}。server 停機時只會跳過向量比對，交易不會遺失。</small>
-    <div className="row-actions"><Button secondary onClick={()=>props.act(()=>post('/market/rag/index'),'已排入 RAG 索引').catch(()=>{})}><RefreshCw size={15}/>索引新公告與新聞</Button><Button ghost onClick={()=>confirm('換了 embedding 模型才需要重算。清除所有向量並重新計算？')&&props.act(()=>post('/ledger/embeddings/rebuild'),'已排入重算').catch(()=>{})}>重算全部向量</Button></div></div></Panel></div>}
+    <div className="row-actions"><Button secondary onClick={()=>props.act(()=>post('/market/rag/index'),'已排入 RAG 索引').catch(()=>{})}><RefreshCw size={15}/>索引新公告與新聞</Button><Button ghost onClick={async()=>await ask('換了 embedding 模型才需要重算。清除所有向量並重新計算？',{yes:'重算',danger:true})&&props.act(()=>post('/ledger/embeddings/rebuild'),'已排入重算').catch(()=>{})}>重算全部向量</Button></div></div></Panel></div>}
   {tab==='memory'&&<Panel title="商家記憶" description="手動改分類或高信心模型結果會寫在這裡；刪除後下次會重新判斷。"><DataTable rows={memory||[]} empty="還沒有商家記憶。" columns={[{label:'商家',render:x=><div><strong>{x.merchant_norm}</strong><small className="block muted">{x.sample_raw}</small></div>},{label:'分類',key:'category_name'},{label:'來源',render:x=>x.source==='user'?'手動':'模型'},{label:'命中',key:'hits'},{label:'向量',render:x=>x.embedded?'✓':'待補'},...canWrite?[{label:'',render:x=><button className="icon-button" aria-label="刪除" onClick={()=>props.act(()=>del('/ledger/memory/'+x.id),'已刪除').catch(()=>{})}><Trash2 size={14}/></button>}]:[]]}/></Panel>}
   {tab==='keys'&&<Panel title="Apple Pay Webhook 金鑰" description="iOS 捷徑以 X-API-Key 標頭送出；資料庫只保存 SHA-256。設定步驟見 docs/apple-pay-shortcut.md。" action={<Button onClick={()=>props.act(()=>post('/ledger/webhook-keys',{name:'iPhone '+today(),space_id:space.personal?null:space.id}),'已產生金鑰').then(setNewKey).catch(()=>{})}><KeyRound size={15}/>產生新金鑰</Button>}>{!space.personal&&<div className="padded"><Notice>在這裡產生的金鑰會把付款記到「{space.name}」，成員都看得到。要記到自己的帳本，請先切回「個人」再產生。若你之後不能在這本帳記帳，付款會改記到你的個人帳本，不會遺失。</Notice></div>}
    {newKey&&<div className="padded"><Notice><strong>只顯示這一次：</strong><code className="secret">{newKey.api_key}</code> <Button ghost onClick={()=>navigator.clipboard?.writeText(newKey.api_key)}><Copy size={14}/>複製</Button></Notice></div>}
-   <DataTable rows={keys||[]} empty="尚未產生金鑰。" columns={[{label:'名稱',key:'name'},{label:'記到',render:x=>!x.space_id?'個人':props.spaces.find(s=>s.id===x.space_id)?.name||'個人'},{label:'前綴',render:x=><code>{x.prefix}…</code>},{label:'建立',render:x=>dateTime(x.created_at)},{label:'最後使用',render:x=>x.last_used_at?dateTime(x.last_used_at):'尚未使用'},{label:'狀態',render:x=>x.revoked_at?<Badge status="error">已撤銷</Badge>:<Badge status="ok">有效</Badge>},{label:'',render:x=>!x.revoked_at&&<Button ghost onClick={()=>confirm('撤銷後此金鑰立即失效，確定？')&&props.act(()=>del('/ledger/webhook-keys/'+x.id),'已撤銷').catch(()=>{})}>撤銷</Button>}]}/></Panel>}
+   <DataTable rows={keys||[]} empty="尚未產生金鑰。" columns={[{label:'名稱',key:'name'},{label:'記到',render:x=>!x.space_id?'個人':props.spaces.find(s=>s.id===x.space_id)?.name||'個人'},{label:'前綴',render:x=><code>{x.prefix}…</code>},{label:'建立',render:x=>dateTime(x.created_at)},{label:'最後使用',render:x=>x.last_used_at?dateTime(x.last_used_at):'尚未使用'},{label:'狀態',render:x=>x.revoked_at?<Badge status="error">已撤銷</Badge>:<Badge status="ok">有效</Badge>},{label:'',render:x=>!x.revoked_at&&<Button ghost onClick={async()=>await ask('撤銷後此金鑰立即失效。',{yes:'撤銷',danger:true})&&props.act(()=>del('/ledger/webhook-keys/'+x.id),'已撤銷').catch(()=>{})}>撤銷</Button>}]}/></Panel>}
  </>
 }

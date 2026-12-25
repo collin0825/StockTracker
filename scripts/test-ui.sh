@@ -2,10 +2,13 @@
 # Uses the application in a real browser (browser-tests/): two people with a shared ledger, a phone without a
 # network, then the look of every page and people who make their own account, then photographed receipts and card
 # statements. Against a copy with an empty database, its own network and a throwaway password; the running
-# application is not touched. Two run at the same time; three would leave a small machine without memory.
+# application is not touched. Two run at the same time, and the one that opens every page alone: a small machine that
+# also runs the application would be left without memory. For the same reason every container here has a limit, and the
+# system ends these first.
 # It tests the images as built: run `podman compose build api web` (or docker) first.
 #   sh scripts/test-ui.sh            screenshots of a failure go to browser-tests/shots
 #   sh scripts/test-ui.sh look    only this part (household, offline, look, signup, receipt, statement)
+#   SEE=1 sh scripts/test-ui.sh look   keeps a picture of every page in browser-tests/shots
 #   KEEP=1 sh scripts/test-ui.sh     leaves the copy running to look at; the next run removes it
 set -eu
 cd "$(dirname "$0")/.."
@@ -22,7 +25,8 @@ finish() {
   [ -n "${KEEP:-}" ] || clean
   exit $status
 }
-app() { "$engine" run --network $name -e DATABASE_URL="postgresql+psycopg://twstock:$password@postgres:5432/twstock" -e CREDENTIAL_ENCRYPTION_KEY="$key" -e INITIAL_ADMIN_PASSWORD="$password" -e METRICS_PORT=9100 "$@"; }
+small="--memory 400m --memory-swap 400m --oom-score-adj 900"
+app() { "$engine" run $small --network $name -e DATABASE_URL="postgresql+psycopg://twstock:$password@postgres:5432/twstock" -e CREDENTIAL_ENCRYPTION_KEY="$key" -e INITIAL_ADMIN_PASSWORD="$password" -e METRICS_PORT=9100 "$@"; }
 
 "$engine" build -q -t localhost/twstock-browser-tests -f browser-tests/Dockerfile . >/dev/null
 clean
@@ -30,28 +34,25 @@ trap finish EXIT
 trap 'exit 130' INT TERM
 key=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_')
 "$engine" network create $name >/dev/null
-"$engine" run -d --name $name-db --network $name --network-alias postgres -e POSTGRES_USER=twstock -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=twstock "$(sed -n 's/^ *image: \(.*pgvector.*\)/\1/p' compose.yaml)" >/dev/null
+"$engine" run -d $small --name $name-db --network $name --network-alias postgres -e POSTGRES_USER=twstock -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=twstock "$(sed -n 's/^ *image: \(.*pgvector.*\)/\1/p' compose.yaml)" >/dev/null
 for _ in $(seq 60); do "$engine" exec $name-db pg_isready -q -h 127.0.0.1 -U twstock -d twstock && break; sleep 1; done
 app --rm "$backend" python -m app.bootstrap 2>&1 | tail -1
 app -d --name $name-api --network-alias api "$backend" uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null
 app -d --name $name-worker "$backend" python -m app.worker --queue ledger >/dev/null
-"$engine" run -d --name $name-web --network $name --network-alias web "$web" >/dev/null
+"$engine" run -d $small --name $name-web --network $name --network-alias web "$web" >/dev/null
 printf '%s\n' "$password" | app --rm -i "$backend" python -m app.core.users create-admin helper --password-stdin >/dev/null
 for _ in $(seq 60); do "$engine" exec $name-api python -c "import urllib.request;urllib.request.urlopen('http://web:8080/api/v1/auth/status')" 2>/dev/null && break; sleep 1; done
 app --rm -i "$backend" python - <browser-tests/market.py
 mkdir -p browser-tests/shots; chmod 777 browser-tests/shots
 "$engine" run --rm -i --network none -v "$PWD/browser-tests/shots:/shots" "$backend" python - <browser-tests/receipts.py
 "$engine" run --rm -i --network none -v "$PWD/browser-tests/shots:/shots" "$backend" python - <browser-tests/statements.py
-browser() { "$engine" run --name $name-$1 --network $name -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/browser-tests/shots:/shots" localhost/twstock-browser-tests node $1.js >browser-tests/shots/$1.log 2>&1; }
+browser() { "$engine" run --memory ${2:-850m} --memory-swap ${2:-850m} --oom-score-adj 1000 --name $name-$1 --network $name -e SEE -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/browser-tests/shots:/shots" localhost/twstock-browser-tests node $1.js >browser-tests/shots/$1.log 2>&1; }
 failed=0; parts=${*:-household offline look signup receipt statement}
 if [ $# = 0 ]; then
   browser household & one=$!; browser offline & two=$!
   wait $one || failed=1; wait $two || failed=1
-  browser look & one=$!; browser signup & two=$!
-  wait $one || failed=1; wait $two || failed=1
-  browser receipt || failed=1   # one after the other: both set up the model that reads
-  browser statement || failed=1
-else for x in $parts; do browser "$x" || failed=1; done; fi
+  for x in look signup receipt statement; do browser $x 1200m || failed=1; done   # these open many pages, and the last two both set up the model that reads
+else for x in $parts; do browser "$x" 1200m || failed=1; done; fi
 for x in $parts; do cat browser-tests/shots/$x.log; done
 # Receipts and statements are never on a disk, not even for the moment of an upload.
 if "$engine" logs $name-web 2>&1 | grep -q 'buffered to a temporary file'; then echo 'BAD  an upload was written to a temporary file by the web server'; failed=1; else echo 'ok   no upload was written to a temporary file'; fi

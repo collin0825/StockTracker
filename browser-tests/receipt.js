@@ -15,7 +15,7 @@ http.createServer((req,res)=>{let body='';req.on('data',x=>body+=x);req.on('end'
 
 const value=(who,label)=>who.page.evaluate(l=>[...document.querySelectorAll('dialog .field')].find(f=>f.querySelector('span')?.innerText.startsWith(l))?.querySelector('input,select')?.value,label)
 const amount=who=>who.page.$eval('.entry-amount input',e=>e.value)
-const open=async who=>{await who.open('ledger');await who.page.evaluate(()=>[...document.querySelectorAll('.bottom-nav .add,main .button')].find(x=>x.checkVisibility()&&(x.className==='add'||x.innerText.includes('新增交易'))).click());await who.page.waitForSelector('dialog .entry-photo')}
+const open=async who=>{await who.open('ledger');await who.page.evaluate(()=>[...document.querySelectorAll('.bottom-nav .add,.sidebar .button')].find(x=>x.checkVisibility()).click());await who.page.waitForSelector('dialog .entry-photo')}
 const pick=async(who,file,which='選照片')=>(await who.page.$(`dialog input[aria-label="${which}"]`)).uploadFile(`${SHOTS}/${file}.jpg`)
 const facts=(who,words,what)=>who.sees(words,what,'dialog .entry-receipt')
 const old=new Set(),recorded=async who=>(await who.api('/ledger/transactions?limit=50')).filter(x=>!old.has(x.id))   // other tests used the same ledger

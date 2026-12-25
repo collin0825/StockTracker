@@ -11,26 +11,26 @@ try{
   await anna.api('/auth/login','POST',{username:'admin',password:FIRST_PASSWORD});await anna.api('/auth/me/password','POST',{current_password:FIRST_PASSWORD,new_password:'browser-test-Desk-1'})
   await anna.api('/auth/users','POST',{username:'mei',display_name:'美美',role:'member',password:'browser-test-First-1'})
   await mei.api('/auth/login','POST',{username:'mei',password:'browser-test-First-1'});await mei.api('/auth/me/password','POST',{current_password:'browser-test-First-1',new_password:'browser-test-Phone-1'});await mei.api('/auth/logout','POST')
-  await anna.reload();await anna.open('ledger');check(!await anna.page.$('.space-bar'),'desk: no ledger switcher without a shared ledger')
-  await anna.open('family');await anna.fill('main input[placeholder="例如 我們家"]','我們家');await anna.press('建立','main');await anna.sees('1 位成員 · 你是擁有者','made a household')
+  await anna.reload();await anna.open('ledger');check(!await anna.page.$('[data-book],.book-select'),'desk: no ledger switcher without a shared ledger')
+  await anna.open('ledger/family');await anna.fill('main input[placeholder="例如 我們家"]','我們家');await anna.press('建立','main');await anna.sees('1 位成員 · 你是擁有者','made a household')
   await anna.press('邀請','main');await anna.press('產生連結','dialog');await anna.page.waitForSelector('dialog code');const link=await anna.text('dialog code');await anna.press('關閉','dialog')
   await mei.page.goto('about:blank');await mei.visit(link);check(!mei.page.url().includes('join_'),'phone: the secret left the address bar')
   await mei.fill('.login input','mei');await mei.fill('.login input','browser-test-Phone-1',1);await mei.page.evaluate(()=>document.querySelector('.login form').requestSubmit())
   await mei.sees(['我們家','記帳者','你的個人帳本不會因此被看到'],'the invitation explains itself','dialog');await mei.press('加入','dialog');await mei.sees('你是記帳者','joined','.space-bar')
 
   // ---------- record and split on the phone ----------
-  await mei.press('新增交易','.bottom-nav');await mei.fill('dialog input','301');await mei.fill('dialog input','全聯',1)
+  await mei.press('記一筆','.bottom-nav');await mei.fill('dialog input','301');await mei.fill('dialog input','全聯',1)
   await mei.page.evaluate(()=>[...document.querySelectorAll('dialog label')].find(l=>l.innerText.includes('要分帳')).querySelector('input').click());await mei.press('比例','dialog');await mei.fill('.split-value input','70')
   await mei.sees('目前合計 120%，要剛好 100%','says when the parts do not add up','dialog');await mei.press('平均','dialog');await mei.press('保存','dialog');await mei.done()
   await mei.sees(['你 先付 · 你分攤 NT$151','可以收回 NT$150'],'paid 301, bears 151')
-  await anna.reload();await anna.open('ledger');await anna.ledger(await anna.page.$eval('.space-bar option:last-child',o=>o.value));const home=await anna.page.evaluate(()=>sessionStorage.getItem('space')),at='?space='+home
+  await anna.reload();await anna.open('ledger');const home=(await anna.api('/spaces')).find(x=>x.name==='我們家').id,at='?space='+home;await anna.ledger(home)
   await anna.sees(['美美 記','還要付 NT$150','建議這樣還'],'sees who recorded it and what is owed')
   await anna.press('已經還了','main');await anna.press('保存','dialog');await anna.done();await anna.sees(['大家都結清了','還款紀錄（1）'],'paid back')
 
   // ---------- two people change the same thing ----------
   const food=(await anna.api('/ledger/categories'+at)).find(c=>c.name==='外食').id
   await anna.page.evaluate(id=>{const s=[...document.querySelectorAll('table.tx-cards tr')].find(r=>r.innerText.includes('全聯')).querySelector('select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,id);s.dispatchEvent(new Event('change',{bubbles:true}))},food);await anna.quiet()
-  mei.expected=true;await mei.pressAt('全聯','刪除交易');await mei.sees('剛剛已經有人改過','an outdated page cannot overwrite','.toast');mei.expected=false
+  mei.expected=true;await mei.pressAt('全聯','刪除交易');await mei.agree();await mei.sees('剛剛已經有人改過','an outdated page cannot overwrite','.toast');mei.expected=false
 
   // ---------- an account the member may not look into ----------
   const account=await anna.api('/ledger/accounts'+at,'POST',{name:'家用戶頭',kind:'bank',opening_balance:'30000'})
@@ -45,10 +45,10 @@ try{
 
   // ---------- reminders: one's own, whatever ledger is open ----------
   await mei.open('reminders');await mei.press('新增提醒','main');await mei.fill('dialog input','房租');await mei.fill('dialog input[type=number]','15000');await mei.fill('dialog select','monthly',1);await mei.press('保存','dialog');await mei.done()
-  await mei.sees(['房租','NT$15,000','今天到期','還沒有連接 Telegram'],'made a reminder');await mei.open('wealth');await mei.sees(['7 天內到期','房租'],'it is on the overview');await mei.press('已繳','main')
-  await mei.open('reminders');await mei.sees(['上一期','已繳 NT$15,000'],'paid, and the next month is waiting');await mei.press('復原','main');await mei.sees('今天到期','taken back')
+  await mei.sees(['房租','NT$15,000','今天到期','還沒有連接 Telegram'],'made a reminder');await mei.open('home');await mei.sees(['7 天內到期','房租'],'it is on the overview');await mei.press('已繳','main')
+  await mei.open('reminders');await mei.sees(['上一期','已繳 NT$15,000'],'paid, and the next month is waiting');await mei.press('復原','main');await mei.agree();await mei.sees('今天到期','taken back')
   await mei.press('新增提醒','main');await mei.fill('dialog input','水費');await mei.fill('dialog input[type=date]','2027-12-31');await mei.fill('dialog select','bimonthly',1);await mei.sees('之後都在雙月到期','says which months');await mei.press('保存','dialog');await mei.done();await mei.sees(['水費','每兩個月的月底（雙月）'],'every two months')
-  await anna.ledger();await anna.open('ledger-settings');await anna.press('新增帳戶','main');await anna.fill('dialog input','測試卡');await anna.fill('dialog select','credit_card');await anna.fill('dialog input[type=number]','15',2)
+  await anna.ledger();await anna.open('settings/ledger');await anna.press('新增帳戶','main');await anna.fill('dialog input','測試卡');await anna.fill('dialog select','credit_card');await anna.fill('dialog input[type=number]','15',2)
   await anna.page.evaluate(()=>[...document.querySelectorAll('dialog label')].find(l=>l.innerText.includes('提醒我繳款')).querySelector('input').click());await anna.press('保存','dialog');await anna.done()
   await anna.open('reminders');await anna.sees(['測試卡費','每月 15 日'],'the switch on the card made a reminder');await anna.never('房租','and those of others are not here');await anna.open('ledger');await anna.ledger(home)
 
@@ -59,10 +59,10 @@ try{
   }
 
   // ---------- removing somebody ----------
-  await anna.open('family');anna.expected=true;await anna.press('離開','main');await anna.sees('唯一的擁有者','the last owner stays','.toast')
-  await anna.press('移除','main');await anna.sees('1 位成員','removed the member');check(anna.asked.some(x=>x.includes('美美還有 NT$')&&x.includes('沒有收回')),'desk: asked again because of the open balance');anna.expected=false
+  await anna.open('ledger/family');anna.expected=true;await anna.press('離開','main');await anna.agree();await anna.sees('唯一的擁有者','the last owner stays','.toast')
+  await anna.press('移除','main');await anna.agree();await anna.agree();await anna.sees('1 位成員','removed the member');check(anna.asked.some(x=>x.includes('美美還有 NT$')&&x.includes('沒有收回')),'desk: asked again because of the open balance');anna.expected=false
   await anna.open('ledger');await anna.sees('（已離開）','what is still owed stays on the list')
-  await mei.open('wealth');mei.expected=true;await mei.page.evaluate(h=>sessionStorage.setItem('space',h),home);await mei.reload();await mei.open('ledger');await mei.sees('火鍋','back in the own ledger')
-  check(!await mei.page.$('.space-bar'),'phone: nothing left of the household');await mei.never('全聯','nor of its transactions')
+  await mei.open('home');mei.expected=true;await mei.page.evaluate(h=>sessionStorage.setItem('space',h),home);await mei.reload();await mei.open('ledger');await mei.sees('火鍋','back in the own ledger')
+  check(!await mei.page.$('.space-bar,.book-select'),'phone: nothing left of the household');await mei.never('全聯','nor of its transactions')
 }catch(e){problems.push(String(e.message||e))}
 await finish()

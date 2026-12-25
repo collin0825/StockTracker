@@ -3,8 +3,7 @@ import {BackupPanel} from './backup-panel'
 import React,{useState} from 'react'
 import {RefreshCw} from 'lucide-react'
 import {fmt} from './api'
-import {Button,Field,Panel,Stat,DataTable,Notice,ErrorBox,useLoad} from './components'
-import {Heading} from './research-pages'
+import {Heading,Button,Field,Panel,Stat,DataTable,Notice,ErrorBox,useLoad} from './components'
 
 function size(bytes){
  if(bytes==null)return '—'
@@ -17,7 +16,7 @@ export function Storage(props){
  const [count,setCount]=useState(2000),[years,setYears]=useState(10),[versions,setVersions]=useState(2)
  const rows=count*250*years,estimated=rows*(data?.planning_bytes_per_bar||1024)*versions
  return <>
-  <Heading title="資料庫與保存" subtitle="依 PostgreSQL 的實測用量評估容量，資料保存期限與補抓範圍分開管理。"><Button secondary onClick={()=>props.act(async()=>{},'容量資料已更新').catch(()=>{})}><RefreshCw size={15}/>重新量測</Button></Heading>
+  <Heading><Button secondary onClick={()=>props.act(async()=>{},'容量資料已更新').catch(()=>{})}><RefreshCw size={15}/>重新量測</Button></Heading>
   <ErrorBox message={error}/>
   <div className="stats-row"><Stat label="主資料庫實際大小" value={size(data?.database_bytes)} detail="資料、索引與 TOAST；不含 WAL／備份"/><Stat label="日線版本總筆數" value={data?fmt(data.bar_rows):'—'} detail="含修訂、其他來源與合成示範資料"/><Stat label="實測每筆日線" value={data?.measured_bytes_per_bar?Math.round(data.measured_bytes_per_bar)+' B':'—'} detail="日線資料表及所有索引 ÷ 筆數"/><Stat label="消息保存期限" value={data?.policies?.find(x=>x.type==='新聞與公告摘要')?.retention||'有限期限'} detail="新聞期限可調整；日線／財報另行保留"/></div>
   <BackupPanel {...props}/>

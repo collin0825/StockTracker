@@ -3,9 +3,8 @@
 import React,{useState} from 'react'
 import {BellRing,Check as CheckIcon,Pause,PencilLine,Play,Plus,Trash2} from 'lucide-react'
 import {del,fmt,post,put} from './api'
-import {Badge,Button,Can,Check,Empty,ErrorBox,Field,Modal,Notice,Panel,useLoad} from './components'
+import {ask,Heading,Badge,Button,Can,Check,Empty,ErrorBox,Field,Modal,Notice,Panel,useLoad} from './components'
 import {CURRENCIES} from './quick-entry'
-import {Heading} from './research-pages'
 
 const REPEATS={none:'不重複',weekly:'每週',monthly:'每月',bimonthly:'每兩個月',yearly:'每年'},DAYS=[0,1,2,3,5,7,14],FROM={text:'傳訊息設定',photo:'傳照片設定'}
 const plain=d=>new Date(d+'T00:00:00'),short=d=>{const x=plain(d);return `${x.getMonth()+1}/${x.getDate()}`},weekday=d=>'週'+'日一二三四五六'[plain(d).getDay()]
@@ -75,18 +74,18 @@ export function DueSoon(props){
 export function Reminders(props){
  const {data,error}=useLoad('/reminders',props.refresh),{data:accounts}=useLoad(accountsOf(props.me),props.refresh),[editing,edit]=useState(null),[paid,dialog]=usePaid(props,accounts||[])
  const items=data?.items||[],group=(...states)=>items.filter(x=>states.includes(x.state)),run=(fn,message)=>props.act(fn,message).catch(()=>{})
- const past=x=>x.last&&<small className="block muted">上一期 {short(x.last.due_on)} {x.last.result==='paid'?(x.is_payment?'已繳':'已完成')+(x.last.amount!=null?' '+amountText(x.last.amount,x.currency):'')+(x.last.recorded?'，已記帳':''):'沒有標記'}<Can needs="ledger:write"> · {x.last.result==='paid'?<button type="button" onClick={()=>confirm(`把 ${short(x.last.due_on)} 這一期改回還沒${x.is_payment?'繳':'完成'}？${x.last.recorded?'當時由提醒記的那筆轉帳也會刪除。':''}`)&&run(()=>post(`/reminders/${x.id}/undo`,{due_on:x.last.due_on}),'已改回還沒完成')}>復原</button>:<button type="button" onClick={()=>run(()=>post(`/reminders/${x.id}/paid`,{due_on:x.last.due_on}),'已補標記')}>補標記{doneWord(x)}</button>}</Can></small>
+ const past=x=>x.last&&<small className="block muted">上一期 {short(x.last.due_on)} {x.last.result==='paid'?(x.is_payment?'已繳':'已完成')+(x.last.amount!=null?' '+amountText(x.last.amount,x.currency):'')+(x.last.recorded?'，已記帳':''):'沒有標記'}<Can needs="ledger:write"> · {x.last.result==='paid'?<button type="button" onClick={async()=>await ask(`把 ${short(x.last.due_on)} 這一期改回還沒${x.is_payment?'繳':'完成'}？${x.last.recorded?'當時由提醒記的那筆轉帳也會刪除。':''}`,{yes:'改回',danger:!!x.last.recorded})&&run(()=>post(`/reminders/${x.id}/undo`,{due_on:x.last.due_on}),'已改回還沒完成')}>復原</button>:<button type="button" onClick={()=>run(()=>post(`/reminders/${x.id}/paid`,{due_on:x.last.due_on}),'已補標記')}>補標記{doneWord(x)}</button>}</Can></small>
  const list=rows=><Items rows={rows}>{x=><><div className="due-more"><small className="block muted">{x.rhythm||REPEATS[x.repeat]}{x.account_name&&x.account_name!==x.name?` · ${x.account_name}`:''}{x.minimum?` · 最低應繳 ${amountText(Number(x.minimum),x.currency)}`:''}{FROM[x.source]?` · ${FROM[x.source]}`:''}</small>
    {x.status==='active'&&<small className="block muted">{x.reminders.length?'下次提醒 '+upcoming(x.reminders[0]):x.days_left>=0?'到期隔天還沒標記，會再問一次':'這一期不會再提醒'}（{x.days_before.map(before).join('、')} {x.remind_at}）</small>}{past(x)}</div>
   <Can needs="ledger:write"><div className="row-actions">{x.status!=='done'&&<Button secondary disabled={props.busy||!accounts} onClick={()=>paid(x)}><CheckIcon size={15}/>{doneWord(x)}</Button>}
    <button className="icon-button" aria-label={'修改 '+x.name} title="修改" onClick={()=>edit(x)}><PencilLine size={17}/></button>
    {x.status==='active'&&<button className="icon-button" aria-label={'暫停 '+x.name} title="暫停" onClick={()=>run(()=>post(`/reminders/${x.id}/status`,{status:'paused'}),'已暫停，不會再提醒')}><Pause size={17}/></button>}
    {x.status==='paused'&&<button className="icon-button" aria-label={'繼續 '+x.name} title="繼續" onClick={()=>run(()=>post(`/reminders/${x.id}/status`,{status:'active'}),'已繼續提醒')}><Play size={17}/></button>}
-   <button className="icon-button" aria-label={'刪除 '+x.name} title="刪除" onClick={()=>confirm(`刪除提醒「${x.name}」？已經記的帳不會刪除。`)&&run(()=>del('/reminders/'+x.id),'提醒已刪除')}><Trash2 size={17}/></button></div></Can></>}</Items>
+   <button className="icon-button" aria-label={'刪除 '+x.name} title="刪除" onClick={async()=>await ask(`刪除提醒「${x.name}」？已經記的帳不會刪除。`,{yes:'刪除',danger:true})&&run(()=>del('/reminders/'+x.id),'提醒已刪除')}><Trash2 size={17}/></button></div></Can></>}</Items>
  const near=group('overdue','soon'),later=group('later'),paused=group('paused'),done=group('done')
- return <><Heading title="提醒" subtitle="繳款和其他要記得的事。只有你自己看得到，和你在看哪本帳無關。"><Button needs="ledger:write" onClick={()=>edit({})}><Plus size={15}/>新增提醒</Button></Heading><ErrorBox message={error}/>
-  {data?.telegram==='none'&&<Notice>你還沒有連接 Telegram，到期時手機不會收到通知，只會顯示在這裡和總覽。<a href="#telegram">連接 Telegram</a></Notice>}
-  {data?.telegram==='off'&&<Notice>你關閉了 Telegram 的提醒通知，到期時手機不會收到。<a href="#telegram">到「我的 Telegram」打開</a></Notice>}
+ return <><Heading note="只有你自己看得到，和你在看哪本帳無關。"><Button needs="ledger:write" onClick={()=>edit({})}><Plus size={15}/>新增提醒</Button></Heading><ErrorBox message={error}/>
+  {data?.telegram==='none'&&<Notice>你還沒有連接 Telegram，到期時手機不會收到通知，只會顯示在這裡和總覽。<a href="#settings/telegram">連接 Telegram</a></Notice>}
+  {data?.telegram==='off'&&<Notice>你關閉了 Telegram 的提醒通知，到期時手機不會收到。<a href="#settings/telegram">到「我的 Telegram」打開</a></Notice>}
   {data&&!items.length&&<Panel><Empty title="還沒有提醒" text="按「新增提醒」，或在信用卡帳戶打開「提醒我繳款」。"/></Panel>}
   {!!near.length&&<Panel title="已過期與 7 天內">{list(near)}</Panel>}
   {!!later.length&&<Panel title="之後">{list(later)}</Panel>}

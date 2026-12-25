@@ -1,9 +1,8 @@
 import React,{useEffect,useState} from 'react'
 import {Send} from 'lucide-react'
 import {api,post,put,dateTime} from './api'
-import {Badge,Button,Field,Check,ErrorBox,Notice,Panel,useLoad} from './components'
+import {Heading,Badge,Button,Field,Check,ErrorBox,Notice,Panel,useLoad} from './components'
 import {ConnectFlow,ago,usePolling} from './telegram-connect'
-import {Heading} from './research-pages'
 
 const EMPTY={enabled:false,include_charts:true,chat_id:'',bot_token:'',clear_token:false,reports:true,budget_alerts:true,reminders:true,system_alerts:true,system_alert_level:'warning',chat:true,show_balances:false,ledger:''}
 
@@ -22,10 +21,10 @@ export function Telegram(props){
  const run=(fn,message)=>{setFailure('');return props.act(fn,message).catch(e=>setFailure(e.message))}
  const save=e=>{e.preventDefault();run(()=>put('/me/telegram',{...form,bot_token:form.bot_token.trim(),chat_id:form.chat_id.trim()}),'已儲存')}
  const connected=data?.configured&&!active,isPrivate=/^\d+$/.test(data?.chat_id||''),checked=result||data?.last_check
- return <><Heading title="我的 Telegram" subtitle="在手機上記帳、查詢，並收到自己的報告和提醒。每個人有自己的機器人，別人（包括系統管理員）看不到也用不到你的。"/><ErrorBox message={error}/><ErrorBox message={failure}/>
+ return <><Heading note="每個人有自己的機器人，別人（包括系統管理員）看不到也用不到你的。"/><ErrorBox message={error}/><ErrorBox message={failure}/>
   <div className="two-columns"><Panel title="連接"><div className="form-stack">
     {connected&&<Notice>{data.enabled?'已連接':'已設定，但目前關閉發送'}{data.bot_username&&<>：@{data.bot_username}</>}{data.chat_name&&<>（{data.chat_name}）</>}</Notice>}
-    {data&&!data.easy_setup&&!data.configured&&<Notice>{admin?<>還沒有設定開通用 bot。請先到 <a href="#telegram-bots">Telegram 機器人</a> 完成一次，之後每個人按一個按鈕就能連接。</>:'系統管理員還沒有開通 Telegram，請通知管理員。'}</Notice>}
+    {data&&!data.easy_setup&&!data.configured&&<Notice>{admin?<>還沒有設定開通用 bot。請先到 <a href="#settings/admin/bots">Telegram 機器人</a> 完成一次，之後每個人按一個按鈕就能連接。</>:'系統管理員還沒有開通 Telegram，請通知管理員。'}</Notice>}
     {connected&&<div className="toolbar"><Button busy={props.busy} disabled={!data.enabled} onClick={()=>run(()=>post('/me/telegram/test'),'測試訊息已送出')}><Send size={14}/>發送測試訊息</Button></div>}
     {data&&(data.easy_setup||active)&&<ConnectFlow state={data.connect} link={link} busy={props.busy} label={connected?'換一個機器人':'連接 Telegram'} begin={()=>run(()=>post('/me/telegram/connect').then(x=>setLink(x.link)),'請在 Telegram 完成確認')} cancel={()=>run(()=>api('/me/telegram/connect',{method:'DELETE'}),'已取消')}/>}
    </div></Panel>
@@ -35,7 +34,7 @@ export function Telegram(props){
     <Check checked={form.include_charts} disabled={!form.reports} onChange={e=>set('include_charts',e.target.checked)}>報告附上大盤與產業圖表</Check>
     <Check checked={form.budget_alerts} onChange={e=>set('budget_alerts',e.target.checked)}>我的預算提醒（接近或超過預算時）</Check>
     <Check checked={form.reminders} onChange={e=>set('reminders',e.target.checked)}>繳款與自訂提醒（在 <a href="#reminders">提醒</a> 設定）</Check>
-    {admin&&(data?.alerts_by_alert_bot?<p className="small muted">系統告警由獨立的告警 bot 發送，在 <a href="#telegram-bots">Telegram 機器人</a> 設定。</p>:<><Check checked={form.system_alerts} onChange={e=>set('system_alerts',e.target.checked)}>系統告警（連接 <a href="#telegram-bots">告警 bot</a> 之前，先由這個機器人發送）</Check>
+    {admin&&(data?.alerts_by_alert_bot?<p className="small muted">系統告警由獨立的告警 bot 發送，在 <a href="#settings/admin/bots">Telegram 機器人</a> 設定。</p>:<><Check checked={form.system_alerts} onChange={e=>set('system_alerts',e.target.checked)}>系統告警（連接 <a href="#settings/admin/bots">告警 bot</a> 之前，先由這個機器人發送）</Check>
      {form.system_alerts&&<Field label="告警等級"><select value={form.system_alert_level} onChange={e=>set('system_alert_level',e.target.value)}><option value="warning">嚴重與警告（建議）</option><option value="info">全部，包含單一資料來源失敗等提醒</option></select></Field>}</>)}
     <Button type="submit" busy={props.busy} disabled={!data?.configured}>儲存</Button></form></Panel></div>
   {connected&&<Panel title="直接在 Telegram 記帳" action={data.chat&&isPrivate&&<Badge status={data.receiving?'ok':data.receiving_error?'failed':'pending'}>{data.receiving?'可以使用':data.receiving_error||'準備中，請稍候'}</Badge>}><div className="two-columns"><form className="form-stack" onSubmit={save}>

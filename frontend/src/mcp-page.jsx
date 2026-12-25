@@ -1,8 +1,7 @@
 import React,{useState} from 'react'
 import {Plus,RefreshCw} from 'lucide-react'
 import {api,post,put,del,dateTime} from './api'
-import {Button,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Modal,DataTable,useLoad} from './components'
-import {Heading} from './research-pages'
+import {ask,Heading,Button,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Modal,DataTable,useLoad} from './components'
 
 const BLANK={name:'',url:'',auth_header:'',secret:'',clear_secret:false,enabled:true,members_allowed:false,daily_calls:100}
 // A third-party service, checked 2026-12: Streamable HTTP, no key, MIT-licensed source.
@@ -12,7 +11,7 @@ const PRESETS=[{name:'台股 TWSE（第三方）',url:'https://TW-Stock-MCP-Serv
 
 export function ExternalMcp(props){
  const {data,error}=useLoad('/mcp-servers',props.refresh),[edit,setEdit]=useState(null),[tools,setTools]=useState(null)
- return <><Heading title="外部 MCP" subtitle="把其他服務提供的 MCP 工具接進來，讓 AI 財務顧問在內建資料不夠時查詢。"><Button onClick={()=>setEdit(BLANK)}><Plus size={15}/>新增伺服器</Button></Heading>
+ return <><Heading note="接進其他服務的工具，讓 AI 財務顧問在內建資料不夠時查詢。"><Button onClick={()=>setEdit(BLANK)}><Plus size={15}/>新增伺服器</Button></Heading>
   <ErrorBox message={error}/><Notice>外部服務會看到顧問查詢時填的條件（例如股票代號），看不到你的記帳與淨值。加入後請逐一勾選要開放的工具；對方若改了工具內容，會自動停用等你重新確認。</Notice>
   {data?.map(x=><Server key={x.id} row={x} props={props} onEdit={()=>setEdit({...BLANK,...Object.fromEntries(Object.keys(BLANK).filter(k=>k in x).map(k=>[k,x[k]])),id:x.id,secret_configured:x.secret_configured})} onTools={()=>setTools(x)}/>)}
   {data&&!data.length&&<Panel><Empty title="尚未連接外部 MCP" text="可以先從下面的範例開始，或貼上任何支援 Streamable HTTP 的 MCP 網址。"/></Panel>}
@@ -27,7 +26,7 @@ function Server({row,props,onEdit,onTools}){
  return <Panel title={row.name} description={row.url} action={<Badge status={row.last_error?'error':row.enabled?'ok':''}>{row.last_error?'連線失敗':row.enabled?'已啟用':'已停用'}</Badge>}>
   <div className="padded form-stack">{row.last_error&&<ErrorBox message={row.last_error}/>}{changed>0&&<Notice>{changed} 個已啟用的工具內容有變動，已自動停用，請重新確認。</Notice>}
    <div className="inline-stats"><span>已開放工具 <b>{on}／{row.tools.length}</b></span><span>24 小時呼叫 <b>{row.calls_24h}／{row.daily_calls}</b></span><span>使用對象 <b>{row.members_allowed?'所有使用者':'只有系統管理員'}</b></span><span>金鑰 <b>{row.secret_configured?'已設定':'無'}</b></span><span>上次連線 <b>{row.last_check_at?dateTime(row.last_check_at):'—'}</b></span></div>
-   <div className="row-actions"><Button onClick={onTools} disabled={!row.tools.length}>選擇工具</Button><Button secondary busy={busy} onClick={()=>act(()=>post('/mcp-servers/'+row.id+'/discover'),'已重新讀取工具清單').catch(()=>{})}><RefreshCw size={14}/>重新連線</Button><Button ghost onClick={onEdit}>設定</Button><Button ghost onClick={()=>confirm('移除「'+row.name+'」與它的呼叫紀錄？')&&act(()=>del('/mcp-servers/'+row.id),'已移除').catch(()=>{})}>移除</Button></div></div>
+   <div className="row-actions"><Button onClick={onTools} disabled={!row.tools.length}>選擇工具</Button><Button secondary busy={busy} onClick={()=>act(()=>post('/mcp-servers/'+row.id+'/discover'),'已重新讀取工具清單').catch(()=>{})}><RefreshCw size={14}/>重新連線</Button><Button ghost onClick={onEdit}>設定</Button><Button ghost onClick={async()=>await ask('移除「'+row.name+'」與它的呼叫紀錄？',{yes:'移除',danger:true})&&act(()=>del('/mcp-servers/'+row.id),'已移除').catch(()=>{})}>移除</Button></div></div>
  </Panel>
 }
 
