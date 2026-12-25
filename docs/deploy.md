@@ -69,6 +69,8 @@ podman start -a twstock-research-migrate-1   # 重新建立程式用的資料庫
 xargs podman start < /tmp/wos-services
 ```
 
+這些是部署前的備份，沒有加密，和每天的自動備份分開保留。每天的備份、還原指令 `deploy.py restore` 與異地存放見 [備份與還原](backup.md)。
+
 這些備份和資料庫在同一台機器上，**不能取代異地備份**。備份含有全部帳務資料，`.env` 含有所有金鑰，請勿放進雲端同步資料夾。
 
 ## 寫資料庫遷移的規則

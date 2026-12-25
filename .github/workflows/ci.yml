@@ -91,6 +91,8 @@ jobs:
           curl -fsS http://127.0.0.1:8088/ | grep -q '<div id="root"'
           # Nothing private without a login.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/v1/wealth/overview)" = 401
+      - name: A backup can be made, checked and restored with the programs in the image
+        run: sh scripts/test.sh -q tests/test_backup.py
       - name: A shared ledger and a phone without a network, in a browser
         run: sh scripts/test-ui.sh
         timeout-minutes: 12

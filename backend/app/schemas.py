@@ -76,6 +76,17 @@ class RetentionInput(Strict):
     cleanup_time: str = Field('03:20',pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
 
 
+class BackupInput(Strict):
+    time: str = Field('04:00',pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
+    daily: int = Field(7,ge=2,le=60)
+    weekly: int = Field(4,ge=0,le=52)
+
+
+class SchedulerInput(Strict):
+    enabled: bool
+    catch_up: Literal['day','off',1,3,6,12] | None = None
+
+
 class BacktestRequest(Strict):
     instrument_id: str
     strategy: Literal['ma_cross', 'breakout'] = 'ma_cross'

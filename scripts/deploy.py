@@ -13,6 +13,7 @@ the containers can say so, and this script sends the Telegram message instead.
                                                                  (none = only watch, never update)
   deploy.py install --from FOLDER                                take over the data packed by export.sh on another host
   deploy.py run | status | rollback | sync-env | uninstall
+  deploy.py restore FILE                                         put a daily backup back (docs/backup.md); the present data is kept aside
   deploy.py mute HOURS                                           no messages for a while (0 = on again)
 """
 import argparse
@@ -59,6 +60,18 @@ def write_private(path,text):
     temp=path.with_name(path.name+'.tmp')
     with os.fdopen(os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600),'w') as f:f.write(text)
     temp.replace(path)
+
+
+def setting(name):
+    """A value from the private .env, '' when it is not there."""
+    try:lines=(HOME/'.env').read_text().splitlines()
+    except FileNotFoundError:return ''
+    return next((x.partition('=')[2].strip() for x in reversed(lines) if x.startswith(name+'=')),'')
+
+
+def set_setting(name,value):
+    kept=[x for x in (HOME/'.env').read_text().splitlines() if not x.startswith(name+'=')]
+    write_private(HOME/'.env','\n'.join([*kept,f'{name}={value}'])+'\n')
 
 
 def load():return {**DEFAULTS,**read_json(HOME/'config.json',{})},read_json(HOME/'state.json',{})
@@ -143,7 +156,21 @@ class Host:
         """`release` = {'prefix','tag','compose'}; compose files live next to the private .env."""
         profile=[x for service,name in (('webhook-gateway','funnel'),('mcp','mcp-server')) if self.running(service) for x in ('--profile',name)]
         return self.run(self.engine,'compose','-p',self.config['project'],'--project-directory',str(HOME),'-f',str(HOME/release['compose']),'--env-file',str(HOME/'.env'),*profile,*args,
-                        env={'IMAGE_PREFIX':release['prefix'],'IMAGE_TAG':release['tag']},**kw)
+                        env={'IMAGE_PREFIX':release['prefix'],'IMAGE_TAG':release['tag'],**self.backup_folder()},**kw)
+
+    def backup_folder(self):
+        """Daily backups go next to the ones made here before a deployment, unless .env names another place."""
+        if setting('BACKUP_DIR'):return {}
+        path=HOME/'backups'/'daily';path.mkdir(mode=0o700,parents=True,exist_ok=True)
+        return {'BACKUP_DIR':str(path)}
+
+    def backup_key(self,release):
+        """A release with daily backups on a host whose settings are older than that."""
+        if setting('BACKUP_ENCRYPTION_KEY'):return False
+        out=self.run(self.engine,'run','--rm','--network','none','--entrypoint','age-keygen',f"{release['prefix']}backend:{release['tag']}",check=False).stdout.decode()
+        found=re.search(r'^AGE-SECRET-KEY-1\w+$',out,re.M)
+        if found:set_setting('BACKUP_ENCRYPTION_KEY',found[0])
+        return bool(found)
 
     def running(self,service):
         out=self.run(self.engine,'inspect','--format','{{.State.Running}}',f"{self.config['project']}-{service}-1",check=False)
@@ -295,6 +322,7 @@ def deploy(config,state,host,registry,revision):
     log(f"新版本 {release['tag']}：下載映像")
     host.pull(release['prefix'],release['tag'])
     write_private(HOME/release['compose'],host.release_compose(release['prefix'],release['tag']))
+    if host.backup_key(release):log(f'已產生備份加密金鑰；請把 {HOME}/.env 的 BACKUP_ENCRYPTION_KEY 另外保管一份，否則備份救不回來')
     host.compose(release,'config','-q')  # e.g. a variable this release needs is missing from .env
     previous=state.get('current')
     if not previous:
@@ -361,6 +389,17 @@ def cmd_rollback(args):
         log('完成；有更新的版本發佈時會再自動部署')
 
 
+def cmd_restore(args):
+    """The present database is only renamed, so this can be undone. Whatever happens, the services start again."""
+    with locked():
+        config,state=load();release=state.get('current');host=Host(config)
+        if not release:raise DeployError('這台主機還沒有用自動部署安裝過；手動步驟見 docs/backup.md')
+        log('停止服務並還原 '+args.file);host.compose(release,'stop',*host.services(release))
+        try:log(host.compose(release,'run','--rm','--no-deps','-T','backup','python','-m','app.core.backup','restore',args.file).stdout.decode().strip())
+        finally:host.compose(release,'up','-d','--no-build')
+        host.healthy(release,config['health_timeout']);log('服務已重新啟動')
+
+
 def cmd_status(args):
     config,state=load()
     print(json.dumps({'home':str(HOME),'channel':config['channel'],**{k:state.get(k) for k in ('current','previous','failed','held')}},indent=1,ensure_ascii=False))
@@ -380,7 +419,9 @@ def env_source(args):
 def cmd_sync_env(args):
     source=env_source(args)
     if not source.is_file():raise DeployError(f'找不到 {source}')
-    write_private(HOME/'.env',source.read_text());log(f'已更新 {HOME}/.env')
+    key=setting('BACKUP_ENCRYPTION_KEY');write_private(HOME/'.env',source.read_text())
+    if key and not setting('BACKUP_ENCRYPTION_KEY'):set_setting('BACKUP_ENCRYPTION_KEY',key)   # made on this host; existing backups need it
+    log(f'已更新 {HOME}/.env')
 
 
 def timer_files(config):
@@ -443,6 +484,7 @@ def main():
     install=sub.add_parser('install');install.add_argument('--channel',choices=['latest','dev','none']);install.add_argument('--interval',type=int);install.add_argument('--env-file');install.add_argument('--from',dest='bundle',metavar='FOLDER',help='made by export.sh on the previous host');install.set_defaults(fn=cmd_install)
     run=sub.add_parser('run');run.add_argument('--force',action='store_true',help='also retry a version that failed or was rolled back');run.set_defaults(fn=cmd_run)
     env=sub.add_parser('sync-env');env.add_argument('--env-file',help='default: the file used at install');env.set_defaults(fn=cmd_sync_env)
+    back=sub.add_parser('restore');back.add_argument('file',help='a file name from `python -m app.core.backup list` in the backup container');back.set_defaults(fn=cmd_restore)
     mute=sub.add_parser('mute');mute.add_argument('hours',type=float);mute.set_defaults(fn=cmd_mute)
     for name,fn in (('status',cmd_status),('rollback',cmd_rollback),('uninstall',cmd_uninstall)):sub.add_parser(name).set_defaults(fn=fn)
     args=parser.parse_args()

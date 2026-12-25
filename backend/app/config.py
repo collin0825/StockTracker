@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     sec_user_agent: str = ''
     market_ingest_token: str = ''
     credential_encryption_key: str = ''
+    # Database backups (core/backup.py). Only the `backup` service sees the folder; compose.yaml mounts BACKUP_DIR there.
+    backup_folder: str = '/backups'
+    backup_encryption_key: str = ''
+    # Say so once BACKUP_DIR is a disk, NAS or synced folder outside this computer; until then the page warns.
+    backup_offsite: bool = False
     # Embeddings run on a separate server (docs/embedding-server.md). The base URL
     # falls back to OLLAMA_BASE_URL; the vector columns are fixed at 1024 dims.
     embedding_base_url: str = ''

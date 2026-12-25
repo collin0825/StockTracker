@@ -29,6 +29,8 @@ overview=dashboard('wealth-os-overview','Wealth OS · 總覽',[
     panel('Apple Pay Webhook P95',['route:http_request_duration_seconds:p95_5m{route="/api/v1/webhooks/apple-pay"}'],0,0,6,5,'stat','s',thresholds=[(.15,'red')],decimals=3,description='規格：必須小於 150ms'),
     panel('Webhook 今日結果',['sum by (status) (increase(ledger_webhook_total[1d]))'],6,0,6,5,'bargauge',legend=['{{status}}']),
     panel('待審核交易',['ledger_transactions{status="needs_review"}','ledger_transactions{status="pending"}'],12,0,6,5,'stat',legend=['needs_review','pending'],thresholds=[(30,'orange')]),
+    panel('距上次成功備份',['database_backup_age_seconds'],18,29,6,5,'stat','s',thresholds=[(26*3600,'red')],description='超過 26 小時會送告警'),
+    panel('備份大小與剩餘空間',['database_backup_size_bytes','min(database_backup_free_bytes)'],0,29,18,5,unit='bytes',legend=['最近一次備份','剩餘空間']),
     panel('服務健康',['up'],18,0,6,5,'stat',legend=['{{service}}'],thresholds=[(0.5,'green')],description='1 = 指標可擷取'),
     panel('HTTP 請求率（依狀態）',['sum by (status) (rate(http_requests_total[5m]))'],0,5,12,8,unit='reqps',legend=['{{status}}']),
     panel('HTTP 錯誤率',['sum(rate(http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(http_requests_total[5m])),1e-9)'],12,5,12,8,unit='percentunit',legend=['5xx ratio']),

@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .config import settings
 from .db import get_db,Session,now
 from .models import Instrument,Bar,Source,Agent,Provider,Budget,Usage,Job,Backtest,PaperAccount,PaperOrder,Position,CashEntry,AlertRule,Alert,Report,Outbox,Note,Event,TradingDay,Schedule,AppSetting,WorkflowEvent
-from .schemas import BacktestRequest,ProviderInput,AgentPatch,AccountInput,OrderInput,RuleInput,QuoteInput,NoteInput,SourceInput,ScheduleInput,MarketQuoteInput,SecretInput,HistoryRequest,ModelListInput,LLMFlagsInput,RetentionInput,WorkflowEventInput
+from .schemas import BacktestRequest,ProviderInput,AgentPatch,AccountInput,OrderInput,RuleInput,QuoteInput,NoteInput,SourceInput,ScheduleInput,MarketQuoteInput,SecretInput,HistoryRequest,ModelListInput,LLMFlagsInput,RetentionInput,WorkflowEventInput,BackupInput,SchedulerInput
 from .data import public,json_value,research,screener,latest_bars
 from .workflows import enqueue,quality,process_paper,create_outbox,owned_by,report_owner
 from .seed import seed,seed_demo
@@ -33,7 +33,7 @@ from .research_context import overview_context,ordered_watchlist,set_watch,watch
 from .core.auth import auth,current_user,require_admin,token_principal,resolve as resolve_principal
 from .core.auth_router import router as auth_router
 from .core.spaces_router import router as spaces_router
-from .core import policy,quota
+from .core import backup,policy,quota
 from .history import plan_instrument,settings_state as history_settings
 from .credentials import save_secret
 from .telegram import configuration as telegram_configuration,public_configuration
@@ -119,13 +119,21 @@ def sources_free(db=Depends(get_db)):
 
 
 @app.put('/api/v1/settings/scheduler')
-def scheduler_setting(data:dict,db=Depends(get_db)):
-    if not isinstance(data.get('enabled'),bool):raise ValueError('enabled 必須為布林值')
-    row=db.get(AppSetting,'scheduler')
-    if row:row.value={'enabled':data['enabled']}
-    else:db.add(AppSetting(key='scheduler',value={'enabled':data['enabled']}))
+def scheduler_setting(data:SchedulerInput,db=Depends(get_db)):
+    from .core.catchup import locked
+    row=locked(db,'scheduler');value={'enabled':settings().scheduler_enabled,'catch_up':'day',**row.value}
+    # Times that passed while it was switched off were not missed (scheduler.signature).
+    if data.enabled and not value['enabled']:value['since']=now().isoformat()
+    row.value={**value,'enabled':data.enabled,**({'catch_up':data.catch_up} if data.catch_up else {})}
     db.commit()
-    return {'enabled':data['enabled']}
+    return scheduler_state(db)
+
+
+@app.get('/api/v1/settings/scheduler')
+def scheduler_state(db=Depends(get_db)):
+    from .core.catchup import LIMITS,log
+    row=db.get(AppSetting,'scheduler');value=row.value if row else {}
+    return {'enabled':value.get('enabled',settings().scheduler_enabled),'catch_up':value.get('catch_up','day'),'choices':LIMITS,'log':log(db)}
 
 
 @app.post('/api/v1/market/quotes')
@@ -281,6 +289,21 @@ def history_plan(db=Depends(get_db)):
 
 @app.get('/api/v1/storage')
 def storage(db=Depends(get_db)):return storage_state(db)
+
+
+@app.get('/api/v1/settings/backup')
+def backup_settings(db=Depends(get_db)):return backup.state(db)
+
+
+@app.put('/api/v1/settings/backup')
+def backup_update(data:BackupInput,db=Depends(get_db)):
+    from .core.catchup import locked
+    locked(db,'backup').value=data.model_dump();db.commit();return backup.state(db)
+
+
+@app.post('/api/v1/backup',status_code=202)
+def backup_now(db=Depends(get_db)):
+    job=backup.request(db);db.commit();return public(job)
 
 
 @app.get('/api/v1/settings/retention')

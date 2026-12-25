@@ -31,7 +31,11 @@ class Host:
     def recipients(self):return None
     def pull(self,prefix,tag):self.calls.append(('pull',tag))
     def release_compose(self,prefix,tag):return 'image: ${IMAGE_TAG}'
-    def compose(self,release,*args):self.calls.append((args[0],release['tag'],*[a for a in args[1:] if a in ('--no-deps',)]))
+    def backup_key(self,release):return False
+    def compose(self,release,*args):
+        self.calls.append((args[0],release['tag'],*[a for a in args[1:] if a in ('--no-deps',)]))
+        if args[0]=='run' and 'unreadable' in args[-1]:raise deploy.DeployError('檢查備份失敗')
+        return SimpleNamespace(stdout=b'ok')
     def current_image(self):return self.image
     def backup(self,release,keep):self.calls.append(('backup',release['tag']));return Path('x.dump')
     def services(self,release):return ['api','web']
@@ -189,6 +193,36 @@ class MoveTest(Case):
     def test_installing_again_keeps_the_chosen_channel_and_settings_file(self):
         self.install(channel='none',env_file=str(self.env));self.install()
         config=deploy.load()[0];self.assertEqual((config['channel'],config['interval'],config['env_file']),('none',300,str(self.env.resolve())))
+
+
+class BackupTest(Case):
+    def settings(self,text):deploy.HOME.mkdir(parents=True,exist_ok=True);(deploy.HOME/'.env').write_text(text)
+
+    def test_daily_backups_get_a_private_folder_unless_another_is_named(self):
+        self.settings('A=1\nBACKUP_DIR=\n');host=self.saved[1](dict(deploy.DEFAULTS));folder=deploy.HOME/'backups/daily'
+        self.assertEqual(host.backup_folder(),{'BACKUP_DIR':str(folder)});self.assertEqual(stat.S_IMODE(folder.stat().st_mode),0o700)
+        self.settings('BACKUP_DIR=/mnt/d/backups\n');self.assertEqual(host.backup_folder(),{})
+
+    def test_a_host_without_a_key_makes_one_and_keeps_it(self):
+        self.settings('A=1\nBACKUP_ENCRYPTION_KEY=\nB=2\n');host=self.saved[1](dict(deploy.DEFAULTS));release={'prefix':'p/','tag':'t'}
+        host.run=lambda *a,**k:SimpleNamespace(stdout=b'# created: now\n# public key: age1x\nAGE-SECRET-KEY-1ABC\n')
+        self.assertTrue(host.backup_key(release));self.assertEqual((deploy.HOME/'.env').read_text(),'A=1\nB=2\nBACKUP_ENCRYPTION_KEY=AGE-SECRET-KEY-1ABC\n')
+        self.assertFalse(host.backup_key(release));self.assertEqual(stat.S_IMODE((deploy.HOME/'.env').stat().st_mode),0o600)
+        source=deploy.HOME/'source.env';source.write_text('A=9\n');self.run_once(None,None,'cmd_sync_env',env_file=str(source))
+        self.assertEqual((deploy.setting('A'),deploy.setting('BACKUP_ENCRYPTION_KEY')),('9','AGE-SECRET-KEY-1ABC'));self.assertNotIn('SECRET',self.output.getvalue())
+
+    def test_a_release_without_daily_backups_needs_no_key(self):
+        self.settings('A=1\n');host=self.saved[1](dict(deploy.DEFAULTS));host.run=lambda *a,**k:SimpleNamespace(stdout=b'')
+        self.assertFalse(host.backup_key({'prefix':'p/','tag':'t'}));self.assertEqual((deploy.HOME/'.env').read_text(),'A=1\n')
+
+    def test_restoring_stops_and_always_starts_the_services(self):
+        self.assertIn('自動部署',self.fails(None,Host(),'cmd_restore',file='x'))
+        self.run_once(Registry(A),Host());tag=deploy.tag_of(A)
+        for name in ('wealth-os.dump.age','unreadable'):
+            host=Host()
+            if name=='unreadable':self.fails(None,host,'cmd_restore',file=name)
+            else:self.run_once(None,host,'cmd_restore',file=name)
+            self.assertEqual(host.calls,[('stop',tag),('run',tag,'--no-deps'),('up',tag)])
 
 
 class WatchTest(unittest.TestCase):

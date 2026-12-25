@@ -5,8 +5,23 @@ import base64
 
 root=Path(__file__).resolve().parents[1]
 target=root/'.env'
+
+
+def age_key():
+    """A key as `age-keygen` makes it (32 random bytes in Bech32), so that any copy of age can open a backup."""
+    def step(value,digit):
+        top=value>>25;value=(value&0x1ffffff)<<5^digit
+        for i,g in enumerate((0x3b6a57b2,0x26508e6d,0x1ea119fa,0x3d4233dd,0x2a1462b3)):value^=g if top>>i&1 else 0
+        return value
+    prefix='age-secret-key-';number=int.from_bytes(secrets.token_bytes(32))<<4;data=[number>>5*i&31 for i in reversed(range(52))];check=1
+    for digit in [ord(c)>>5 for c in prefix]+[0]+[ord(c)&31 for c in prefix]+data+[0]*6:check=step(check,digit)
+    check^=1;data+=[check>>5*i&31 for i in reversed(range(6))]
+    return (prefix+'1'+''.join('qpzry9x8gf2tvdw0s3jn54khce6mua7l'[x] for x in data)).upper()
+
+
 GENERATED={
     'CREDENTIAL_ENCRYPTION_KEY':lambda:base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+    'BACKUP_ENCRYPTION_KEY':age_key,
     'GRAFANA_ADMIN_PASSWORD':lambda:secrets.token_urlsafe(18),
     'MCP_TOKEN':lambda:secrets.token_urlsafe(32),
     # Used once, only while no account exists; the admin must change it at first login.
@@ -29,6 +44,7 @@ if target.exists():
     if added:
         target.write_text(content);target.chmod(0o600)
         print('保留現有設定，已補上：'+'、'.join(added))
+        if 'BACKUP_ENCRYPTION_KEY' in added:print('請把 .env 的 BACKUP_ENCRYPTION_KEY 與 CREDENTIAL_ENCRYPTION_KEY 另外保管一份，否則備份救不回來（docs/backup.md）。')
         if 'INITIAL_ADMIN_PASSWORD' in added:print('首次登入：帳號 admin，密碼見 .env 的 INITIAL_ADMIN_PASSWORD（登入後會要求變更）。')
     else:print('.env 已存在，保留現有設定。')
 else:

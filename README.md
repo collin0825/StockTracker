@@ -29,6 +29,8 @@
 
 **自動部署**：合併進 `main` 後，主機自動備份資料庫、更新，失敗時自動回復上一版。見 [自動部署](docs/deploy.md) 與 [部署到 Windows Server](docs/windows-server.md)。
 
+**備份與補跑**：每天自動備份並加密，異常時送告警；主機關機時錯過的排程，恢復後會補做一次。見 [備份與還原](docs/backup.md) 與 [排程](docs/events-and-schedules.md)。
+
 **接下來**：手機優先與家庭共享，見 [下一個里程碑](docs/next-milestone.md) 與 [權限與共享架構](docs/permissions-and-sharing.md)。
 
 A9／A10 初始關閉。沒有 LLM 時，分類只走記憶，其餘進待確認；到「記帳設定 → AI」選擇路由後才會呼叫模型。
@@ -306,15 +308,11 @@ npm ci
 npm run dev
 ```
 
-背景工作分別執行 `python -m app.worker --queue data`、`research`、`backtest`、`monitor`、`ledger`；MCP 為 `python -m app.mcp_server`；排程程序為 `python -m app.scheduler`。本機開發和容器服務不要同時占用相同 API 埠。
+背景工作分別執行 `python -m app.worker --queue data`、`research`、`backtest`、`monitor`、`ledger`、`backup`（需要容器裡的 `pg_dump` 與 `age`）；MCP 為 `python -m app.mcp_server`；排程程序為 `python -m app.scheduler`。本機開發和容器服務不要同時占用相同 API 埠。
 
 ## 備份
 
-```bash
-podman compose exec -T postgres pg_dump --no-privileges -U twstock -d twstock > twstock-backup.sql
-```
-
-記帳、淨資產與向量也都在同一個資料庫（`ledger`、`wealth` schema），一併備份。密鑰另外保管，尤其 `.env` 中的 `CREDENTIAL_ENCRYPTION_KEY`；遺失主金鑰將無法解密已保存的來源及 Telegram 憑證。來源與模型設定隨 PostgreSQL 備份保存；來源資料、回測、工作與成本紀錄也都在 PostgreSQL。
+每天 04:00 自動備份整個資料庫，加密後存放在 `~/.wealth-os/backups/daily/`，保留 7 天與 4 週。「資料庫與保存」可以看狀態或立即備份。**`.env` 的 `BACKUP_ENCRYPTION_KEY` 與 `CREDENTIAL_ENCRYPTION_KEY` 要另外保管一份，少了它們備份打不開。** 還原步驟與演練方式見 [備份與還原](docs/backup.md)。
 
 ## 授權資訊
 

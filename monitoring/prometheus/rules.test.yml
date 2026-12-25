@@ -38,3 +38,34 @@ tests:
       - eval_time: 95m
         alertname: ManySourcesFailing
         exp_alerts: [{exp_labels: {severity: warning}, exp_annotations: {summary: "3 個資料來源同步失敗，報告內容可能不完整"}}]
+  - name: a backup is missing, failed, or has no room
+    interval: 5m
+    input_series:
+      - {series: 'database_backup_age_seconds', values: '93000+300x20'}          # 25 h 50 min and counting
+      - {series: 'jobs_failed_recent{kind="database_backup"}', values: '0x5 1x15'}
+      - {series: 'database_backup_free_bytes{service="backup"}', values: '40e9x10 200e6x10'}
+      - {series: 'database_backup_size_bytes{service="api"}', values: '85e6x20'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: BackupOverdue, exp_alerts: []}
+      - eval_time: 25m
+        alertname: BackupOverdue
+        exp_alerts: [{exp_labels: {severity: warning}, exp_annotations: {summary: "已經 1d 2h 15m 0s 沒有成功的資料庫備份"}}]
+      - {eval_time: 20m, alertname: BackupFailed, exp_alerts: []}
+      - eval_time: 35m
+        alertname: BackupFailed
+        exp_alerts: [{exp_labels: {severity: warning, kind: database_backup}, exp_annotations: {summary: "資料庫備份失敗；先前的備份都還在"}}]
+      - {eval_time: 45m, alertname: BackupSpaceLow, exp_alerts: []}
+      - eval_time: 70m
+        alertname: BackupSpaceLow
+        exp_alerts: [{exp_labels: {severity: warning}, exp_annotations: {summary: "備份位置剩餘空間不足，只剩 190.7MiB"}}]
+  - name: small backups on a large disk, but three of them would not fit
+    interval: 5m
+    input_series:
+      - {series: 'database_backup_free_bytes{service="backup"}', values: '5e9x20'}
+      - {series: 'database_backup_size_bytes{service="api"}', values: '2e9x20'}
+      - {series: 'database_backup_age_seconds', values: '3600x20'}
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BackupSpaceLow
+        exp_alerts: [{exp_labels: {severity: warning}, exp_annotations: {summary: "備份位置剩餘空間不足，只剩 4.657GiB"}}]
+      - {eval_time: 60m, alertname: BackupOverdue, exp_alerts: []}

@@ -33,8 +33,24 @@ groups:
         expr: jobs_failed_recent{kind=~"report|send_report|budget_alert"} > 0
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.kind }} 工作失敗，報告或通知可能沒有送出"}
+      - alert: BackupFailed
+        expr: jobs_failed_recent{kind="database_backup"} > 0
+        labels: {severity: warning}
+        annotations: {summary: "資料庫備份失敗；先前的備份都還在"}
+      - alert: BackupOverdue
+        # After a long time off the missed backup runs first; only when that does not help is it an alert.
+        expr: database_backup_age_seconds > 26 * 3600
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "已經 {{ $value | humanizeDuration }} 沒有成功的資料庫備份"}
+      - alert: BackupSpaceLow
+        # Room for three more of the last size, and never less than 2 GB.
+        expr: min(database_backup_free_bytes) < 3 * max(database_backup_size_bytes) or min(database_backup_free_bytes) < 2e9
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "備份位置剩餘空間不足，只剩 {{ $value | humanize1024 }}B"}
       - alert: JobsFailing
-        expr: jobs_failed_recent{kind!~"report|send_report|budget_alert|source_sync"} > 5
+        expr: jobs_failed_recent{kind!~"report|send_report|budget_alert|source_sync|database_backup"} > 5
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.kind }} 工作 30 分鐘內失敗 {{ $value }} 次"}
       - alert: QueueBacklog

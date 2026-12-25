@@ -11,7 +11,7 @@ from .core.auth import system_owner
 HISTORY={'twse_history','tpex_history','twse_bulk_history','tpex_bulk_history'}
 
 
-def dispatch_event(db,schedule,stamp,manual=False,deliver=False):
+def dispatch_event(db,schedule,stamp,manual=False,deliver=False,due=None,quiet=False):
     from types import SimpleNamespace
     event=db.get(WorkflowEvent,schedule.event_id)
     if not event or not event.enabled:return []
@@ -23,18 +23,22 @@ def dispatch_event(db,schedule,stamp,manual=False,deliver=False):
         cutoff_time=cutoff.strftime('%H:%M'),deadline_time=deadline.strftime('%H:%M'),
         config={**config,'agent_ids':event.agent_ids,'event_id':event.id,'delivery_time':delivery.strftime('%H:%M'),'report_label':event.name,
             '_cutoff_at':cutoff.isoformat(),'_delivery_at':delivery.isoformat(),'_deadline_at':deadline.isoformat(),'_sources_explicit':True,'_manual_send':bool(manual and deliver)})
-    return dispatch_agents(db,adapter,stamp,manual)
+    return dispatch_agents(db,adapter,stamp,manual,due=due,quiet=quiet)
 
 
-def dispatch_agents(db,schedule,stamp,manual=False):
-    local=stamp.astimezone(ZoneInfo(schedule.timezone));config=schedule.config
-    cutoff=datetime.combine(local.date(),datetime.min.time(),ZoneInfo(schedule.timezone)).replace(hour=int(schedule.cutoff_time[:2]),minute=int(schedule.cutoff_time[3:]))
+def dispatch_agents(db,schedule,stamp,manual=False,due=None,quiet=False):
+    """`due.late`: the same steps from now on, marked as made up for. `quiet`: keep the reports on the website."""
+    tz=ZoneInfo(schedule.timezone);local=stamp.astimezone(tz);config=schedule.config;day=(due.planned if due else stamp).astimezone(tz).date()
+    cutoff=datetime.combine(day,datetime.min.time(),tz).replace(hour=int(schedule.cutoff_time[:2]),minute=int(schedule.cutoff_time[3:]))
     deadline=cutoff.replace(hour=int(schedule.deadline_time[:2]),minute=int(schedule.deadline_time[3:]))
     delivery=config.get('delivery_time','08:40')
     send_time=cutoff.replace(hour=int(delivery[:2]),minute=int(delivery[3:]))
     if config.get('_cutoff_at'):cutoff=datetime.fromisoformat(config['_cutoff_at']);deadline=datetime.fromisoformat(config['_deadline_at']);send_time=datetime.fromisoformat(config['_delivery_at'])
+    elif due and due.late:cutoff,deadline,send_time=(x+(stamp-due.planned) for x in (cutoff,deadline,send_time))
     if manual:cutoff=stamp+timedelta(minutes=5);deadline=stamp+timedelta(minutes=15);send_time=stamp
-    occurrence=f'{schedule.id}:{local.date()}:{schedule.time}' if not manual else None
+    label=config.get('report_label',schedule.name);ready=send_time
+    if due and due.late:label=due.title(label,tz);ready=cutoff   # it is late already: send as soon as the report is done
+    occurrence=f'{schedule.id}:{day}:{schedule.time}' if not manual else None
     selected=set(config.get('agent_ids',[]));previous=[];created=[];report_job=None
     if manual and not config.get('_manual_send'):selected.discard('A7')
     sources=list(db.scalars(select(Source).where(Source.enabled.is_(True))))
@@ -62,16 +66,16 @@ def dispatch_agents(db,schedule,stamp,manual=False):
             else:job=add('agent_run',{'agent_id':aid,'collected_jobs':collected,'dependencies':deps},aid)
             previous=list(dict.fromkeys(deps+[job.id]))
         elif aid=='A6':
-            report_job=add('report',{'dependencies':previous,'cutoff':None if manual else cutoff.isoformat(),'route':config.get('agent_routes',{}).get('A6'),'report_label':config.get('report_label',schedule.name)},aid,stamp if manual else cutoff)
+            report_job=add('report',{'dependencies':previous,'cutoff':None if manual else cutoff.isoformat(),'route':config.get('agent_routes',{}).get('A6'),'report_label':label},aid,stamp if manual else cutoff)
             previous=previous+[report_job.id]
         elif aid=='A7':
             owner=system_owner(db);wanted=[uid for uid,_ in recipients(db,'reports')];built=[report_job.id] if report_job else previous
             # Everyone else with their own bot gets a rules-only report about their own watchlist.
             if not manual:
                 for uid in wanted:
-                    if not owner or uid!=owner.id:add('report',{'user_id':uid,'dependencies':built,'force_rules':True,'send_after':True,'report_label':config.get('report_label',schedule.name),'allow_partial_after':send_time.isoformat()},aid,send_time)
-            if not owner or owner.id not in wanted:continue
-            job=add('send_report',{'dependencies':[report_job.id] if report_job else previous,'from_job':report_job.id if report_job else None,'latest_report_date':local.date().isoformat(),'allow_partial_after':(deadline-timedelta(seconds=30)).isoformat() if manual else send_time.isoformat()},aid,send_time)
+                    if not owner or uid!=owner.id:add('report',{'user_id':uid,'dependencies':built,'force_rules':True,'send_after':not quiet,'report_label':label,'allow_partial_after':send_time.isoformat()},aid,ready)
+            if quiet or not owner or owner.id not in wanted:continue
+            job=add('send_report',{'dependencies':[report_job.id] if report_job else previous,'from_job':report_job.id if report_job else None,'latest_report_date':local.date().isoformat(),'allow_partial_after':(deadline-timedelta(seconds=30)).isoformat() if manual else send_time.isoformat()},aid,ready)
             previous=previous+[job.id]
         else:
             job=add('agent_run',{'agent_id':aid,'dependencies':previous},aid,stamp if manual else cutoff)

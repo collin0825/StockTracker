@@ -1,14 +1,15 @@
 """Background jobs and periodic maintenance for the ledger / wealth / RAG modules."""
-from datetime import timedelta
+from datetime import date
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
-from ..core import rls
+from ..core import catchup,rls
 from ..db import now
 from ..models import AppSetting,Outbox
 from ..workflows import enqueue
 
 TZ=ZoneInfo('Asia/Taipei')
-KINDS={'ledger_classify','ledger_embed_memory','rag_index','rag_ask','wealth_ask','net_worth_snapshot','budget_alert','fx_sync'}
+PAST_DAY='已經跨日，不能用今天的數字代替'
+KINDS={'ledger_classify','ledger_embed_memory','rag_index','rag_ask','wealth_ask','net_worth_snapshot','budget_alert','fx_sync','database_backup'}
 
 
 def handle(db,job):
@@ -55,12 +56,20 @@ def handle(db,job):
     if job.kind=='fx_sync':
         from .wealth.fx import sync
         with rls.everything(db):return sync(db)
-    if job.kind=='net_worth_snapshot':return snapshot_all(db)
+    if job.kind=='net_worth_snapshot':return snapshot_all(db,p.get('day'))
+    if job.kind=='database_backup':
+        from ..core.backup import make
+        return make(db,manual=p.get('manual',False))
     if job.kind=='budget_alert':return budget_alert(db,p.get('user_id'))
 
 
-def snapshot_all(db):
-    """Daily net-worth snapshot of every active person's own space and every household."""
+def snapshot_all(db,day=None):
+    """Daily net-worth snapshot of every active person's own space and every household. For another `day` than
+    today it stays empty: balances and prices of now must not be filed under a day that is over."""
+    stamp=now()
+    if day and day!=stamp.astimezone(TZ).date().isoformat():
+        catchup.note(db,'淨值快照',[catchup.at(date.fromisoformat(day),'23:50')],'skipped',PAST_DAY,stamp)
+        return {'status':'skipped','message':day+' 的淨值快照留空：'+PAST_DAY}
     from .ledger.access import whole
     from .wealth.queries import save_snapshot
     from ..core.models import Space,User
@@ -114,7 +123,9 @@ def budget_alert(db,user_id):
 
 
 def maintenance(db,stamp):
-    """Called from the scheduler loop every 15 s; every enqueue is de-duplicated per slot."""
+    """Called from the scheduler loop every 15 s; every enqueue is de-duplicated per slot. What happens once a
+    day is made up for when the computer was off at that time (core/catchup.py)."""
+    from ..core.backup import begin,policy
     tw=stamp.astimezone(TZ);slot=tw.strftime('%Y%m%d%H')+f'{tw.minute//10}'
     if tw.minute%10==0:
         enqueue(db,'rag_index',{},queue='ledger',dedup_key='maintenance:rag_index:'+slot,priority=70)
@@ -124,9 +135,17 @@ def maintenance(db,stamp):
     from .wealth import fx
     def anywhere(question):
         with rls.everything(db):return question(db)
-    if tw.strftime('%H:%M')=='17:30' and anywhere(fx.needed):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+tw.date().isoformat(),priority=40)
+    from ..telegram import recipients
+    people=[uid for uid,_ in recipients(db,'budget_alerts')];backup_time=policy(db)['time'];begin(db,stamp)
+    with catchup.Clock(db,stamp,'upkeep') as clock:
+        def due(name,clock_time,title,**kw):return clock.due(name,clock_time,catchup.daily(clock_time),title,**kw)
+        rates=anywhere(fx.needed) and due('fx','17:30','匯率更新');budgets=people and due('budget_alert','21:00','預算提醒')
+        worth=due('net_worth','23:50','淨值快照',too_late=PAST_DAY)
+        backup=due('database_backup',backup_time,'資料庫備份',limit=None)   # however long the computer was off, one is worth making
+    day=lambda x:x.planned.astimezone(TZ).date().isoformat()
+    if backup:enqueue(db,'database_backup',{},queue='backup',dedup_key=f'maintenance:database_backup:{day(backup)}:{backup_time}',priority=10)
+    if rates:enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+day(rates),priority=40)
     elif tw.minute in (0,30) and anywhere(fx.pending):enqueue(db,'fx_sync',{},queue='ledger',dedup_key='maintenance:fx:'+slot,priority=40)
-    if tw.strftime('%H:%M')=='23:50':enqueue(db,'net_worth_snapshot',{},queue='ledger',dedup_key='maintenance:net_worth:'+tw.date().isoformat(),priority=50)
-    if tw.strftime('%H:%M')=='21:00':
-        from ..telegram import recipients
-        for uid,_ in recipients(db,'budget_alerts'):enqueue(db,'budget_alert',{'user_id':uid},queue='ledger',dedup_key=f'maintenance:budget_alert:{tw.date().isoformat()}:{uid}',priority=50)
+    if worth:enqueue(db,'net_worth_snapshot',{'day':day(worth)},queue='ledger',dedup_key='maintenance:net_worth:'+day(worth),priority=50)
+    if budgets:
+        for uid in people:enqueue(db,'budget_alert',{'user_id':uid},queue='ledger',dedup_key=f'maintenance:budget_alert:{day(budgets)}:{uid}',priority=50)

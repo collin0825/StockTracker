@@ -83,6 +83,17 @@ services:
     command: ["python", "-m", "app.scheduler"]
     depends_on:
       api: {condition: service_healthy}
+  backup:
+    # Daily encrypted database backups (docs/backup.md). The only container that sees the backup files. It is
+    # root inside, without any privilege, so that it can write to whatever folder BACKUP_DIR names on the host.
+    <<: *backend
+    user: "0:0"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python", "-m", "app.worker", "--queue", "backup"]
+    volumes: ["${BACKUP_DIR:-~/.wealth-os/backups/daily}:/backups"]
+    depends_on:
+      api: {condition: service_healthy}
   mcp:
     # Optional: lets Claude Desktop / Claude Code read this system. Not needed to use external MCP
     # servers from here (docs/mcp.md). `podman compose --profile mcp-server up -d mcp`
