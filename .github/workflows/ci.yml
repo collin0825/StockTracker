@@ -49,6 +49,8 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.lock
       - run: pip install -r requirements.lock
+      # As scripts/test.sh does it: a key for this run only.
+      - run: echo "CREDENTIAL_ENCRYPTION_KEY=$(head -c 32 /dev/urandom | base64 | tr "+/" "-_")" >> "$GITHUB_ENV"
       - run: python -m app.bootstrap
       # The newest migration must match the models and be reversible.
       - run: alembic check && alembic downgrade -1 && alembic upgrade head
