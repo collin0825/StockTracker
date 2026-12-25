@@ -430,7 +430,8 @@ if enqueue_job and tx.status=='pending':
 | `components.jsx` | 共用按鈕、面板、表格、視窗與確認、K 線圖 |
 | `styles.css`、`theme.js` | 全站的顏色與版面、跟隨系統或固定淺色深色 |
 | `home-page.jsx` | 總資產總覽：淨值與走勢、待辦、本月收支、台股與持股、最近交易、帳戶 |
-| `ledger-pages.jsx` | 記帳總覽、待審核、對帳、AI 顧問、記帳設定 |
+| `ledger-pages.jsx` | 記帳總覽、待審核、對帳、AI 顧問 |
+| `ledger-settings-page.jsx` | 記帳設定：帳戶、分類與預算、持股、記帳用的 AI、商家記憶、Apple Pay 金鑰 |
 | `money.jsx` | 金額、帳戶與預算在各頁共用的寫法與長條 |
 | `quick-entry.jsx`、`offline.js` | 數字鍵盤記帳、沒有網路時的暫存與補送 |
 | `receipt.jsx` | 記帳視窗裡的拍照按鈕，以及讀到的內容 |
@@ -448,10 +449,12 @@ if enqueue_job and tx.status=='pending':
 | `ai-roles-page.jsx`、`ai-role-form.jsx`、`ai-prompt.jsx` | 角色頁、新增角色、prompt 的草稿、試跑與啟用 |
 | `ai-logs-page.jsx`、`ai-settings-page.jsx`、`ai-parts.jsx` | 執行紀錄、暫停與補跑、四頁共用的小元件 |
 | `settings-pages.jsx`、`routing-fields.jsx` | 資料來源、模型、背景工作、選模型的欄位 |
-| `mcp-page.jsx`、`storage-page.jsx`、`backup-panel.jsx` | 外部 MCP、容量、備份 |
+| `mcp-page.jsx`、`storage-page.jsx`、`backup-panel.jsx`、`retention-form.jsx` | 外部 MCP、資料庫大小、備份、保存期限 |
 | `account-pages.jsx`、`install-app.jsx` | 登入與使用者管理、安裝到手機 |
 | `telegram-page.jsx`、`telegram-bots-page.jsx`、`telegram-connect.jsx` | 個人的 Telegram 設定、管理員的開通與告警 bot、連接步驟 |
 | `signup-pages.jsx` | 註冊、Tailscale 登入與綁定、刪除帳號、管理員的註冊設定 |
+
+`check-names.mjs` 在建置前檢查每個檔案，用到沒有定義的名稱就停止建置；這種錯誤打包時不會出現，要打開那一頁才會壞。
 
 `public/manifest.webmanifest` 決定裝到手機後的名稱、圖示與顏色。`public/sw.js` 只把程式本身存在手機，不存任何帳務回應。
 

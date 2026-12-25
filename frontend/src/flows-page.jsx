@@ -80,7 +80,7 @@ function Bubbles({groups,quadrants,selected,onSelect,who}){
 
 // ---------- day after day ----------
 
-export function DailyBars({days,values,show=short,label}){
+function DailyBars({days,values,show=short,label}){
  const [over,setOver]=useState(null),most=Math.max(1,...values.map(Math.abs)),i=over??values.length-1,n=values.length
  const pick=e=>{const r=e.currentTarget.getBoundingClientRect();setOver(Math.max(0,Math.min(n-1,Math.floor((e.clientX-r.left)/r.width*n))))}
  return <div className="daily-bars"><svg viewBox={`0 0 ${n*10} 60`} preserveAspectRatio="none" role="img" aria-label={`${label}：${days.map((d,k)=>`${day(d)} ${show(values[k])}`).join('、')}`} onPointerMove={pick} onPointerDown={pick} onPointerLeave={()=>setOver(null)}>

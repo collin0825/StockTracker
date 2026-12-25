@@ -6,6 +6,9 @@ import {SHOTS,check,finish,person,problems,show} from './person.js'
 import {household,money,newcomer,past,research,signIn} from './life.js'
 
 const PAGES='home,ledger,ledger/review,ledger/imports,ledger/family,ledger/advisor,reminders,research,research/stock,research/flows,research/strategies,research/screener,research/scorecard,research/backtests,research/paper,research/monitor,research/reports,ai/flows,ai/roles,ai/logs,ai/settings,settings/ledger,settings/account,settings/telegram,settings/admin/sources,settings/admin/models,settings/admin/mcp,settings/admin/bots,settings/admin/storage,settings/admin/users'.split(',').filter(p=>!process.env.ONLY||process.env.ONLY.split(',').includes(p))
+// The parts of the settings pages, looked at on the widest and the smallest screen; and what opens there: [page, button, name].
+const PARTS=[...['categories','holdings','ai','memory','keys'].map(x=>'settings/ledger/'+x),...['sessions','tokens','events'].map(x=>'settings/account/'+x),...['signup','quota','events'].map(x=>'settings/admin/users/'+x)]
+const OPENS=[['settings/ledger','新增帳戶','new account'],['settings/admin/sources','新增來源','new source'],['settings/admin/models','新增模型','new model'],['settings/admin/users','新增使用者','new user']]
 const FORMER={wealth:'home',review:'ledger/review',imports:'ledger/imports',advisor:'ledger/advisor',family:'ledger/family','ledger-settings':'settings/ledger',overview:'research',flows:'research/flows',strategies:'research/strategies',screener:'research/screener',scorecard:'research/scorecard',backtests:'research/backtests',paper:'research/paper',monitor:'research/monitor',reports:'research/reports',agents:'ai/flows',schedules:'ai/flows','ai/flows/events':'ai/flows','ai/flows/agents':'ai/roles',sources:'settings/admin/sources',models:'settings/admin/models',mcp:'settings/admin/mcp','telegram-bots':'settings/admin/bots',storage:'settings/admin/storage',users:'settings/admin/users',account:'settings/account',telegram:'settings/telegram'}
 
 const now=who=>who.page.evaluate(()=>({theme:document.documentElement.dataset.theme,back:getComputedStyle(document.body).backgroundColor,bars:[...document.querySelectorAll('meta[name=theme-color]')].map(x=>x.content).join()}))
@@ -17,8 +20,13 @@ async function tour(name,width){
   const who=await person(name,width),bad=[],look=async where=>bad.push(...await who.looks(where))
   await look('login');await signIn(who,'lin');await past(who);await who.reload()
   for(const page of PAGES){await who.open(page);await look(page);const at=await address(who);if(at!==page)bad.push(`${page}: became ${at}`)}
+  if(!process.env.ONLY||process.env.ONLY.includes('settings')){
+  if([1440,360].includes(width))for(const page of PARTS){await who.open(page);await look(page);const at=await address(who);if(at!==page)bad.push(`${page}: became ${at}`)}
+  if([1440,360].includes(width))for(const [page,label,what] of OPENS){await who.reload();await who.open(page);await who.press(label);await who.page.waitForSelector('dialog form');await look(what)}
+  // On a phone a row opens, and shows everything the table has.
+  if(width===360)for(const page of ['settings/ledger','settings/admin/sources','settings/admin/users']){await who.reload();await who.open(page);await who.page.waitForSelector('main .items button.item,main .table-empty');const row=await who.page.$('main .items button.item');if(!row){bad.push(page+': no row to open');continue}await row.click();await who.page.waitForSelector('dialog .row-all');await look('row of '+page)}}
   if(!process.env.ONLY){
-  await who.open('ledger');await who.page.evaluate(()=>[...document.querySelectorAll('.bottom-nav .add,.sidebar .button')].find(x=>x.checkVisibility()).click());await who.page.waitForSelector('.entry');await look('entry form')
+  await who.reload();await who.open('ledger');await who.page.evaluate(()=>[...document.querySelectorAll('.bottom-nav .add,.sidebar .button')].find(x=>x.checkVisibility()).click());await who.page.waitForSelector('.entry');await look('entry form')
   await who.reload();await who.open('reminders');await who.press('新增提醒','main');await who.page.waitForSelector('dialog .day-choice');await look('reminder form')
   await who.reload();if(width<=960){await who.press('更多','.bottom-nav');await look('more')}
   const home=(await who.api('/spaces')).find(x=>x.name==='我們家').id;await who.open('ledger');await who.reload();await who.ledger(home);await who.page.waitForSelector('.ribbon.shared');await look('shared ledger');await who.open('home');await look('shared home');await who.ledger()}

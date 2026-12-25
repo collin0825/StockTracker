@@ -1,7 +1,8 @@
 import React,{useState} from 'react'
 import {Plus,RefreshCw} from 'lucide-react'
-import {api,post,put,del,dateTime} from './api'
-import {ask,Heading,Button,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Modal,DataTable,useLoad} from './components'
+import {api,post,put,del} from './api'
+import {when} from './ai-parts'
+import {ask,Heading,Button,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Modal,DataTable,Tile,useLoad} from './components'
 
 const BLANK={name:'',url:'',auth_header:'',secret:'',clear_secret:false,enabled:true,members_allowed:false,daily_calls:100}
 // A third-party service, checked 2026-12: Streamable HTTP, no key, MIT-licensed source.
@@ -11,11 +12,11 @@ const PRESETS=[{name:'台股 TWSE（第三方）',url:'https://TW-Stock-MCP-Serv
 
 export function ExternalMcp(props){
  const {data,error}=useLoad('/mcp-servers',props.refresh),[edit,setEdit]=useState(null),[tools,setTools]=useState(null)
- return <><Heading note="接進其他服務的工具，讓 AI 財務顧問在內建資料不夠時查詢。"><Button onClick={()=>setEdit(BLANK)}><Plus size={15}/>新增伺服器</Button></Heading>
+ return <><Heading note="接進其他服務的工具，讓 AI 財務顧問在內建資料不夠時查詢。"><Button className="yuzu" onClick={()=>setEdit(BLANK)}><Plus size={15}/>新增伺服器</Button></Heading>
   <ErrorBox message={error}/><Notice>外部服務會看到顧問查詢時填的條件（例如股票代號），看不到你的記帳與淨值。加入後請逐一勾選要開放的工具；對方若改了工具內容，會自動停用等你重新確認。</Notice>
   {data?.map(x=><Server key={x.id} row={x} props={props} onEdit={()=>setEdit({...BLANK,...Object.fromEntries(Object.keys(BLANK).filter(k=>k in x).map(k=>[k,x[k]])),id:x.id,secret_configured:x.secret_configured})} onTools={()=>setTools(x)}/>)}
   {data&&!data.length&&<Panel><Empty title="尚未連接外部 MCP" text="可以先從下面的範例開始，或貼上任何支援 Streamable HTTP 的 MCP 網址。"/></Panel>}
-  {data&&PRESETS.filter(p=>!data.some(x=>x.url===p.url)).map(p=><Panel key={p.url} title={p.name} description={p.note} action={<Button secondary onClick={()=>setEdit({...BLANK,name:p.name,url:p.url})}>加入</Button>}/>)}
+  {data&&PRESETS.filter(p=>!data.some(x=>x.url===p.url)).map(p=><Panel key={p.url} title={p.name} description={p.note} action={<Button secondary aria-label={'加入 '+p.name} onClick={()=>setEdit({...BLANK,name:p.name,url:p.url})}>加入</Button>}/>)}
   {edit&&<ServerForm initial={edit} act={props.act} onClose={()=>setEdit(null)} onCreated={setTools}/>}
   {tools&&<Tools row={tools} act={props.act} busy={props.busy} onClose={()=>setTools(null)}/>}
  </>
@@ -23,10 +24,10 @@ export function ExternalMcp(props){
 
 function Server({row,props,onEdit,onTools}){
  const on=row.tools.filter(t=>t.enabled).length,changed=row.tools.filter(t=>t.changed).length,{act,busy}=props
- return <Panel title={row.name} description={row.url} action={<Badge status={row.last_error?'error':row.enabled?'ok':''}>{row.last_error?'連線失敗':row.enabled?'已啟用':'已停用'}</Badge>}>
-  <div className="padded form-stack">{row.last_error&&<ErrorBox message={row.last_error}/>}{changed>0&&<Notice>{changed} 個已啟用的工具內容有變動，已自動停用，請重新確認。</Notice>}
-   <div className="inline-stats"><span>已開放工具 <b>{on}／{row.tools.length}</b></span><span>24 小時呼叫 <b>{row.calls_24h}／{row.daily_calls}</b></span><span>使用對象 <b>{row.members_allowed?'所有使用者':'只有系統管理員'}</b></span><span>金鑰 <b>{row.secret_configured?'已設定':'無'}</b></span><span>上次連線 <b>{row.last_check_at?dateTime(row.last_check_at):'—'}</b></span></div>
-   <div className="row-actions"><Button onClick={onTools} disabled={!row.tools.length}>選擇工具</Button><Button secondary busy={busy} onClick={()=>act(()=>post('/mcp-servers/'+row.id+'/discover'),'已重新讀取工具清單').catch(()=>{})}><RefreshCw size={14}/>重新連線</Button><Button ghost onClick={onEdit}>設定</Button><Button ghost onClick={async()=>await ask('移除「'+row.name+'」與它的呼叫紀錄？',{yes:'移除',danger:true})&&act(()=>del('/mcp-servers/'+row.id),'已移除').catch(()=>{})}>移除</Button></div></div>
+ return <Panel title={row.name} description={row.url+' · '+(row.secret_configured?'已設定金鑰':'沒有金鑰')} action={<Badge status={row.last_error?'error':row.enabled?'ok':''}>{row.last_error?'連線失敗':row.enabled?'已啟用':'已停用'}</Badge>}>
+  <div className="card-body">{row.last_error&&<ErrorBox message={row.last_error}/>}{changed>0&&<Notice>{changed} 個已啟用的工具內容有變動，已自動停用，請重新確認。</Notice>}
+   <div className="tiles four"><Tile label="開放的工具">{on}／{row.tools.length}</Tile><Tile label="24 小時呼叫">{row.calls_24h}／{row.daily_calls}</Tile><Tile label="誰可以用">{row.members_allowed?'所有使用者':'只有系統管理員'}</Tile><Tile label="上次連線">{when(row.last_check_at)}</Tile></div>
+   <div className="row-actions"><Button secondary onClick={onTools} disabled={!row.tools.length}>選擇工具</Button><Button secondary busy={busy} onClick={()=>act(()=>post('/mcp-servers/'+row.id+'/discover'),'已重新讀取工具清單').catch(()=>{})}><RefreshCw size={14}/>重新連線</Button><Button ghost onClick={onEdit}>設定</Button><Button ghost onClick={async()=>await ask('移除「'+row.name+'」與它的呼叫紀錄？',{yes:'移除',danger:true})&&act(()=>del('/mcp-servers/'+row.id),'已移除').catch(()=>{})}>移除</Button></div></div>
  </Panel>
 }
 
@@ -43,7 +44,7 @@ function ServerForm({initial,act,onClose,onCreated}){
   {secret_configured&&<Check checked={form.clear_secret} onChange={e=>set('clear_secret',e.target.checked)}>刪除已保存的金鑰</Check>}
   <Check checked={form.enabled} onChange={e=>set('enabled',e.target.checked)}>啟用</Check>
   <Check checked={form.members_allowed} onChange={e=>set('members_allowed',e.target.checked)}>一般使用者的顧問也可以使用</Check>
-  <div className="modal-actions"><Button type="submit" busy={busy}>{id?'保存':'連線並加入'}</Button></div></form></Modal>
+  <div className="modal-actions"><Button type="submit" className="yuzu" busy={busy}>{id?'保存':'連線並加入'}</Button></div></form></Modal>
 }
 
 function Tools({row,act,busy,onClose}){
@@ -54,9 +55,9 @@ function Tools({row,act,busy,onClose}){
  const save=()=>act(()=>put('/mcp-servers/'+row.id+'/tools',{enabled:chosen}),'已更新開放的工具')
  const words=filter.toLowerCase().split(/\s+/).filter(Boolean),found=row.tools.filter(t=>words.every(w=>(t.name+' '+t.title+' '+t.description).toLowerCase().includes(w))).sort((a,b)=>first.has(b.name)-first.has(a.name)),shown=found.slice(0,30)
  return <Modal title={row.name+' · 工具'} onClose={onClose}><div className="form-stack"><ErrorBox message={error}/><p className="small muted">只開放真正需要的查詢工具；全站合計最多 15 個，太多會讓模型選錯。{suggested.length>0&&'已先勾選內建工具做不到的幾項，確認後按保存才會生效。'}</p>
-  <div className="input-row"><input aria-label="搜尋工具" value={filter} onChange={e=>setFilter(e.target.value)} placeholder={'搜尋 '+row.tools.length+' 個工具，例如 股利'}/><Button busy={busy} onClick={()=>{setError('');save().then(onClose).catch(e=>setError(e.message))}}>保存 {chosen.length} 個</Button></div>
+  <div className="input-row"><input aria-label="搜尋工具" value={filter} onChange={e=>setFilter(e.target.value)} placeholder={'搜尋 '+row.tools.length+' 個工具，例如 股利'}/><Button className="yuzu" busy={busy} onClick={()=>{setError('');save().then(onClose).catch(e=>setError(e.message))}}>保存 {chosen.length} 個</Button></div>
   {trial&&<Trial row={row} trial={trial} setTrial={setTrial} chosen={chosen} save={save} setError={setError}/>}
-  <DataTable rows={shown.map(t=>({...t,id:t.name}))} empty="沒有符合的工具。" columns={[{label:'開放',render:t=><input type="checkbox" aria-label={'開放 '+t.name} checked={chosen.includes(t.name)} onChange={e=>toggle(t.name,e.target.checked)}/>},{label:'工具',render:t=><div><strong className="tool-name">{t.name}</strong> {t.changed&&<Badge status="failed">內容已變動</Badge>} {!t.read_only&&<Badge>未標示唯讀</Badge>}<small className="block muted">{t.description.slice(0,110)}{t.description.length>110?'…':''}</small></div>},{label:'',render:t=><Button ghost onClick={()=>setTrial({tool:t.name,args:JSON.stringify(Object.fromEntries((t.schema.required||[]).map(k=>[k,''])))})}>試用</Button>}]}/>
+  <DataTable rows={shown.map(t=>({...t,id:t.name}))} empty="沒有符合的工具。" columns={[{label:'開放',render:t=><Check aria-label={'開放 '+t.name} checked={chosen.includes(t.name)} onChange={e=>toggle(t.name,e.target.checked)}/>},{label:'工具',render:t=><div><strong className="tool-name">{t.name}</strong> {t.changed&&<Badge status="failed">內容已變動</Badge>} {!t.read_only&&<Badge>未標示唯讀</Badge>}<small className="block muted">{t.description.slice(0,110)}{t.description.length>110?'…':''}</small></div>},{label:'',render:t=><Button ghost onClick={()=>setTrial({tool:t.name,args:JSON.stringify(Object.fromEntries((t.schema.required||[]).map(k=>[k,''])))})}>試用</Button>}]}/>
   {found.length>shown.length&&<p className="small muted">另有 {found.length-shown.length} 個，請用搜尋縮小範圍。</p>}</div></Modal>
 }
 

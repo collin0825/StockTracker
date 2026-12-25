@@ -14,7 +14,7 @@ export const SECTIONS=[
  {id:'settings',name:'設定',pages:[{id:'settings/ledger',name:'記帳設定',needs:'ledger:read',ledger:true,changes:'manage'},{id:'settings/account',name:'帳號與登入'},{id:'settings/telegram',name:'我的 Telegram'},admin('sources','資料來源與網站'),admin('models','模型與成本'),admin('mcp','外部 MCP'),admin('bots','Telegram 機器人'),admin('storage','資料庫與保存'),admin('users','使用者管理')]},
 ]
 for(const s of SECTIONS)for(const p of s.pages)p.section=s
-export const PAGES=SECTIONS.flatMap(s=>s.pages)
+const PAGES=SECTIONS.flatMap(s=>s.pages)
 
 // Former addresses: installed on phones, in bookmarks, and in what people sent each other. `#research` alone was one stock; it is the overview now.
 const MOVED={wealth:'home',review:'ledger/review',imports:'ledger/imports',advisor:'ledger/advisor',family:'ledger/family','ledger-settings':'settings/ledger',overview:'research',

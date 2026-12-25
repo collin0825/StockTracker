@@ -23,7 +23,9 @@ export const Actions=createContext(null)
 export function Heading({note,children}){const place=useContext(Actions);return <>{place&&children&&createPortal(children,place)}{note&&<p className="page-note">{note}</p>}</>}
 export function Field({label,children,hint}){return <label className="field"><span>{label}</span>{children}{hint&&<small>{hint}</small>}</label>}
 export function Check({children,...props}){return <label className="check"><input type="checkbox" {...props}/><span>{children}</span></label>}
-export function Badge({status,children}){return <span className={'badge '+(['ok','succeeded','sent','filled'].includes(status)?'ok':['pending','unknown'].includes(status)?'warn':['failed','error','rejected','failed_or_unknown','truncated','invalid_output','invalid_evidence','invalid_claims','timeout','http_error','connection_error'].includes(status)?'danger':'')}>{children||({failed_or_unknown:'失敗／未確認',truncated:'輸出達上限',invalid_output:'格式驗證失敗',invalid_claims:'數值敘述未通過',invalid_evidence:'證據驗證失敗',timeout:'模型逾時',http_error:'服務錯誤',connection_error:'連線失敗',never:'尚未執行',ok:'正常',error:'異常',changed:'設定已更新',pending:'待執行',running:'執行中',succeeded:'完成',failed:'失敗',expired:'已過期',cancelled:'已取消',rules_only:'規則報告',ai_reviewed:'含 AI 摘要',sent:'已交付',unknown:'待核對',sending:'交付中',filled:'已成交',rejected:'已拒絕'}[status]||status)}</span>}
+/** What the program calls a state, in words. */
+export const WORDS={failed_or_unknown:'失敗／未確認',truncated:'輸出達上限',invalid_output:'格式驗證失敗',invalid_claims:'數值敘述未通過',invalid_evidence:'證據驗證失敗',timeout:'模型逾時',http_error:'服務錯誤',connection_error:'連線失敗',never:'尚未執行',ok:'正常',error:'異常',changed:'設定已更新',pending:'待執行',running:'執行中',succeeded:'完成',failed:'失敗',expired:'已過期',cancelled:'已取消',rules_only:'規則報告',ai_reviewed:'含 AI 摘要',sent:'已交付',unknown:'待核對',sending:'交付中',filled:'已成交',rejected:'已拒絕'}
+export function Badge({status,children}){return <span className={'badge '+(['ok','succeeded','sent','filled'].includes(status)?'ok':['pending','unknown'].includes(status)?'warn':['failed','error','rejected','failed_or_unknown','truncated','invalid_output','invalid_evidence','invalid_claims','timeout','http_error','connection_error'].includes(status)?'danger':'')}>{children||WORDS[status]||status}</span>}
 /** A row of choices. What is open is always in sight; when they do not all fit, 「全部」 lists them.
     items: {id, name, href?, count?}; with an address each is a link, otherwise onPick(id) is called. */
 export function TabBar({label,items,current,onPick,all=items,here=current,pill=false}){
@@ -50,14 +52,14 @@ export function Move({value,children,none='—',pill}){return value==null?<span 
 export function Stat({label,value,detail}){return <div className="stat"><span>{label}</span><strong>{value}</strong>{detail&&<small>{detail}</small>}</div>}
 /** A number with its name, inside a card. */
 export function Tile({label,children}){return <div className="tile"><span>{label}</span><b>{children}</b></div>}
-/** One entry of a list: what it is on the left, the number that counts on the right. */
-export function Item({title,sub,value,side,chosen,onClick}){
+/** One entry of a list: what it is on the left, the number that counts on the right. action: a button beside it. */
+export function Item({title,sub,value,side,chosen,onClick,action}){
  const inner=<><span className="item-what"><strong>{title}</strong>{sub&&<small>{sub}</small>}</span>{(value!=null||side)&&<span className="item-value">{value!=null&&<b>{value}</b>}{side&&<small>{side}</small>}</span>}</>
- return <li className={chosen?'chosen':undefined}>{onClick?<button type="button" className="item" aria-pressed={chosen} onClick={onClick}>{inner}</button>:<div className="item">{inner}</div>}</li>
+ return <li className={[chosen&&'chosen',action&&'acts'].filter(Boolean).join(' ')||undefined}>{onClick?<button type="button" className="item" aria-pressed={chosen} onClick={onClick}>{inner}</button>:<div className="item">{inner}</div>}{action}</li>
 }
 /** The first few of a long list, and the rest when asked for: children gets the ones to show. */
 export function FirstOf({all,few=10,unit='筆',children}){const [open,setOpen]=useState(false);return <>{children(open?all:all.slice(0,few))}{all.length>few&&<div className="panel-bottom"><span>{open?`全部 ${all.length} ${unit}`:`前 ${few} ${unit}，共 ${all.length} ${unit}`}</span><button type="button" onClick={()=>setOpen(!open)}>{open?`只看前 ${few}`:'看全部'}</button></div>}</>}
-export function ExternalLink({href,children}){return <a href={safeUrl(href)} target="_blank" rel="noopener noreferrer">{children}<ArrowUpRight size={12}/></a>}
+export function ExternalLink({href,children}){return <a className="ext" href={safeUrl(href)} target="_blank" rel="noopener noreferrer">{children}<ArrowUpRight size={12}/></a>}
 /** A window; on a phone it comes from below. light: a menu, closed by a tap beside it. */
 export function Modal({title,onClose,children,className='',light=false}){
  const ref=useRef(null)
@@ -82,11 +84,13 @@ function useCards(box,rows){
 }
 // Every row becomes a small card instead of a table that scrolls sideways; cards names a layout of its own.
 // card(row): the same row as an entry of a list (the properties of Item), for tables with many columns. chosen(row): the row that is open.
+// more(row): a name for the row; every entry of that list then opens, and shows what the columns hold and can do. Rows need an id.
 // at: the name of a column, for that layout and for the side the numbers stand on. rows not there yet: the table says that it is loading, not that it is empty.
 export function DataTable(props){return props.rows?<Table {...props}/>:<Loading/>}
-function Table({columns,rows,empty='尚無紀錄',cards='',card,chosen=()=>false}){
- const box=useRef(null),narrow=useCards(box,rows)
- if(narrow&&card)return <div className="table-wrap" ref={box}>{rows.length?<ul className={'items '+cards}>{rows.map((row,i)=><Item key={row.id||i} chosen={chosen(row)||undefined} {...card(row)}/>)}</ul>:<div className="table-empty">{empty}</div>}</div>
+function Table({columns,rows,empty='尚無紀錄',cards='',card,more,chosen=()=>false}){
+ const box=useRef(null),narrow=useCards(box,rows),[open,setOpen]=useState(null),row=more&&open!=null&&rows.find(x=>x.id===open)
+ if(narrow&&card)return <div className="table-wrap" ref={box}>{rows.length?<ul className={'items '+cards}>{rows.map((row,i)=><Item key={row.id||i} chosen={chosen(row)||undefined} onClick={more&&(()=>setOpen(row.id))} {...card(row)}/>)}</ul>:<div className="table-empty">{empty}</div>}
+  {row&&<Modal title={more(row)} onClose={()=>setOpen(null)}><div className="row-all" onClick={e=>e.target.closest('button')&&setOpen(null)}>{columns.map((c,i)=>{const held=c.render?c.render(row):row[c.key];return held?<div key={i} className={c.at==='do'?'row-do':undefined}>{c.at!=='do'&&<span>{c.label}</span>}<div>{held}</div></div>:null})}</div></Modal>}</div>
  return <div className="table-wrap" ref={box}><table className={(narrow?'cards ':'')+cards}><thead><tr>{columns.map((c,i)=><th key={i} className={c.at}>{c.label}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={row.id||i} className={chosen(row)?'chosen':undefined}>{columns.map((c,j)=><td key={j} className={c.at} data-label={c.label||undefined}><div>{c.render?c.render(row):row[c.key]}</div></td>)}</tr>):<tr><td colSpan={columns.length}><div className="table-empty">{empty}</div></td></tr>}</tbody></table></div>
 }
 let put=null

@@ -18,7 +18,7 @@ function Item({section,current,todo,onClick}){
 }
 
 /** Which ledger the pages show. People without a shared one never see it. */
-export function BookSwitch({space,spaces,me,enter,badge=false}){
+function BookSwitch({space,spaces,me,enter,badge=false}){
  const open=spaces.filter(x=>!x.archived),all=[{id:me.id,name:'個人'},...open]
  if(!open.length)return null
  if(badge||all.length>2||open[0].name.length>7)return <label className={'book-select'+(badge?' badge-select':'')+(space.personal?'':' shared')}><select aria-label="帳本" value={space.id} onChange={e=>enter(e.target.value)}>{all.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>

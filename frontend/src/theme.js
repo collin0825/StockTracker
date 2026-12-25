@@ -2,7 +2,7 @@ import {useSyncExternalStore} from 'react'
 
 // Which of the two looks is shown is decided in index.html, before anything is painted; the choice stays on this device.
 const KEY='theme'
-export const chosenTheme=()=>{try{return localStorage.getItem(KEY)||'system'}catch{return 'system'}}
+const chosenTheme=()=>{try{return localStorage.getItem(KEY)||'system'}catch{return 'system'}}
 export function chooseTheme(value){try{value==='system'?localStorage.removeItem(KEY):localStorage.setItem(KEY,value)}catch{}window.applyTheme()}
 const watch=fn=>{window.addEventListener('theme',fn);window.addEventListener('storage',fn);return()=>{window.removeEventListener('theme',fn);window.removeEventListener('storage',fn)}}
 /** 'light' or 'dark'. Charts drawn on a canvas list it in their effect, so they are drawn again when it changes. */

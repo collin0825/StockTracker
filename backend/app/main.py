@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import date,datetime,timedelta,timezone
 from decimal import Decimal,InvalidOperation
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 from fastapi import FastAPI,Depends,HTTPException,Header,Query,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse,Response
@@ -467,7 +468,6 @@ def source_update(sid:str,data:SourceInput,db=Depends(get_db)):
 @app.get('/api/v1/schedules')
 def schedules(include_archived:bool=False,db=Depends(get_db)):
     from .market_clock import post_us_close_time
-    from zoneinfo import ZoneInfo
     rows=[]
     for x in db.scalars(select(Schedule).order_by(Schedule.time)):
         if x.config.get('archived') and not include_archived:continue
@@ -600,7 +600,9 @@ def update_provider(pid:str,data:ProviderInput,db=Depends(get_db)):
 
 @app.get('/api/v1/usage')
 def usage(db=Depends(get_db)):
-    return json_value({'budget':public(db.get(Budget,'global')),'requests':[public(x) for x in db.scalars(select(Usage).order_by(Usage.created_at.desc()).limit(100))],'llm_enabled':settings().llm_enabled,'allow_paid_llm':settings().allow_paid_llm})
+    began=now().astimezone(ZoneInfo('Asia/Taipei')).replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+    calls,usd=db.execute(select(func.count(),func.coalesce(func.sum(func.coalesce(Usage.actual_cost,Usage.reserved_cost)),0)).where(Usage.created_at>=began)).one()
+    return json_value({'budget':public(db.get(Budget,'global')),'month':{'calls':calls,'usd':usd},'requests':[public(x) for x in db.scalars(select(Usage).order_by(Usage.created_at.desc()).limit(100))],'llm_enabled':settings().llm_enabled,'allow_paid_llm':settings().allow_paid_llm})
 
 
 class BudgetInput(BaseModel):
