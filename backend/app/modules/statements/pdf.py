@@ -1,18 +1,21 @@
 """The text and the pages of a PDF, within limits. The file goes through a pipe, never over a disk."""
 import base64
 import json
+import logging
 import subprocess
 import sys
 import threading
 from pathlib import Path
 from . import sheet
 
+log=logging.getLogger(__name__)
 CHILD=Path(__file__).with_name('pdf_child.py')
 MAX_BYTES=10_000_000
 MAX_PAGES=30
 SECONDS=30
 _one=threading.Semaphore(2)
 BROKEN='這個 PDF 打不開，檔案可能不完整。請重新下載一次再試。'
+UNSAFE='這台主機目前沒辦法安全地開啟 PDF。請改傳帳單的照片或截圖，並告訴系統管理員。'
 HEAVY='這個 PDF 太複雜，沒有讀完。請改傳帳單的照片或截圖。'
 
 
@@ -36,6 +39,7 @@ def _run(data,passwords,render=None):
     problem=answer.get('error')
     if problem=='locked':raise Locked('這份 PDF 有密碼。')
     if problem=='long':raise ValueError(f'這個 PDF 有 {answer["pages"]} 頁，最多讀 {MAX_PAGES} 頁。')
+    if problem=='open':log.error('A PDF was not opened: the process for it could not be closed off (seccomp)');raise ValueError(UNSAFE)
     if problem:raise ValueError(HEAVY if problem=='heavy' else BROKEN)
     return answer
 

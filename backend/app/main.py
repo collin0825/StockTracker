@@ -35,6 +35,7 @@ from .core.auth_router import router as auth_router
 from .core.signup_router import router as signup_router
 from .core.spaces_router import router as spaces_router
 from .core import backup,policy,quota
+from .core.process import keep_to_itself
 from .history import plan_instrument,settings_state as history_settings
 from .credentials import save_secret
 from .telegram import configuration as telegram_configuration,public_configuration
@@ -48,6 +49,7 @@ LLM_AGENTS=('A3','A6','A9','A10','A11')
 
 @asynccontextmanager
 async def lifespan(app):
+    keep_to_itself()
     with Session.begin() as db:seed(db)
     yield
 

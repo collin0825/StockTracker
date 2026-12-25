@@ -129,10 +129,13 @@ A9（記帳分類）與 A10（財務顧問）預設關閉，需在「記帳設�
 **檔案讀完就丟**，不存進資料庫、磁碟、日誌或備份，也不會送到雲端模型。
 
 - 上限 10 MB、30 頁、30 秒；沒有文字的頁面最多讀 5 頁。加總對不上而且有頁面或段落沒讀到時，會寫出是哪些。
-- 開啟 PDF 的程式是另一個程序：沒有環境變數（所以拿不到金鑰與資料庫密碼）、不能寫檔，記憶體與時間都有上限。惡意的 PDF 最多讓那一次讀取失敗。
+- 開啟 PDF 的程式是另一個程序，記憶體與時間都有上限。萬一惡意的 PDF 打中解析程式的漏洞，有兩層防護讓它拿不到金鑰與資料庫密碼：
+  1. 這個程序啟動時沒有環境變數，而且**在看檔案內容之前**，就請核心（seccomp）只留下計算、記憶體、讀寫已開好的管道與結束這幾種呼叫。之後不能開任何檔案（包括 `/proc` 裡其他程序的環境變數）、不能連網路，也不能開新程序或對其他程序送訊號，而且無法恢復。
+  2. API 與背景工作啟動時把自己設成不可讀（`core/process.py`），同一個使用者的其他程序讀不到它們的環境變數與記憶體。
+- 核心不支援 seccomp，或處理器不是 x86_64／ARM64 時，不會改用沒有防護的方式開檔：畫面會請你改傳照片，日誌有一筆錯誤。
 - 上傳的內容在網頁伺服器與 API 都只在記憶體。nginx 預設會把超過 16 KB 的內容先寫到暫存檔，收據與帳單這兩個路徑改成記憶體緩衝，同時最多 8 個上傳；`scripts/test-ui.sh` 會檢查日誌沒有暫存檔。
 
-程式在 `modules/statements/`：`pdf.py` 與 `pdf_child.py`（在另一個程序開檔）、`layout.py`（依位置讀出明細、檢查加總）、`sheet.py`（把一頁轉正、切段）、`reading.py`（先規則、後模型）、`passwords.py`、`filing.py`（對帳與提醒）、`bot.py`、`router.py`。API：`POST /api/v1/ledger/statements`（內容就是檔案）回傳編號，用 `GET /api/v1/ledger/statements/{id}` 查詢，有密碼時 `POST …/{id}/password`；這些都只讀。入帳走 `POST /api/v1/ledger/imports`，帶 `rows`；加上 `preview: true` 只回答會發生什麼，不寫入。
+程式在 `modules/statements/`：`pdf.py` 與 `pdf_child.py`（在另一個受限的程序開檔）、`layout.py`（依位置讀出明細、檢查加總）、`sheet.py`（把一頁轉正、切段）、`reading.py`（先規則、後模型）、`passwords.py`、`filing.py`（對帳與提醒）、`bot.py`、`router.py`。API：`POST /api/v1/ledger/statements`（內容就是檔案）回傳編號，用 `GET /api/v1/ledger/statements/{id}` 查詢，有密碼時 `POST …/{id}/password`；這些都只讀。入帳走 `POST /api/v1/ledger/imports`，帶 `rows`；加上 `preview: true` 只回答會發生什麼，不寫入。
 
 ## 對帳規則
 

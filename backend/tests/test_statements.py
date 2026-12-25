@@ -1,4 +1,5 @@
 """Card statements as PDF or photo: opened within limits, read by rules or a model, compared with their own sum, imported once."""
+import ctypes
 import io
 import logging
 import os
@@ -68,6 +69,62 @@ def test_the_process_that_opens_it_knows_and_leaves_nothing(monkeypatch,tmp_path
     # The same limits, tried out: no file grows, no memory without end, no core.
     code=f'import sys;sys.path.insert(0,{str(pdf.CHILD.parent)!r})\nimport pdf_child,resource;pdf_child.limits()\nprint(resource.getrlimit(resource.RLIMIT_CORE)[0])\ntry:bytearray(2_000_000_000)\nexcept MemoryError:print("memory")\nimport signal;signal.signal(signal.SIGXFSZ,signal.SIG_IGN)\ntry:open({str(tmp_path/"x")!r},"wb",0).write(b"secret")\nexcept OSError:print("disk")'
     assert real([pdf.sys.executable,'-c',code],capture_output=True,text=True,env={}).stdout.split()==['0','memory','disk'] and (tmp_path/'x').read_bytes()==b''
+
+
+def child(code):
+    """What a program of ours prints in a process like the one that opens a PDF."""
+    done=subprocess.run([pdf.sys.executable,'-I','-c',f'import os,sys,socket,ctypes;sys.path.insert(0,{str(pdf.CHILD.parent)!r})\nimport pdf_child,_posixsubprocess\n'+code],input=b'',capture_output=True,env={},cwd='/',timeout=30);assert not done.returncode,done.stderr;return done.stdout.decode().split()
+
+
+TRIED='''
+parent=os.getppid()
+def tried(name,what):
+    try:what();print(name)
+    except OSError as exc:print(name+":"+type(exc).__name__)
+def traced():
+    libc=ctypes.CDLL(None,use_errno=True)
+    if libc.prctl(4,0,0,0,0)<0:raise OSError(ctypes.get_errno(),"")
+{first}
+tried("environ",lambda:open(f"/proc/{{parent}}/environ","rb").read(1))
+tried("memory",lambda:open(f"/proc/{{parent}}/mem","rb"))
+tried("file",lambda:open("/etc/passwd"))
+tried("folder",lambda:os.listdir("/"))
+tried("network",lambda:socket.socket())
+tried("local",lambda:socket.socketpair())
+tried("process",os.fork)
+tried("program",lambda:os.execv(sys.executable,[sys.executable,"-c",""]))
+tried("signal",lambda:os.kill(parent,0))
+tried("settings",traced)
+'''
+
+
+def test_a_broken_parser_could_do_nothing_with_the_process():
+    names=['environ','memory','file','folder','network','local','process','program','signal','settings']
+    assert child(TRIED.format(first='pdf_child.limits();pdf_child.closed()'))==[n+':PermissionError' for n in names]
+    # So before a byte of the file is looked at; and not at all when that cannot be done.
+    asked="import io,json;sys.stdin=type('',(),{'buffer':io.BytesIO(json.dumps({'passwords':[],'render':None,'side':1,'pages':1}).encode()+b'\\n%PDF-')})\n"
+    look='pdf_child.opened=lambda *a:open("/etc/passwd")\ntry:pdf_child.main()\nexcept PermissionError:print("refused")\n'
+    assert child(asked+look)==['refused'] and child(asked+'pdf_child.ALLOWED={}\n'+look+'\nprint("not opened")')==['not','opened']
+
+
+def test_a_computer_that_cannot_close_the_process_off(monkeypatch,caplog):
+    monkeypatch.setattr(pdf.subprocess,'run',lambda *a,**k:type('',(),{'stdout':b'{"error":"open"}','returncode':0}))
+    with pytest.raises(ValueError,match='沒辦法安全地開啟 PDF'):pdf.text(made([[]]))
+    assert 'seccomp' in caplog.text
+
+
+def test_others_cannot_read_the_environment_of_the_application(monkeypatch):
+    """The second lock, without the first: what any other process of the same user sees."""
+    from fastapi.testclient import TestClient
+    from app import main,worker
+    monkeypatch.setattr(main,'seed',lambda db:None);libc=ctypes.CDLL(None);look='try:open(f"/proc/{os.getppid()}/environ","rb").read();print("read")\nexcept PermissionError:print("refused")'
+    try:
+        libc.prctl(4,1,0,0,0);assert child(look)==['read']   # else this test proves nothing
+        with TestClient(main.app):assert child(look)==['refused']
+        libc.prctl(4,1,0,0,0);assert child(look)==['read']
+        monkeypatch.setattr('sys.argv',['worker','--queue','data','--once']);monkeypatch.setattr(worker,'run_one',lambda queue:True);worker.main()
+        assert child(look)==['refused']
+    finally:libc.prctl(4,1,0,0,0)
 
 
 # ---------- reading by rules ----------

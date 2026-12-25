@@ -105,6 +105,8 @@ def main():
     parser.add_argument('--once',action='store_true')
     args=parser.parse_args()
     logging.basicConfig(level=logging.INFO)
+    from .core.process import keep_to_itself
+    keep_to_itself()
     from .config import settings
     from .core.metrics import start_metrics_server
     if not args.once:start_metrics_server(settings().metrics_port)
