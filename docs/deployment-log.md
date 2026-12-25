@@ -24,7 +24,7 @@
 | 停止整套系統 | `Stop-ScheduledTask 'Wealth OS'; wsl --terminate wealth-os` |
 | 再啟動整套系統 | `Start-ScheduledTask 'Wealth OS'` |
 
-平常更新不用做任何事：合併到 `main`、檢查通過後，主機每 5 分鐘詢問一次，自己備份、更新，失敗就退回。
+平常更新：合併到 `main`、等檢查通過，再到 GitHub [按「部署到主機」](deploy.md#怎麼按部署)。主機每 5 分鐘詢問一次，自己備份、更新，失敗就退回。**合併本身不會更新主機。**
 
 重新啟動 Ollama（停掉工作不會連帶停掉它開的程式，所以要多一行）：
 

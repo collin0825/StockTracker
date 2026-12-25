@@ -1,16 +1,52 @@
 # 自動部署
 
-> 正式環境是 Windows Server，安裝與搬家步驟見 [部署到 Windows Server](windows-server.md)。這台 Mac 已改成只監看、不自動更新（`--channel none`）。
+> 正式環境是 Windows Server，安裝與搬家步驟見 [部署到 Windows Server](windows-server.md)。正式版在那裡執行，開發用的 Mac 不執行它。
 
-合併進 `main` 後，執行 Wealth OS 的主機會自己換成新版本。主機**主動去拉**映像，不需要對外開放任何連接埠，GitHub 上也沒有這台主機的任何憑證。
+上線分成三步，**合併到 `main` 不會更新主機**：
+
+1. **開 PR**，等檢查通過。
+2. **你同意並合併到 `main`**。GitHub 再檢查一次並產生這一版的映像，約 15 到 20 分鐘。
+3. **你按「部署到主機」**。主機約 5 分鐘內更新。
+
+主機**主動去拉**映像，不需要對外開放任何連接埠，GitHub 上也沒有這台主機的任何憑證。
 
 ```
-合併進 main ─▶ GitHub Actions 檢查與發佈映像 ─▶ GHCR :latest
+合併進 main ─▶ GitHub Actions 檢查與發佈映像 ─▶ GHCR :main、:sha-…
+你按「部署到主機」 ─▶ 確認這一版可以用 ─────────▶ GHCR :latest
                                                   ▲ 每 5 分鐘詢問一次
 主機定時器 ─▶ scripts/deploy.py run ───────────────┘
    發現新版本 → 等五個映像都到齊 → 下載 → 備份資料庫 → 啟動 → 健康檢查
                                                               └ 失敗 → 回復上一版
 ```
+
+## 怎麼按部署
+
+**電腦**
+
+1. 開 [部署到主機](https://github.com/collin0825/StockTracker/actions/workflows/deploy.yml)，並登入 GitHub。
+2. 按右邊的 **Run workflow**。
+3. 「Use workflow from」維持 `main`，版本**留空**。
+4. 按綠色的 **Run workflow**。
+
+**手機**：安裝 GitHub App 並登入，開這個專案 → **Actions** → **Workflows** → **部署到主機** → 執行。`main` 與版本的填法和電腦相同。
+
+等一分鐘左右，結果會出現在那次執行的頁面：
+
+| 顯示 | 意思 |
+| --- | --- |
+| 綠色「已選定 sha-…」 | 主機約 5 分鐘內會先備份再更新，更新成功或失敗都由告警 bot 通知 |
+| 「還在檢查」 | 剛合併，映像還沒做好，等檢查完成再按一次 |
+| 「檢查沒有通過」「缺少映像」 | 這一版不能用，主機不受影響 |
+
+按下後，程式會先確認這一版在 `main` 上、檢查通過、五個映像都有主機能用的版本，才會更動（`scripts/release.py`）。任何一項不符合就停下來，主機維持原樣。
+
+### 換回舊版本
+
+在「版本」填舊版的提交編號，例如 `860a3e5`，再按一次。
+
+**中間改過資料庫就不能這樣退**，按鈕會拒絕並說明原因：資料庫結構不會跟著程式退回，舊程式也認不得新的結構。這時在主機執行 `deploy.py rollback`，它會用上一版的程式搭配現在的資料庫，新增的資料都會保留。
+
+同一個版本在主機上失敗過，或是用 `rollback` 退掉，再按一次按鈕不會重裝。要重試，在主機執行 `deploy.py run --force`。
 
 ## 安裝
 
@@ -27,7 +63,7 @@ python3 scripts/deploy.py install
 
 | 選項 | 預設 | 說明 |
 | --- | --- | --- |
-| `--channel` | `latest` | `latest` 跟 `main`；`dev` 跟 `dev` 分支，適合測試機；`none` 只監看，不更新 |
+| `--channel` | `latest` | `latest` 是你按「部署到主機」選定的版本；`dev` 跟 `dev` 分支，適合測試機；`none` 只監看，不更新 |
 | `--interval` | `300` | 檢查間隔（秒） |
 | `--env-file` | 專案的 `.env` | 要複製的設定檔 |
 | `--from` | — | 接手另一台主機用 `scripts/export.sh` 打包的資料夾，首次部署時匯入 |
@@ -103,4 +139,4 @@ xargs podman start < /tmp/wos-services
 ## 限制
 
 - 在 macOS 上，主機要開機、已登入，而且 Podman machine 在執行。Podman 沒開時會跳過，等它啟動後再部署；**不會替你啟動 Podman**。
-- 沒有驗證映像簽章，信任來自 GitHub 帳號與 `main` 的合併權限。所以要為 `main` 開啟分支保護，並為 GitHub 帳號開啟兩步驟驗證。
+- 沒有驗證映像簽章，信任來自 GitHub 帳號：能寫入這個專案的人，就能合併與按部署。所以要為 `main` 開啟[保護規則](github-actions.md#main-的保護規則)，並為 GitHub 帳號開啟兩步驟驗證。

@@ -588,19 +588,22 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 | `scripts/test.sh`、`scripts/test-ui.sh` | 執行後端測試、瀏覽器測試 |
 | `scripts/test-proxy.sh` | 確認沒有人能假冒 Tailscale 身分或來源位址 |
 | `scripts/deploy.py` | 自動更新：先備份，失敗就退回上一版；也能用備份還原 |
+| `scripts/release.py` | 按「部署到主機」時執行：確認版本可以用，再把 `latest` 指過去 |
 | `scripts/export.sh` | 搬到另一台主機時打包資料 |
 | `scripts/windows/` | Windows Server 的安裝腳本 |
-| `.github/workflows/ci.yml` | 開 PR 時自動測試與打包 |
+| `.github/workflows/ci.yml` | 開 PR 時自動測試，合併後打包 |
+| `.github/workflows/deploy.yml` | 「部署到主機」按鈕 |
 
 **監控**：api、scheduler 和 worker 各自提供一頁數字，Prometheus 每 15 秒來讀一次，並依 `rules.yml` 判斷要不要告警；scheduler 再把告警送到系統管理員的 Telegram。Grafana 只負責把 Prometheus 的數字畫成圖。見 [監控](observability.md)。
 
 **部署**：
 
 1. 功能分支開 PR 到 `dev`，GitHub 執行後端測試、前端建置與瀏覽器測試。
-2. `dev` 合併到 `main`，GitHub 產生新的容器映像。
-3. 正式主機每 5 分鐘檢查一次。有新版時先備份資料庫，再更新並檢查是否正常；失敗就換回上一版，新增的資料會保留。
+2. 開 PR 把 `dev` 合併到 `main`，由使用者同意。GitHub 產生新的容器映像，這時主機還不會更新。
+3. 使用者在 GitHub 按「部署到主機」，選定要上線的版本。
+4. 正式主機每 5 分鐘檢查一次。有選定的新版時先備份資料庫，再更新並檢查是否正常；失敗就換回上一版，新增的資料會保留。
 
-這台 Mac 只監看、不自動更新。步驟見 [部署](deploy.md)、[Windows Server](windows-server.md)、[GitHub 檢查](github-actions.md)、[備份與還原](backup.md)。
+正式版在 Windows 主機上，開發用的 Mac 不執行它。步驟見 [部署](deploy.md)、[Windows Server](windows-server.md)、[GitHub 檢查](github-actions.md)、[備份與還原](backup.md)。
 
 ## 12. 開發與測試
 
