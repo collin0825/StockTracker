@@ -88,6 +88,8 @@ stock-research/
 │  │  │  ├─ flows/        籌碼流向
 │  │  │  ├─ scan/         拍發票與收據
 │  │  │  ├─ statements/   帳單 PDF 與照片
+│  │  │  ├─ prompts/      Prompt 的版本與試跑
+│  │  │  ├─ compose/      研究流程的編排與自己建立的角色
 │  │  │  └─ external_mcp/ 連接別人的 MCP 工具
 │  │  ├─ assets/       報告圖片用的中文字型
 │  │  └─ *.py          股票研究、排程、AI、Telegram
@@ -170,58 +172,79 @@ if enqueue_job and tx.status=='pending':
 
 `workflows.py` 的 `handle_job()` 依種類決定要呼叫哪一段程式；記帳相關的種類在 `modules/jobs.py` 的 `handle()`。
 
-### 4.5 每日自動研究：排程 → 事件 → A1–A8
+### 4.5 每日自動研究：從時間到報告
 
-三個東西存在三張表：
+一個**流程**有自己的步驟、時間和模型設定；到了時間就執行一次。資料存在這幾張表：
 
 | 名詞 | 資料表 | 內容 |
 | --- | --- | --- |
-| 排程 | `schedules` | 時間、時區、星期、是否限交易日、要啟動哪個事件 |
-| 事件 | `workflow_events` | 選了哪些角色、哪些來源、A3 和 A6 用哪個模型、幾分鐘後截止與寄出 |
-| 角色 | `agents` | A1–A11 的開關、預設模型、24 小時次數上限 |
+| 開始時間 | `schedules` | 時間、時區、星期、是否限交易日、要啟動哪個流程 |
+| 流程 | `workflow_events` | 名稱、來源、幾分鐘後截止與寄出；沒有編排過時，用勾選的角色決定步驟 |
+| 流程的版本 | `flow_versions` | 編排過的內容：下載、每一層有哪些步驟、最後的彙整與寄送、這個流程專用的模型與資料 |
+| 角色 | `agents`、`research_roles` | 開關、共用的模型、24 小時次數上限；自己建立的角色另有可讀資料與輸出欄位 |
+| Prompt 的版本 | `prompt_versions` | 所有流程共用的，和只給某個流程用的 |
+| 步驟的結果 | `run_step_results` | 每次執行、每個步驟交出的內容、依據、用了哪個模型與哪一版 prompt |
 
 執行的順序：
 
 1. `scheduler.py` 的 `tick_scheduler()` 發現時間到了。`core/catchup.py` 另外判斷有沒有錯過的時間要補做。
-2. `agent_schedule.py` 的 `dispatch_event()` 讀事件，用開始時間算出資料截止、寄出和最後期限。
-3. `dispatch_agents()` 依 A1 到 A8 的順序，替每個有勾選又啟用的角色建立工作單，並寫好誰要等誰：
+2. `agent_schedule.py` 的 `dispatch_event()` 讀流程，用開始時間算出資料截止、寄出和最後期限。
+3. 沒有編排過的流程走 `dispatch_agents()`，依固定順序建立工作單；編排過的走 `dispatch_layers()`，依層建立。兩種都會寫好誰要等誰。
+4. `build_report()` 先由程式寫出整份報告（大盤、產業、籌碼、美股、自選股、新聞、策略候選），再請模型寫研判。模型失敗時，報告照樣完成，狀態是 `rules_only`；成功則是 `ai_reviewed`。
+5. 寄出時間到了，研判還沒完成，`send_report` 會自己產生一份規則版報告寄出。
 
-| 角色 | 建立的工作單 | 佇列 | 開始條件 | 執行的程式 |
-| --- | --- | --- | --- | --- |
-| A1 | 每個台股來源一張 `source_sync`，加一張補歷史的 `history_plan`、一張 `agent_run` 統計 | data／research | 立刻 | `connectors.py`、`extended_sources.py`、`history.py` |
-| A2 | 每個美股與總經來源一張 `source_sync`，加一張 `agent_run` 統計 | data／research | 立刻 | `connectors.py` |
-| A3 | 每個新聞來源一張 `source_sync`，加一張 `event_digest` | data／research | 下載立刻；整理等截止時間 | `workflows.py`，**呼叫模型** |
-| A4 | `agent_run` | research | 截止時間，等前面完成 | `workflows.py` 的 `quality()` |
-| A5 | `agent_run` | research | 同上 | `strategy_service.py`、`strategy_performance.py` |
-| A6 | `report` | research | 同上 | `workflows.py` 的 `build_report()`，**呼叫模型** |
-| A7 | 系統管理員一張 `send_report`；其他有 bot 的人各一張規則版 `report` | monitor／research | 寄出時間 | `create_outbox()`、`send_outbox()` |
-| A8 | `agent_run`，目前只回報「等待行情」 | research | | 沒有放進任何事件 |
+**內建的步驟**（`flow_steps.py` 的 `STEPS`）：
 
-4. `build_report()` 先由程式寫出整份報告（大盤、產業、籌碼、美股、自選股、新聞、策略候選），再把證據交給 A6 寫研判。模型失敗時，報告照樣完成，狀態是 `rules_only`；成功則是 `ai_reviewed`。
-5. 寄出時間到了，A6 還沒完成，`send_report` 會自己產生一份規則版報告寄出。
+| 步驟 | 角色 | 建立的工作單 | 佇列 | 開始條件 | 執行的程式 |
+| --- | --- | --- | --- | --- | --- |
+| 台股資料 | A1 | 每個來源一張 `source_sync`，加一張補歷史的 `history_plan`、一張 `agent_run` 統計 | data／research | 立刻 | `connectors.py`、`extended_sources.py`、`history.py` |
+| 美股與總經 | A2 | 每個來源一張 `source_sync`，加一張 `agent_run` 統計 | data／research | 立刻 | `connectors.py` |
+| 新聞 | A3 | 每個來源一張 `source_sync` | data | 立刻 | `connectors.py` |
+| 事件整理 | A3 | `event_digest` | research | 截止時間，等下載完成 | `workflows.py`，**呼叫模型** |
+| 資料檢查 | A4 | `agent_run` | research | 截止時間，等前面完成 | `workflows.py` 的 `quality()` |
+| 選股與成績單 | A5 | `agent_run` | research | 同上 | `strategy_service.py`、`strategy_performance.py` |
+| 自己建立的角色 | `R…` | `role_run` | research | 等上面每一層 | `modules/compose/run.py`，**呼叫模型** |
+| 綜合研判 | A6 | `report` | research | 等前面全部 | `workflows.py` 的 `build_report()`，**呼叫模型** |
+| 寄出報告 | A7 | 系統管理員一張 `send_report`；其他有 bot 的人各一張規則版 `report` | monitor／research | 寄出時間 | `create_outbox()`、`send_outbox()` |
+| 盤中監控 | A8 | `agent_run`，目前只回報「等待行情」 | research | | 預設沒有放進任何流程 |
+
+**編排的規則**（`modules/compose/layout.py`）：
+
+- 順序固定是：下載 → 第 1 層 → 第 2 層 … → 綜合研判 → 寄出。同一層互不等待，每一層都拿得到上面所有層的結果，所以不可能接成一圈。
+- 一個流程最多 10 個 AI 步驟、8 層；同一個方塊只能放一次。只要有任何一個 AI 步驟，最後一定有綜合研判。
+- 啟用前，`checks.py` 用最近的實際耗時估算來不來得及在寄出前做完，並檢查模型與角色的次數夠不夠。來不及或不夠時會先說明，要管理員確認才啟用。
+- 流程的版本和 prompt 的版本一樣：草稿 → 使用中 → 舊版。執行中的流程用開始時的版本，中途修改不影響。
+- 流程沒有專用設定的部分，跟著角色共用的設定走；專用的 prompt、可讀資料和模型只影響那個流程。
+
+**步驟怎麼把結果交給下一步**：
+
+- 每一步交出相同格式的 JSON（`step_output.py`）：角色、狀態、看法、摘要、最多三個重點（各附證據編號）、反方理由、缺少的資料，以及角色自訂的欄位。
+- 後面的步驟會同時拿到前面的結果，和那些結果所引用的原始證據。前面角色的話只是參考，不能當成證據引用。
+- 某一步失敗、逾時或被檢查擋下，流程照樣往下走；最後的報告會寫出少了誰的結果與原因。
+- 讀過自選股或策略候選的結果，不會放進別人的報告。
+
+**角色可以讀什麼**：只有 `modules/compose/data.py` 列出的八種資料，程式先查好再交給模型。沒有記帳、淨資產和持股，角色也沒有任何工具，不能執行程式、連網或下單。
+
+大盤指數和法人總額如果不是最新交易日的，**不會交給模型**，並在報告的「待補資料」說明；報告的表格仍會顯示，並標明日期。
 
 寄送先寫進 `notification_outbox` 再送。送出後沒有收到 Telegram 確認時標成 `unknown`，**不會自動重送**，避免同一份報告寄兩次。
 
 手動執行走同一段程式，差別是立刻開始、不寄出（除非明確要求）。
 
-**目前已知的缺口**（2026-12-25 檢查程式時發現，排入「自動研究流程」改版處理）：
-
-- A3 用模型整理的新聞重點有存檔，但 A6 沒有讀它，報告也沒有顯示。A6 目前用的是新聞原標題與摘要。
-- A3 和 A6 共用同一段寫在程式裡的 prompt。
-- A3、A6、A7 的「上次執行」一直顯示尚未執行，因為只有 `agent_run` 會更新這個欄位。
+**試跑**（`modules/prompts/trial.py`、`modules/compose/trial.py`）用目前的資料真的問一次模型，但不下載、不寄出、不存成報告。試跑有自己的每日 30 次上限，不占用正式報告的次數；正式流程快開始時會讓路。進度與取消在 `modules/prompts/progress.py`。
 
 ### 4.6 呼叫一次模型
 
 所有模型呼叫都經過 `llm.py` 的 `analyze()`，順序固定：
 
 1. 檢查全域開關、角色開關、模型是否啟用。指定只用地端時，雲端模型一律拒絕。
-2. 組合 prompt、證據和輸出格式。超過輸入上限時，從最後面的證據開始拿掉，並記下拿掉幾筆。
+2. 組合 prompt、證據和輸出格式。證據換成 `e1`、`e2` 這種短編號，回來後再換回原本的編號。超過輸入上限時，從最後面的證據開始拿掉，並記下拿掉幾筆。
 3. `reserve()` 檢查次數與預算，先預留費用再呼叫。
 4. 依供應商的格式送出（Ollama、Gemini、OpenAI、Claude）。
-5. 檢查結果：有沒有寫完、格式對不對、引用的證據是否真的存在；研究報告另外檢查文字裡有沒有自己寫數字或「最高、最低」之類的排名。
-6. 任何一關不過就丟掉結果，記下原因，由呼叫的程式改用規則版。
+5. 檢查結果：有沒有寫完、格式對不對、引用的證據是否真的存在；研究流程另外檢查文字裡有沒有自己寫數字或「最高、最低」之類的排名。
+6. 任何一關不過就不採用，記下原因，由呼叫的程式改用規則版。研究流程會把被擋下的原文和用到的字詞留在步驟的紀錄裡，只有管理員看得到。
 
-`llm_routing.py` 在外面多包一層，決定用地端、雲端，或地端失敗再換雲端。
+`llm_routing.py` 在外面多包一層，決定用地端、雲端，或地端失敗再換雲端；開啟思考而沒寫完時，也由它關掉思考再問一次。思考與輸出上限見 [模型接入與分工](model-routing.md)。
 
 ### 4.7 照片與帳單
 
@@ -334,6 +357,30 @@ if enqueue_job and tx.status=='pending':
 | `filing.py` | 判斷是哪張卡、匯入、更新繳款提醒 |
 | `bot.py`、`router.py` | Telegram 的對話、網站用的 API |
 
+#### `prompts/` Prompt 的版本與試跑
+
+| 檔案 | 做什麼 |
+| --- | --- |
+| `catalogue.py` | 列出每一個 prompt：用在哪裡、預設文字、固定規則、能不能改 |
+| `service.py` | 目前用哪一版；草稿、啟用、回到舊版、恢復預設 |
+| `trial.py` | 使用中的版本和草稿回答同一個問題，並排比較 |
+| `progress.py` | 試跑做到哪一步、取消 |
+| `router.py`、`models.py` | 網站用的 API、每一版文字的資料表 |
+
+#### `compose/` 研究流程的編排
+
+| 檔案 | 做什麼 |
+| --- | --- |
+| `layout.py` | 流程有哪些層與步驟、專用設定，以及哪些排法不允許 |
+| `service.py` | 流程的草稿、啟用與舊版；新增、刪除流程 |
+| `checks.py` | 啟用前估算來不來得及、次數夠不夠 |
+| `roles.py`、`templates.py` | 自己建立的角色、可以套用的範本 |
+| `sheet.py` | 把一個角色的所有設定整理成一份，並說明修改會影響哪些流程 |
+| `data.py` | 角色可以讀的八種資料 |
+| `questions.py` | 每個 AI 步驟要問模型什麼，正式執行和試跑共用 |
+| `run.py`、`trial.py` | 正式執行一個角色、試跑一個步驟或整個流程 |
+| `router.py`、`models.py` | 網站用的 API、角色與流程版本的資料表 |
+
 #### `wealth/`、`market/`、`external_mcp/`
 
 | 檔案 | 做什麼 |
@@ -357,7 +404,7 @@ if enqueue_job and tx.status=='pending':
 | 策略 | `strategy_schema.py`（規則格式）、`strategy_engine.py`（計算因子）、`strategy_service.py`（選股）、`strategy_performance.py`（事後成績）、`strategy_api.py`（API） |
 | 回測 | `engine.py`（收盤出訊號、隔天開盤成交，含手續費與滑價） |
 | 報告 | `workflows.py`（產生報告、發送、處理各種工作）、`report_charts.py`（圖片）、`strategy_reports.py`、`research_context.py`（自選股與產業對照） |
-| 排程與工作 | `scheduler.py`、`agent_schedule.py`（把一次排程拆成 A1～A8）、`worker.py`、`batch.py` |
+| 排程與工作 | `scheduler.py`、`agent_schedule.py`（把一次執行拆成工作單）、`flow_steps.py`（內建的步驟、把結果交給下一步）、`step_output.py`（共同的 JSON 格式）、`research_runs.py` 與 `research_api.py`（流程總覽與執行紀錄，以及它的 API）、`worker.py`、`batch.py` |
 | AI | `llm.py`（四種供應商的呼叫）、`llm_routing.py`（雲端或本機、失敗換誰）、`model_catalog.py`（讀模型清單）、`runtime.py`（總開關） |
 | MCP | `mcp_server.py`（把唯讀查詢開放給 Claude 等工具，見第 10 節） |
 | Telegram | `telegram.py`（發送）、`telegram_listener.py`（接收）、`telegram_chat.py`（記帳與查詢指令）、`telegram_setup.py`（一人一個 bot 的開通）、`telegram_api.py`（設定頁） |
@@ -392,11 +439,11 @@ if enqueue_job and tx.status=='pending':
 
 ## 7. 資料庫
 
-所有資料都在同一個 PostgreSQL，共 67 張表，分成四區。每一次變更都是 `backend/migrations/versions/` 裡的一個檔案，目前 19 個，啟動時自動補上還沒執行的。
+所有資料都在同一個 PostgreSQL，共 71 張表，分成四區。每一次變更都是 `backend/migrations/versions/` 裡的一個檔案，目前 20 個，啟動時自動補上還沒執行的。
 
 | 區域 | 表數 | 存什麼 | 定義在哪裡 |
 | --- | :-: | --- | --- |
-| `public` | 35 | 行情、財報、新聞、策略、回測、報告、排程、事件、工作單、模型設定 | `app/models.py`、`modules/market/models.py`、`modules/flows/models.py` |
+| `public` | 39 | 行情、財報、新聞、策略、回測、報告、排程、流程、角色、prompt、工作單、模型設定 | `app/models.py`、`modules/market/models.py`、`modules/flows/models.py`、`modules/prompts/models.py`、`modules/compose/models.py` |
 | `core` | 12 | 帳號、登入、註冊連結、Tailscale 綁定、權杖、帳本成員、外部 MCP | `core/models.py` |
 | `ledger` | 16 | 帳戶、分類、交易、對帳、分帳、還款、商家記憶、提醒 | `modules/ledger/models.py`、`modules/reminders/models.py` |
 | `wealth` | 4 | 持股、匯率、每日淨值、顧問問答 | `modules/wealth/models.py` |
@@ -405,7 +452,9 @@ if enqueue_job and tx.status=='pending':
 
 | 資料表 | 內容 |
 | --- | --- |
-| `schedules`、`workflow_events`、`agents` | 時間、事件、角色的設定 |
+| `schedules`、`workflow_events`、`agents` | 時間、流程、角色的設定 |
+| `flow_versions`、`research_roles`、`prompt_versions` | 流程的編排、自己建立的角色、prompt 的每一版 |
+| `run_step_results` | 每次執行、每個步驟交出的結果 |
 | `jobs` | 每張工作單的狀態、時間、錯誤、結果與相依關係 |
 | `trading_days` | 哪一天開市 |
 | `data_sources` | 41 個來源的設定與最近一次同步結果 |
@@ -420,22 +469,31 @@ if enqueue_job and tx.status=='pending':
 
 ## 8. AI 角色、模型與 prompt
 
-A1–A11 是系統裡的**工作角色**，大部分是一般程式，不是 AI。真正呼叫模型的只有 A3、A6、A9、A10、A11：
+A1–A11 是系統裡的**工作角色**，大部分是一般程式，不是 AI。真正呼叫模型的是 A3、A6、A9、A10、A11，以及管理員自己建立的研究角色（代碼 `R` 開頭）。
 
-| 角色 | 什麼時候執行 | prompt 目前寫在哪裡 |
-| --- | --- | --- |
-| A3 全球事件整理 | 每日研究流程 | `llm.py` 的 `analyze()`，和 A6 共用 |
-| A6 綜合研判 | 每日研究流程 | `llm.py` 的 `analyze()` |
-| A6 策略草稿 | 使用者用一句話描述策略時 | `strategy_api.py` |
-| A9 記帳分類 | 有一筆交易不知道分類時 | `modules/ledger/classify.py` 的 `SYSTEM_PROMPT` |
-| A10 顧問：選工具 | 使用者提問時 | `modules/wealth/advisor.py` 的 `PLAN_SYSTEM`、`EXTERNAL_PLAN` |
-| A10 顧問：回答 | 同上 | `modules/wealth/advisor.py` 的 `ANSWER_SYSTEM` |
-| A10 公告與新聞問答 | 使用者搜尋並提問時 | `modules/market/rag.py` 的 `RAG_SYSTEM` |
-| A11 帳單照片、提醒句子 | 使用者傳照片或句子時 | `modules/reminders/reader.py` 的 `BILL_PROMPT`、`SENTENCE_PROMPT` |
-| A11 收據 | 使用者拍收據時 | `modules/scan/receipt.py` 的 `PROMPT` |
-| A11 信用卡帳單 | 使用者匯入帳單時 | `modules/statements/reading.py` 的 `PROMPT` |
+所有 prompt 集中在 `modules/prompts/catalogue.py`。每一個分成兩段：
 
-**目前 prompt 只能改程式。** 從網站修改的功能已經規劃，和「自動研究流程」改版一起做。
+- **可以修改的部分**：任務與語氣，最多 1,500 字，管理員可以存成新版本。
+- **固定規則**：輸出格式、引用證據、不得自己寫數字，由系統加在後面，不能修改。
+
+| Prompt | 角色 | 什麼時候執行 | 可以修改 |
+| --- | --- | --- | :-: |
+| 事件整理 | A3 | 研究流程 | ✓，也可以只改某個流程 |
+| 綜合研判 | A6 | 研究流程 | ✓，也可以只改某個流程 |
+| 自己建立的角色 | `R…` | 研究流程 | ✓，也可以只改某個流程 |
+| 策略草稿 | A6 | 用一句話描述策略時 | ✓ |
+| 記帳分類 | A9 | 有一筆交易不知道分類時 | ✓ |
+| 顧問回答 | A10 | 使用者提問時 | ✓ |
+| 公告與新聞問答 | A10 | 使用者搜尋並提問時 | ✓ |
+| 顧問選工具 | A10 | 使用者提問的第一步 | 只能查看 |
+| 帳單照片、提醒句子 | A11 | 使用者傳照片或句子時 | 只能查看 |
+| 收據照片、信用卡帳單 | A11 | 拍收據、匯入帳單時 | 只能查看 |
+
+只能查看的那幾個，文字和程式讀取的欄位一一對應，改了會讀錯；原文分別在 `wealth/advisor.py`、`reminders/reader.py`、`scan/receipt.py`、`statements/reading.py`。
+
+**版本**：草稿 → 使用中 → 舊版。某個流程專用的優先，其次是共用的，最後才是預設文字。草稿通過試跑才能直接啟用；沒有試跑或沒有通過時，要管理員另外確認。舊版可以重新啟用。內建的 prompt 可以恢復預設；自己建立的角色沒有預設，只有歷史版本。
+
+改 prompt 不會放寬檢查：格式、引用和用字規則由 `llm.py` 的程式把關。
 
 模型的限制有三層：每個模型的 24 小時次數、每個角色的 24 小時次數、每個人的額度。付費模型另外受每日和每月預算限制，預算預設是 0，等於不能付費呼叫。
 
@@ -479,7 +537,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 
 ## 10. API 與外部介面
 
-後端有 190 個路徑、234 個操作，統一放在 `/api/v1`。系統執行時，完整且可試用的清單在 http://127.0.0.1:8008/docs。
+後端有 212 個路徑、263 個操作，統一放在 `/api/v1`。系統執行時，完整且可試用的清單在 http://127.0.0.1:8008/docs。
 
 | 路徑開頭 | 功能 |
 | --- | --- |
@@ -490,6 +548,9 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 | `/instruments`、`/market` | 股票、K 線、報價、公告搜尋 |
 | `/strategies`、`/screening-runs`、`/backtests` | 策略、選股、回測 |
 | `/reports`、`/jobs` | 報告與背景工作 |
+| `/research-flows`、`/research-roles`、`/research-trials` | 研究流程的編排、角色、試跑 |
+| `/research-runs` | 流程總覽與每次執行的紀錄 |
+| `/prompts` | Prompt 的版本與試跑 |
 | `/schedules`、`/workflow-events`、`/agents`、`/sources`、`/llm`、`/system` | 系統管理 |
 | `/webhooks` | Apple Pay 付款 |
 
@@ -570,8 +631,9 @@ podman compose up -d
 | 想改的東西 | 先看 |
 | --- | --- |
 | 顏色、圓角、字級 | `frontend/src/styles.css`，淺色與深色各一組，網頁、手機和圖表都讀這裡 |
-| 排程、事件或報告的流程 | `agent_schedule.py`（怎麼展開）、`workflows.py`（每一步做什麼）、`seed.py`（預設值） |
-| AI 的 prompt | 見 [第 8 節](#8-ai-角色模型與-prompt) 的表 |
+| 研究流程的步驟或報告 | `flow_steps.py`（內建的步驟）、`agent_schedule.py`（怎麼展開）、`workflows.py`（每一步做什麼）、`seed.py`（預設值） |
+| 角色可以多讀一種資料 | `modules/compose/data.py` |
+| AI 的 prompt | 可以修改的不用改程式，見 [第 8 節](#8-ai-角色模型與-prompt)；預設文字與固定規則在 `modules/prompts/catalogue.py` |
 | 選單多一頁 | `main.jsx` 的 `pages`，再加一個頁面檔 |
 | 多一個 API | 對應模組的 `router.py`，並在 `core/policy.py` 登記權限 |
 | 多一個資料來源 | `seed.py` 加來源，`connectors.py` 或 `extended_sources.py` 加格式 |

@@ -14,12 +14,13 @@ from app.db import now
 from app.flow_steps import ANSWER,THINKING,shell
 from app.llm import less,numbered
 from app.main import app
-from app.models import Agent,Event,Fact,Job,Provider,Report,Schedule,StepResult,Usage,WorkflowEvent
+from app.models import Agent,Bar,Event,Fact,Instrument,Job,Provider,Report,Schedule,StepResult,Usage,WorkflowEvent
 from app.modules.compose import checks,data,layout as L
 from app.modules.compose.models import FlowVersion,ResearchRole
 from app.modules.compose.templates import TEMPLATES
 from app.modules.prompts.models import PromptVersion
 from app.worker import run_one
+from app.workflows import build_report
 from test_auth import H,make_user,signed_in as login
 from test_research_runs import TPE,people,start,states,view,work as steps   # noqa: F401  (fixtures)
 
@@ -297,14 +298,32 @@ def test_the_data_a_role_reads(db,home):
         db.add(Fact(source='t',dataset='monthly_revenue',instrument_id='TWSE:2330',payload={'資料年月':'11510','營業收入-去年同月增減(%)':yoy},digest='d1'));db.add(Fact(source='t',dataset='income_statement',instrument_id='TWSE:2330',payload={'年度':'115','季別':'3','基本每股盈餘（元）':'5.00'},digest='d2'))
         for who,net in (('合計','-100'),('投信','30')):db.add(Fact(source='t',dataset='market_institutional_amounts',payload={'market':'TWSE','date':'2026-11-02','單位名稱':who,'買賣差額':net},digest='m'+who))
     db.add(Event(id='a1',source='twse_announcements',external_key='a1',title='公告',summary=json.dumps({'出表日期':'1151106','公司代號':'2330','說明':'董事會決議\r\n擴產'},ensure_ascii=False),url='https://example.com/a',tags=[]));db.commit()
-    got=data.collect(db,now(),'owner',['flows','news','fundamentals']);by={x['id']:x for x in got}
+    got,_=data.collect(db,now(),'owner',['flows','news','fundamentals']);by={x['id']:x for x in got}
     assert by['institutions:TWSE:2026-11-02']['content']['net_buy_twd']=={'合計':-100.0,'投信':30.0} and by['fundamentals:TWSE:2330']['content']['monthly_revenue']['change_on_year_percent']==41.5 and by['fundamentals:TWSE:2330']['content']['quarter']['eps']==5.0
-    assert by['a1']['content']['summary']=='董事會決議 擴產' and by['n1']['content']['title']=='晶圓代工擴產' and not any(x['type']=='watch' for x in got) and data.collect(db,now(),None,['watchlist'])==[]
+    assert by['a1']['content']['summary']=='董事會決議 擴產' and by['n1']['content']['title']=='晶圓代工擴產' and not any(x['type']=='watch' for x in got) and data.collect(db,now(),None,['watchlist'])==([],[])
 
 
 def test_totals_from_before_the_last_session_are_not_told_as_news():
     rows=[{'market':m,'date':d,'investor':'合計','net_twd':1.0} for m,d in (('TWSE','2026-12-04'),('TPEX','2026-12-24'))]
-    assert [x['id'] for x in data._totals({'sessions':{'TWSE':'2026-12-24','TPEX':'2026-12-24'},'market_institutional_amounts':rows})]==['institutions:TPEX:2026-12-24'] and len(data._totals({'sessions':{},'market_institutional_amounts':rows}))==2
+    index={'id':'market:1','type':'market','content':{'date':'2026-12-04'}};items,old=data.whole_market({'sessions':{'TWSE':'2026-12-24','TPEX':'2026-12-24'},'market_institutional_amounts':rows},index)
+    assert [x['id'] for x in items]==['institutions:TPEX:2026-12-24'] and old=={'market':['加權指數不是最新交易日的，沒有交給 AI'],'institutions':['上市三大法人總額不是最新交易日的，沒有交給 AI']}
+    items,old=data.whole_market({'sessions':{},'market_institutional_amounts':rows},index);assert len(items)==3 and not old
+
+
+def test_the_built_in_summary_is_not_given_what_is_older_than_the_prices(db,people,home):
+    """The table of the report still shows it with its date; the model is not told, and the report says what was left out."""
+    db.add_all([Instrument(id='TWSE:TAIEX',market='TWSE',code='TAIEX',name='加權指數',kind='index'),Instrument(id='TWSE:2330',market='TWSE',code='2330',name='台積電',kind='stock')]);db.flush()
+    new=now().astimezone(TPE).date()-timedelta(days=2);old=new-timedelta(days=1)
+    def total(day):db.add(Fact(source='t',dataset='market_institutional_amounts',payload={'market':'TWSE','date':str(day),'單位名稱':'合計','買賣差額':'-100'},digest='total'+str(day)))
+    for iid,day in (('TWSE:TAIEX',old),('TWSE:2330',old),('TWSE:2330',new)):db.add(Bar(instrument_id=iid,date=day,open=1,high=1,low=1,close=1,volume=1,source='t',digest=f'{iid}{day}',ingested_at=now()))
+    total(old);db.commit()
+    said=['加權指數不是最新交易日的，沒有交給 AI','上市三大法人總額不是最新交易日的，沒有交給 AI']
+    row=build_report(db,'old-index',provider_id=home.id,local_only=True);db.commit();sent=home.asked[-1].question
+    assert row.status=='ai_reviewed' and not {'market','institutions'}&{x['type'] for x in sent['items']} and not {'market','institutions'}&{x['type'] for x in row.evidence['items']}
+    assert row.llm_result['missing_data'][-2:]==said and '；'.join(said) in row.content and f'加權指數｜{old} 收 1.00 點' in row.content
+    assert data.collect(db,now(),'owner',['market'])==([],said) and data.collect(db,now(),'owner',['flows'])[1]==said[1:] and data.collect(db,now(),'owner',['news'])[1]==[]
+    db.add(Bar(instrument_id='TWSE:TAIEX',date=new,open=1,high=1,low=1,close=1,volume=1,source='t',digest='new',ingested_at=now()));total(new);db.commit()
+    row=build_report(db,'new-index',provider_id=home.id,local_only=True);db.commit();assert {'market','institutions'}<={x['type'] for x in home.asked[-1].question['items']} and '沒有交給 AI' not in row.content
 
 
 # ---------- arranging ----------

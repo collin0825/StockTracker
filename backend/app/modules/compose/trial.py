@@ -105,7 +105,7 @@ def _question(db,flow,step,layout,prompt,rows,lost,shape,cutoff,user_id):
         items=recent_news(db,cutoff)
         if not items:raise ValueError('目前沒有收到任何新聞，沒有東西可以整理')
         return Question({'items':[{**x,'type':'news'} for x in items]},ResearchOutput,prompt,lambda out:from_research(step.name,out)),handed
-    if step.id=='report':return about_summary(gather(db,cutoff,user_id).items,user_id,handed,prompt,True),handed
+    if step.id=='report':return about_summary(gather(db,cutoff,user_id),user_id,handed,prompt,True),handed
     return about_role(db,cutoff,user_id,snapshot(db.get(ResearchRole,step.id),step.name,layout),handed,prompt),handed
 
 
@@ -113,7 +113,7 @@ def ask(step,question,provider,think,stop):
     """One step: what came back, and whether the checks let it through."""
     seen={};began=monotonic();done=[]
     try:
-        out,done=tries(step.agent,question.evidence,provider_id=provider.id,local_only=True,output_model=question.output,system_prompt=question.prompt,think=think,tokens=tokens(think),trace=seen,stop=stop);result=question.result(out);status,why='passed',''
+        out,done=tries(step.agent,question.evidence,provider_id=provider.id,local_only=True,output_model=question.output,system_prompt=question.prompt,think=think,tokens=tokens(think),trace=seen,stop=stop);out=question.whole(out);result=question.result(out);status,why='passed',''
     except ValueError as exc:
         result=out=None;why=getattr(exc,'why',str(exc));done=getattr(exc,'done',[]);status='blocked' if seen.get('status') not in NOT_REACHED|{None} else 'unreachable'
     return {'status':status,'why':why,'output':result,'answer':out,'evidence':question.behind(result) if result else [],'text':'' if result else readable(seen.get('text','')),'rule':'' if result else RULES.get(seen.get('status'),''),'words':[] if result else seen.get('words',[]),'seconds':round(monotonic()-began,1),'model':provider.model,'think':think,'again':len(done)>1,

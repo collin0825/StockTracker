@@ -50,18 +50,24 @@ def _current(analysis,market,day):
     return str(day)>=str(analysis['sessions'].get(market) or '')
 
 
-def _totals(analysis):
-    """What the institutions did in all, one item for each market."""
-    markets={}
-    for x in analysis.get('market_institutional_amounts',[]):
-        if _current(analysis,x['market'],x['date']):markets.setdefault((x['market'],x['date']),{})[x['investor']]=x['net_twd']
-    return [{'id':f'institutions:{market}:{day}','type':'institutions','content':{'market':market,'date':day,'net_buy_twd':amounts}} for (market,day),amounts in markets.items()]
+def whole_market(analysis,index):
+    """The market as a whole for a model: the index (an item or None) and what the institutions did in all. What is older than
+    the last prices stays out, and by type of item a line says so, without the date: a model must not repeat figures."""
+    items=[];old={};markets={}
+    if index:
+        if _current(analysis,'TWSE',index['content']['date']):items.append(index)
+        else:old['market']=['加權指數不是最新交易日的，沒有交給 AI']
+    for x in analysis.get('market_institutional_amounts',[]):markets.setdefault((x['market'],x['date']),{})[x['investor']]=x['net_twd']
+    for (market,day),amounts in markets.items():
+        if _current(analysis,market,day):items.append({'id':f'institutions:{market}:{day}','type':'institutions','content':{'market':market,'date':day,'net_buy_twd':amounts}})
+        else:old.setdefault('institutions',[]).append({'TWSE':'上市','TPEX':'上櫃'}[market]+'三大法人總額不是最新交易日的，沒有交給 AI')
+    return items,old
 
 
 def _flows(analysis):
     known=sorted((x for x in analysis['industries'] if x['institutional_net_estimate_twd'] is not None),key=lambda x:x['institutional_net_estimate_twd'])
     picked=known if len(known)<=8 else known[-4:][::-1]+known[:4]
-    return _totals(analysis)+[{'id':'flow:'+digest(x['industry'])[:12],'type':'industry_flow','content':{'industry':x['industry'],'dates':x['dates'],**{k:x[k+'_net_estimate_twd'] for k in ('institutional','foreign','trust','dealer')},'estimated':True}} for x in picked]
+    return [{'id':'flow:'+digest(x['industry'])[:12],'type':'industry_flow','content':{'industry':x['industry'],'dates':x['dates'],**{k:x[k+'_net_estimate_twd'] for k in ('institutional','foreign','trust','dealer')},'estimated':True}} for x in picked]
 
 
 def brief(event,length=200):
@@ -99,15 +105,16 @@ def _mixed(groups):
 
 
 def collect(db,cutoff,user_id,codes):
-    """The items for a role that may read `codes`."""
+    """The items for a role that may read `codes`, and what is missing because it is too old."""
     from ...workflows import gather
     found=gather(db,cutoff,user_id);of=lambda *kinds:[x for x in found.items if x['type'] in kinds];groups=[]
     for code in (x.id for x in DATA if x.id in codes):
-        if code=='market':groups.append([x for x in of('market') if _current(found.analysis,'TWSE',x['content']['date'])]+([] if 'flows' in codes else _totals(found.analysis)))
-        elif code=='flows':groups.append(_flows(found.analysis))
+        if code=='market':groups.append(of('market')+([] if 'flows' in codes else of('institutions')))
+        elif code=='flows':groups.append(of('institutions')+_flows(found.analysis))
         elif code=='news':groups.append(_news(db,cutoff))
         elif code=='fundamentals':
             stocks={x['instrument']['id']:x['instrument']['name'] for x in found.snapshots}|{x['content']['instrument']['id']:x['content']['instrument']['name'] for x in of('strategy_candidate')}
             groups.append(_fundamentals(db,cutoff,stocks))
         else:groups.append(of(*KINDS[code]))
-    return list({x['id']:x for x in _mixed(groups)}.values())
+    told=[*(['market'] if 'market' in codes else []),*(['institutions'] if {'market','flows'}&set(codes) else [])]
+    return list({x['id']:x for x in _mixed(groups)}.values()),[line for kind in told for line in found.old.get(kind,[])]

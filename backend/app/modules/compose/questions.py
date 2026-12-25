@@ -20,6 +20,11 @@ class Question(NamedTuple):
     result:Callable                  # the answer in the shape all steps share
     user_id:str|None=None            # whose own data it rests on
     objections:dict={}
+    old:list=[]                      # what was kept from the model because it is not about the last session
+
+    def whole(self,out):
+        """The answer, with what the program itself knows to be missing."""
+        key='missing_data' if 'missing_data' in out else 'missing';return {**out,key:[*out[key],*self.old]} if self.old else out
 
     def behind(self,result):return rests_on(result,self.evidence['items'])
 
@@ -31,11 +36,11 @@ def snapshot(role,name,layout):
 
 def about_role(db,cutoff,user_id,role,handed,prompt):
     """`role`: a snapshot."""
-    items=data.collect(db,cutoff,user_id,role['data']);evidence=handed.question(items);owner=handed.user_id() or (user_id if data.private(role['data']) else None)
+    items,old=data.collect(db,cutoff,user_id,role['data']);evidence=handed.question(items);owner=handed.user_id() or (user_id if data.private(role['data']) else None)
     names=list(dict.fromkeys(x.name for x in handed.results if x.model)) if role['kind']=='objection' else None
     if role['kind']=='objection' and not names:raise ValueError('前面沒有任何完成的 AI 結論，沒有東西可以檢查')
     if not evidence['items']:raise ValueError('可以讀的資料目前都是空的，沒有東西可以分析')
-    return Question(evidence,role_output(role['fields'],names),prompt,lambda out:from_role(role['name'],out),owner)
+    return Question(evidence,role_output(role['fields'],names),prompt,lambda out:from_role(role['name'],out),owner,old=old)
 
 
 def objections(handed):
@@ -44,9 +49,9 @@ def objections(handed):
     return {f'c{i}':{'from':row.name,'about':f['about'],'text':f['text']} for i,(row,f) in enumerate(found[:MAX_OBJECTIONS],1)}
 
 
-def about_summary(items,user_id,handed,prompt,layered):
-    """The last step. A flow without layers asks exactly for what it always did."""
+def about_summary(found,user_id,handed,prompt,layered):
+    """The last step; `found`: by workflows.gather. A flow without layers asks exactly for what it always did."""
     raised=objections(handed) if layered else {}
-    evidence=handed.question(items,**({'objections':raised} if raised else {}))
+    evidence=handed.question(found.items,**({'objections':raised} if raised else {}))
     rules=(SUMMARY+(REPLIES if raised else '')) if layered else UPSTREAM if handed.results else ''
-    return Question(evidence,summary_output(raised) if layered else ResearchOutput,with_rules(prompt,rules) if rules else prompt,lambda out:from_research('綜合研判',out),user_id,raised)
+    return Question(evidence,summary_output(raised) if layered else ResearchOutput,with_rules(prompt,rules) if rules else prompt,lambda out:from_research('綜合研判',out),user_id,raised,[x for lines in found.old.values() for x in lines])

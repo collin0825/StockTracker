@@ -99,15 +99,15 @@ def gather(db,cutoff,user_id,handed=()):
     steps before it, of which some have a place of their own in a report."""
     from .research_context import ordered_watchlist,industry_map,industry
     from .sector_analysis import market_industries
+    from .modules.compose.data import whole_market
     health=quality(db,cutoff);items=[]
     watched=ordered_watchlist(db,user_id) if user_id else [];industries=industry_map(db,cutoff);groups={};snapshots=[];watch_series=[]
     analysis=market_industries(db,cutoff)
     lines=['','【整體市場・大盤】']
-    index=latest_bars(db,'TWSE:TAIEX',cutoff)
+    index=latest_bars(db,'TWSE:TAIEX',cutoff);whole,old=whole_market(analysis,{'id':'market:'+index[-1]['digest'][:16],'type':'market','source':index[-1]['source'],'content':index[-1]} if index else None);items+=whole
     if index:
         bar=index[-1];delta=bar['close']/index[-2]['close']-1 if len(index)>1 else None
         lines.append(f'加權指數｜{bar["date"]} 收 {bar["close"]:,.2f} 點'+(f'｜{delta:+.2%}' if delta is not None else ''))
-        items.append({'id':'market:'+bar['digest'][:16],'type':'market','source':bar['source'],'content':bar})
     else:lines.append('加權指數尚無資料，不以個股或示範價格代替。')
     coverage=analysis['coverage']
     for amount in analysis.get('market_institutional_amounts',[]):
@@ -181,7 +181,7 @@ def gather(db,cutoff,user_id,handed=()):
     for group in strategy_analysis['strategies']:
         for candidate in group['rows']:
             items.append({'id':'candidate:'+group['strategy_id']+':'+candidate['instrument']['id'],'type':'strategy_candidate','content':{'strategy':group['name'],'instrument':candidate['instrument'],'industry':candidate['industry'],'score':candidate['score'],'reasons':candidate['reasons'],'missing':candidate['missing']}})
-    return SimpleNamespace(lines=lines,items=items,health=health,index=index,sectors=sectors,analysis=analysis,sources=sources,snapshots=snapshots,groups=groups,watch_series=watch_series,strategy_analysis=strategy_analysis,strategy_chart=strategy_chart)
+    return SimpleNamespace(lines=lines,items=items,old=old,health=health,index=index,sectors=sectors,analysis=analysis,sources=sources,snapshots=snapshots,groups=groups,watch_series=watch_series,strategy_analysis=strategy_analysis,strategy_chart=strategy_chart)
 
 
 def opinions(handed):
@@ -217,9 +217,9 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
     head=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源與規則摘要'];lines=[]
     llm_result=None;route_attempts=[];prompt=question=None;started=monotonic();ask=(llm_flags(db)['enabled'] or local_only or route) and not force_rules
     if ask:
-        prompt=at_start(db,'report',payload);think=thinking(route,BY_ID['report']);question=about_summary(items,user_id,handed,prompt,layered);items=question.evidence['items']
+        prompt=at_start(db,'report',payload);think=thinking(route,BY_ID['report']);question=about_summary(found,user_id,handed,prompt,layered);items=question.evidence['items']
         try:
-            llm_result,route_attempts=analyze_routed('A6',question.evidence,route=route,provider_id=provider_id,local_only=local_only,output_model=question.output,system_prompt=question.prompt,until=payload.get('finish_by'),think=think,tokens=tokens(think),said=True)
+            llm_result,route_attempts=analyze_routed('A6',question.evidence,route=route,provider_id=provider_id,local_only=local_only,output_model=question.output,system_prompt=question.prompt,until=payload.get('finish_by'),think=think,tokens=tokens(think),said=True);llm_result=question.whole(llm_result)
             used_local=route_attempts[-1]['location']=='local' if route_attempts else local_only
             head[2]='模式：'+('地端模型研判' if used_local else '雲端模型研判')
             if layered:lines=conclusion(llm_result,question.objections)

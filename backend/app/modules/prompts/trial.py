@@ -60,8 +60,8 @@ def report(db,flow,sample,user_id,ask):
     from ...workflows import gather
     from ..compose import layout as L
     from ..compose.questions import about_summary
-    items=gather(db,now(),user_id).items;handed=latest_results(db,flow,user_id);layered=bool(flow and L.in_use(db,flow))
-    ask_=lambda prompt:about_summary(items,user_id,handed,prompt,layered);one=ask_(chosen(db,'report',flow));return Case(one.evidence,one.output,as_text,dress=lambda p:ask_(p).prompt)
+    found=gather(db,now(),user_id);handed=latest_results(db,flow,user_id);layered=bool(flow and L.in_use(db,flow))
+    ask_=lambda prompt:about_summary(found,user_id,handed,prompt,layered);one=ask_(chosen(db,'report',flow));return Case(one.evidence,one.output,lambda out:as_text(one.whole(out)),dress=lambda p:ask_(p).prompt)
 
 
 def role(db,flow,sample,user_id,ask,pid):
@@ -72,7 +72,7 @@ def role(db,flow,sample,user_id,ask,pid):
     for fid in ([flow] if flow else [f.id for f,_ in R.used_in(db,rid)]):
         shape=R.layout_with(db,fid,rid);above=[x['id'] for x in T.before([{'id':s.id,'name':s.name,'kind':s.kind,'layer':n} for s,n in L.steps(db,shape)],rid)];found=T._earlier(db,fid,above,user_id);handed=Handed([found[x] for x in above if x in found])
         if handed.results:break
-    one=Q.about_role(db,now(),user_id,Q.snapshot(row,name,shape),handed,chosen(db,pid,flow));return Case(one.evidence,one.output,as_text)
+    one=Q.about_role(db,now(),user_id,Q.snapshot(row,name,shape),handed,chosen(db,pid,flow));return Case(one.evidence,one.output,lambda out:as_text(one.whole(out)))
 
 
 def strategy(db,flow,sample,user_id,ask):

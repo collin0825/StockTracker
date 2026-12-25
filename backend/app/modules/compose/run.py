@@ -28,6 +28,6 @@ def run(db,job):
     except ValueError as exc:
         attempts=getattr(exc,'attempts',None) or getattr(exc,'done',None) or []
         return lost('failed',getattr(exc,'why',None) or str(exc),attempts=attempts,user_id=question.user_id if question else owner and owner.id,prompt=prompt.ref if prompt else None,**used_model(db,aid,attempts))
-    result=question.result(out)
+    result=question.result(question.whole(out))
     keep(db,p,'ok',result,seconds=monotonic()-started,**used_model(db,aid,attempts),prompt=prompt.ref,job_id=job.id,user_id=question.user_id,evidence=question.behind(result),attempts=attempts)
     return {'status':'ok','stance':result['stance']}
