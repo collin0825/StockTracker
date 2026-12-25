@@ -8,7 +8,7 @@ from .config import settings
 from .telegram import recipients
 from .core.auth import system_owner
 from .core.catchup import Clock,TZ,at,daily,days,note
-from .connectors import api_key,config_adapter
+from .connectors import HISTORY,api_key,config_adapter
 from .db import transaction,now
 from .models import Source,Report,Agent,Schedule,PaperAccount,AppSetting,Job
 from .workflows import enqueue,is_trading_day,owned_by
@@ -49,7 +49,7 @@ def dispatch(db,schedule,stamp,manual=False,due=None,before=()):
             source=db.get(Source,sid)
             if not source or not source.enabled:continue
             if source.key_ref and not api_key(source.key_ref):continue
-            if config_adapter(source) in ('twse_history','tpex_history','twse_bulk_history','tpex_bulk_history'):continue
+            if config_adapter(source) in HISTORY:continue
             aid='A1' if source.group=='TW' else 'A2' if source.group=='US' or source.id=='fred' else 'A3'
             agent=db.get(Agent,aid)
             if not agent or not agent.enabled:continue

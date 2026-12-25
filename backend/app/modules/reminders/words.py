@@ -301,6 +301,7 @@ def read(text,now):
     r.time,r.either=_clock(rest);late=(r.time or DEFAULT_TIME)<=f'{now:%H:%M}'
     if two:_two(r,rest,now,day,odd and (1 if odd[1] else 2),late)
     found=_dates(rest,now) if not r.due and not two else []
+    if r.repeat=='monthly':found=_one(found)
     if len(found)>1:r.problem=r.problem or ONE_DATE
     elif found:
         r.due,r.anchor,loose,_=found[0]
@@ -317,8 +318,8 @@ def read(text,now):
     if not r.due:r.missing.insert(0,'month' if two and r.anchor else 'date')
     if r.either and 'time' not in r.missing:r.missing.append('time')
     rest.every(_TRIGGER);rest.every(_FILLER)
-    if two:rest.take(r'(?:下|第)\s*一?\s*[次期]\s*(?:是|在)?')
-    if r.repeat!='none':rest.every(r'(?:^|(?<=\s))(?:從|自|開始|起)(?=[\s,，、]|$)')
+    if r.repeat!='none':
+        rest.take(r'(?:下|第)\s*一?\s*[次期]\s*(?:是|在)?');rest.every(r'(?:^|(?<=\s))(?:從|自|開始|起)(?=[\s,，、]|$)')
     money=_amounts(rest.text);left=quick_entry.clean(rest.text)
     if len(money)==1:left=left.replace(money[0][0],' ',1);r.amount,r.currency=money[0][1:3]
     name=_name(left);r.card=bool(_CARD.search(name));r.name=pay_for(name)[:100]
@@ -328,9 +329,16 @@ def read(text,now):
     return r
 
 
+def _one(found):
+    """每兩個月15號 … 下次2/15: the day of the month and the next date are one date when they fit together."""
+    bare=[x for x in found if x[3]==0];named=[x for x in found if x[3]!=0]
+    if len(bare)==len(named)==1 and (d:=named[0][0]) and bare[0][1] and on_day(d.year,d.month,bare[0][1])==d:return [(d,bare[0][1],False,named[0][3])]
+    return found
+
+
 def _two(r,rest,now,day,month,late):
     """Every two months: which day, and whether of the odd or the even months. The second is asked for, never guessed."""
-    today=now.date();found=_dates(rest,now);r.anchor=day
+    today=now.date();found=_one(_dates(rest,now));r.anchor=day
     if day and len(found)==1 and found[0][0]==on_day(found[0][0].year,found[0][0].month,day):r.due=found[0][0];found=[]   # 每兩個月的月底，下次 1/31
     if len(found)>1 or found and day:r.problem=r.problem or ONE_DATE;return
     if found:

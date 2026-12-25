@@ -23,6 +23,9 @@ function audit(){
     if(!box.width||box.right<=0||box.left>=innerWidth)continue
     const style=getComputedStyle(e),size=parseFloat(style.fontSize),layers=[];let seen=1,behind=[255,255,255,1]
     for(let p=e;p;p=p===dialog?null:p.parentElement){const s=getComputedStyle(p),c=numbers(s.backgroundColor);seen*=Number(s.opacity);if(c[3]>0)layers.push(c);if(c[3]===1)break}
+    // Writing inside a shape of a drawing is read against that shape.
+    const shape=[...e.closest('svg')?.querySelectorAll('circle,rect')||[]].findLast(x=>{const b=x.getBoundingClientRect();return getComputedStyle(x).fill!=='none'&&b.left<=box.left&&b.right>=box.right&&b.top<=box.top&&b.bottom>=box.bottom})
+    if(shape){const s=getComputedStyle(shape),c=numbers(s.fill);c[3]*=Number(s.fillOpacity)*Number(s.opacity);layers.unshift(c)}
     for(const layer of layers.reverse())behind=over(layer,behind)
     const ink=numbers(e.closest('svg')?style.fill:style.color);ink[3]*=seen
     const [hi,lo]=[light(over(ink,behind)),light(behind)].sort((a,b)=>b-a),ratio=(hi+.05)/(lo+.05),large=size>=24||size>=18.66&&Number(style.fontWeight)>=600

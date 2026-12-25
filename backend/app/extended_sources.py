@@ -5,13 +5,16 @@ from . import connectors
 from .data import parse_date,number,save_bar,upsert_instrument
 from .models import Instrument,Fact
 
-EXTENDED={'twse_bulk_history','tpex_bulk_history','twse_latest','tpex_latest','twse_institutional','twse_institutional_summary','tpex_institutional_summary','tpex_history','taiex','taiex_latest','taiex_stats','twse_profile','tpex_profile'}
+EXTENDED={'twse_institutional_history','tpex_institutional_history','twse_bulk_history','tpex_bulk_history','twse_latest','tpex_latest','twse_institutional','twse_institutional_summary','tpex_institutional_summary','tpex_history','taiex','taiex_latest','taiex_stats','twse_profile','tpex_profile'}
 
 
 def sync_extended(db,source,payload):
     adapter=source.config.get('adapter')
     count=0
-    if adapter in ('twse_bulk_history','tpex_bulk_history','twse_latest','tpex_latest'):
+    if adapter in ('twse_institutional_history','tpex_institutional_history'):
+        from .modules.flows.sources import sync_day
+        count=sync_day(db,source,payload)
+    elif adapter in ('twse_bulk_history','tpex_bulk_history','twse_latest','tpex_latest'):
         latest=adapter.endswith('_latest');tw=adapter.startswith('twse');market='TWSE' if tw else 'TPEX'
         day=parse_date(payload['date']) if not latest else None
         params={'response':'json','type':'ALLBUT0999' if tw else 'EW'}
@@ -38,7 +41,7 @@ def sync_extended(db,source,payload):
     elif adapter=='twse_institutional':
         data=connectors.fetch(source,{'response':'json','selectType':'ALLBUT0999'}).json()
         if data.get('stat')!='OK' or not data.get('fields'):raise ValueError('上市三大法人來源未回傳完整資料')
-        day=parse_date(data['date'])
+        day=parse_date(data['date']);connectors.keep_flows(db,'TWSE',[dict(zip(data['fields'],x))|{'date':data['date']} for x in data.get('data',[])],source.id)
         for values in data.get('data',[]):
             row=dict(zip(data['fields'],values));code=str(row.get('證券代號','')).strip()
             if not supported_code(code):continue

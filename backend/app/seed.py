@@ -17,6 +17,8 @@ SOURCES=[
  ('twse_latest','上市全市場・最新收盤與成交額','TW','https://www.twse.com.tw/exchangeReport/MI_INDEX','api','','https://www.twse.com.tw/zh/trading/historical/mi-index.html',True),
  ('tpex_latest','上櫃全市場・最新收盤與成交額','TW','https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes','api','','https://www.tpex.org.tw/openapi/',True),
  ('twse_institutional','上市・三大法人個股籌碼','TW','https://www.twse.com.tw/fund/T86','api','','https://www.twse.com.tw/zh/trading/foreign/t86.html',True),
+ ('twse_institutional_history','上市・三大法人個股籌碼・歷史補抓','TW','https://www.twse.com.tw/fund/T86','api','','https://www.twse.com.tw/zh/trading/foreign/t86.html',True),
+ ('tpex_institutional_history','上櫃・三大法人個股籌碼・歷史補抓','TW','https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade','api','','https://www.tpex.org.tw/zh-tw/mainboard/trading/major-institutional/detail/day.html',True),
  ('twse_institutional_summary','上市・三大法人買賣金額','TW','https://www.twse.com.tw/fund/BFI82U','api','','https://www.twse.com.tw/zh/trading/foreign/bfi82u.html',True),
  ('tpex_institutional_summary','上櫃・三大法人買賣金額','TW','https://www.tpex.org.tw/openapi/v1/tpex_3insti_summary','api','','https://www.tpex.org.tw/openapi/',True),
  ('taiex','台股加權指數・日線','TW','https://openapi.twse.com.tw/v1/indicesReport/MI_5MINS_HIST','api','','https://data.gov.tw/license',True),
@@ -67,7 +69,7 @@ def seed(db):
     for sid,name,group,url,access,key,license_url,enabled in SOURCES:
         config={'adapter':'rss' if access=='rss' else 'html' if access=='html' else sid}
         if sid=='twse_history':config={'adapter':'twse_history','months':18,'hourly_limit':80,'codes':[]}
-        if sid in ('tpex_history','twse_bulk_history','tpex_bulk_history'):config={'adapter':sid,'hourly_limit':80}
+        if sid in ('tpex_history','twse_bulk_history','tpex_bulk_history','twse_institutional_history','tpex_institutional_history'):config={'adapter':sid,'hourly_limit':80}
         if sid in ('twse_income','twse_balance','tpex_income','tpex_balance','tpex_institutional'):
             config={'adapter':'json_facts','market':'TWSE' if sid.startswith('twse') else 'TPEX','dataset':'income_statement' if sid.endswith('income') else 'balance_sheet' if sid.endswith('balance') else 'institutional_flows','mapping':{'code':'公司代號' if sid.startswith('twse') else 'SecuritiesCompanyCode'}}
         if not db.get(Source,sid):db.add(Source(id=sid,name=name,group=group,url=url,access=access,key_ref=key,license_url=license_url,enabled=enabled,config=config))

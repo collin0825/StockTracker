@@ -58,4 +58,6 @@ def plan_history(db,include_market=True):
                     if job.status in ('failed','cancelled','expired') and job.updated_at.date()<today:job.status='pending';job.attempts=0;job.scheduled_at=now()
                     jobs.append(job.id)
                 day+=timedelta(days=1)
-    return {'watchlist':plans,'market_jobs':len(jobs),'policy':policy,'message':'自選股三年與其餘市場十八個月已納入背景補抓；來源額度用盡會自動延後，已入庫歷史不刪除。'}
+    from .modules.flows.service import plan as plan_flows
+    flows=plan_flows(db) if include_market else []
+    return {'watchlist':plans,'market_jobs':len(jobs),'flow_jobs':len(flows),'policy':policy,'message':'自選股三年與其餘市場十八個月已納入背景補抓；來源額度用盡會自動延後，已入庫歷史不刪除。'}

@@ -4,11 +4,10 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from .models import Agent,Source,WorkflowEvent
 from .workflows import enqueue
-from .connectors import config_adapter,api_key
+from .connectors import config_adapter,api_key,HISTORY
 from .telegram import recipients
 from .core.auth import system_owner
 
-HISTORY={'twse_history','tpex_history','twse_bulk_history','tpex_bulk_history'}
 
 
 def dispatch_event(db,schedule,stamp,manual=False,deliver=False,due=None,quiet=False):

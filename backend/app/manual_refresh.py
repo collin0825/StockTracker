@@ -1,6 +1,6 @@
 from sqlalchemy import select
 from .models import Source,Job
-from .connectors import api_key
+from .connectors import HISTORY,api_key
 from .data import public,json_value
 
 
@@ -25,7 +25,7 @@ def start_refresh(db):
     jobs=[]
     for source in db.scalars(select(Source).where(Source.enabled.is_(True))):
         if source.key_ref and not api_key(source.key_ref):continue
-        if source.config.get('adapter') in ('twse_bulk_history','tpex_bulk_history','twse_history','tpex_history'):continue
+        if source.config.get('adapter') in HISTORY:continue
         jobs.append(enqueue(db,'source_sync',{'source_id':source.id},priority=15))
     digest=enqueue(db,'event_digest',{'dependencies':[x.id for x in jobs]},priority=20)
     report=enqueue(db,'report',{'manual_run':True,'collection_jobs':[x.id for x in jobs],'digest_job':digest.id,'dependencies':[x.id for x in jobs]+[digest.id],'send_after':False},priority=25)

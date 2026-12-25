@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react'
 import {ManualRefresh} from './manual-refresh'
+import {StockFlows} from './flows-page'
 import {ArrowUpRight,ArrowRight,Star,Plus,Play,Download,RefreshCw,ShieldCheck,Radio,FileText,Clock,CheckCircle2,Database,FlaskConical} from 'lucide-react'
 import {api,post,patch,waitJob,fmt,pct,dateTime} from './api'
 import {Button,Move,AVERAGES,Can,Field,Check,Badge,Empty,ErrorBox,Notice,Panel,Stat,ExternalLink,Modal,DataTable,Chart,useLoad} from './components'
@@ -71,6 +72,7 @@ export function Research(props){
    {loading?<div className="empty">正在載入{unit} K…</div>:<Chart bars={data?.bars||[]} indicators={data?.indicators} averages={averages} height={390}/>}
    <div className="research-data-note">{coverage?`${coverage.display_bars} 根${unit} K · 日線永久保存 · 週期切換不另存行情副本`:'請補抓歷史資料。'}<br/>原始價格未還原權息；ETF 分割、除權息可能造成跳空，週／月／年 K 目前週期可能尚未完成。{timeframe==='day'&&coverage&&coverage.daily_bars<240&&<><br/>年線 MA240 需要至少 240 根日線，目前 {coverage.daily_bars} 根；可使用歷史補抓按鈕。</>}</div>
   </Panel><OrderBook iid={props.selected}/></div>
+  <StockFlows iid={props.selected} refresh={props.refresh}/>
   <div className="two-columns"><Panel title="來源與研究證據"><DataTable rows={data?.evidence||[]} columns={[{label:'項目',key:'label'},{label:'數值',render:x=>x.label==='單日變動'?<Move value={x.value}/>:fmt(x.value,2)},{label:'資料日期',key:'date'},{label:'來源',key:'source'}]}/>{data?.facts?.filter(x=>x.dataset!=='history_month_coverage').slice(0,5).map(x=><details className="fact" key={x.id}><summary>{x.dataset} · {x.source}</summary><pre>{JSON.stringify(x.payload,null,2)}</pre></details>)}</Panel>
    <Panel title="研究筆記" description="記錄成立條件、反向證據與預期持有時間"><Can needs="research:write"><form className="padded" onSubmit={e=>{e.preventDefault();props.act(async()=>{await post('/notes',{instrument_id:props.selected,content:note});setNote('')},'研究筆記已保存').catch(()=>{})}}><textarea required rows={4} value={note} onChange={e=>setNote(e.target.value)} placeholder="這個投資想法的依據是什麼？什麼情況下會失效？"/><Button disabled={!props.selected} type="submit" secondary>儲存筆記</Button></form></Can><div className="notes">{notes?.map(x=><article key={x.id}><small>{dateTime(x.created_at)}</small><p>{x.content}</p></article>)}</div></Panel>
   </div>

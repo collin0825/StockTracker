@@ -45,7 +45,9 @@ def api_key(ref):
     return ''
 
 
-ADAPTERS=['finmind_night','twse_bulk_history','tpex_bulk_history','twse_latest','tpex_latest','twse_institutional','twse_institutional_summary','tpex_institutional_summary','tpex_history','taiex','taiex_latest','taiex_stats','twse_profile','tpex_profile','twse','tpex','twse_history','twse_calendar','twse_revenue','tpex_revenue','twse_announcements','tpex_announcements','finmind','alpha_vantage','fred','sec','gdelt','rss','html','json_bars','json_events','json_facts']
+# Filled day by day or month by month from the history plan; an ordinary update of all sources leaves them out.
+HISTORY=('twse_history','tpex_history','twse_bulk_history','tpex_bulk_history','twse_institutional_history','tpex_institutional_history')
+ADAPTERS=['finmind_night','twse_institutional_history','tpex_institutional_history','twse_bulk_history','tpex_bulk_history','twse_latest','tpex_latest','twse_institutional','twse_institutional_summary','tpex_institutional_summary','tpex_history','taiex','taiex_latest','taiex_stats','twse_profile','tpex_profile','twse','tpex','twse_history','twse_calendar','twse_revenue','tpex_revenue','twse_announcements','tpex_announcements','finmind','alpha_vantage','fred','sec','gdelt','rss','html','json_bars','json_events','json_facts']
 
 
 def validate_source_url(url,resolve=False,extra=None,setting='DATA_EXTRA_HOSTS',what='資料來源'):
@@ -137,6 +139,14 @@ def fetch(source,params=None):
 
 def save_fact(db,source_id,dataset,payload,iid=None):
     return int(db.execute(insert(Fact).values(instrument_id=iid,dataset=dataset,source=source_id,digest=digest([source_id,dataset,iid,payload]),payload=payload).on_conflict_do_nothing().returning(Fact.id)).scalar_one_or_none() is not None)
+
+
+def keep_flows(db,market,rows,source_id):
+    """The same day also goes where 籌碼流向 reads. What is wrong with it must not stop the update of the reports."""
+    from .modules.flows.sources import keep_daily
+    try:
+        with db.begin_nested():return keep_daily(db,market,rows,source_id)
+    except ValueError as exc:logging.getLogger(__name__).warning('Institutional day not kept: %s',exc);return 0
 
 
 def save_event(db,source,title,summary,url,published=None,tags=None):
@@ -289,6 +299,7 @@ def sync_source(db,source_id,payload=None):
         if isinstance(rows,dict):rows=[rows]
         if not isinstance(rows,list):raise ValueError('root_path 未指向 JSON 陣列或物件')
         mapping=config.get('mapping',{})
+        if config.get('dataset')=='institutional_flows':keep_flows(db,config.get('market'),rows[:20000],source_id)
         for raw in rows[:20000]:
             row={name:extract_path(raw,path) for name,path in mapping.items()}
             market=config.get('market','CUSTOM')

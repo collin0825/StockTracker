@@ -22,7 +22,7 @@ from .data import public,json_value,research,screener,latest_bars
 from .workflows import enqueue,quality,process_paper,create_outbox,owned_by,report_owner
 from .seed import seed,seed_demo
 from .llm import validate_endpoint,build_request,effective_endpoint
-from .connectors import validate_source_url,ADAPTERS,config_adapter,api_key,save_fact
+from .connectors import validate_source_url,ADAPTERS,config_adapter,api_key,save_fact,HISTORY
 from .scheduler import dispatch
 from .market import ingest_quote,quote_state
 from .storage import storage_state
@@ -58,6 +58,7 @@ from .telegram_api import router as telegram_router
 from .modules.external_mcp.router import router as external_mcp_router
 from .modules.ledger.router import router as ledger_router,webhooks as webhook_router
 from .modules.reminders.router import router as reminder_router
+from .modules.flows.router import router as flows_router
 from .modules.wealth.router import router as wealth_router,market_router as rag_router
 from .core.metrics import MetricsMiddleware,metrics_response,register_database_collector
 app.include_router(auth_router)
@@ -66,7 +67,7 @@ app.include_router(spaces_router)
 app.include_router(strategy_router)
 app.include_router(telegram_router)
 app.include_router(external_mcp_router)
-for module_router in (ledger_router,reminder_router,webhook_router,wealth_router,rag_router):app.include_router(module_router)
+for module_router in (ledger_router,reminder_router,flows_router,webhook_router,wealth_router,rag_router):app.include_router(module_router)
 register_database_collector()
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(CORSMiddleware,allow_origins=settings().cors_origins.split(','),allow_credentials=False,allow_methods=['GET','POST','PATCH','PUT','DELETE'],allow_headers=['Authorization','Content-Type','Idempotency-Key','X-Requested-With'])
@@ -114,7 +115,7 @@ def sources_free(db=Depends(get_db)):
     jobs=[]
     for source in db.scalars(select(Source).where(Source.enabled.is_(True))):
         if source.key_ref and not api_key(source.key_ref):continue
-        if config_adapter(source) in ('twse_history','tpex_history','twse_bulk_history','tpex_bulk_history'):continue
+        if config_adapter(source) in HISTORY:continue
         job=enqueue(db,'source_sync',{'source_id':source.id})
         jobs.append({'id':job.id,'source_id':source.id})
     db.commit()
@@ -535,7 +536,7 @@ def source_patch(sid:str,data:SourcePatch,db=Depends(get_db)):
 def source_sync(sid:str,db=Depends(get_db)):
     source=db.get(Source,sid)
     if not source:raise HTTPException(404,'找不到來源')
-    job=enqueue(db,'history_plan',{}) if config_adapter(source) in ('twse_history','tpex_history','twse_bulk_history','tpex_bulk_history') else enqueue(db,'source_sync',{'source_id':sid})
+    job=enqueue(db,'history_plan',{}) if config_adapter(source) in HISTORY else enqueue(db,'source_sync',{'source_id':sid})
     db.commit()
     return public(job)
 

@@ -86,8 +86,8 @@ _RULES=[
     (W,r'wealth/(snapshots|holdings(/[^/]+)?)',('wealth:write',),'manage'),
     # ---- research
     (W,r'market/rag/ask',('ai:use','research:read')),
-    (R,r'market/(rag/(search|stats)|quotes/[^/]+|industries)',('research:read',)),
-    (R,r'dashboard|instruments(/[^/]+/research)?|screeners|preopen-context|monitor|notes|reports(/[^/]+/chart\.png)?',('research:read',)),
+    (R,r'market/(rag/(search|stats)|quotes/[^/]+|industries|flows)',('research:read',)),
+    (R,r'dashboard|instruments(/[^/]+/(research|flows))?|screeners|preopen-context|monitor|notes|reports(/[^/]+/chart\.png)?',('research:read',)),
     (R,r'(strategies|strategy-drafts|strategy-scorecard|strategy-signals|screening-runs|backtests|paper/accounts)(/.*)?',('research:read',)),
     (W,r'strategy-drafts',('ai:use','research:write')),
     (W,r'reports/[^/]+/send',('research:write',)),

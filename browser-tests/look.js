@@ -3,7 +3,7 @@
 // Started by scripts/test-ui.sh.
 import {SHOTS,check,finish,person,problems,show} from './person.js'
 
-const PAGES='wealth,ledger,reminders,review,imports,advisor,ledger-settings,family,overview,research,strategies,screener,scorecard,backtests,paper,monitor,reports,agents,sources,schedules,models,mcp,telegram-bots,storage,users,account,telegram'.split(',')
+const PAGES='wealth,ledger,reminders,review,imports,advisor,ledger-settings,family,overview,research,flows,strategies,screener,scorecard,backtests,paper,monitor,reports,agents,sources,schedules,models,mcp,telegram-bots,storage,users,account,telegram'.split(',')
 
 const now=who=>who.page.evaluate(()=>({theme:document.documentElement.dataset.theme,back:getComputedStyle(document.body).backgroundColor,bars:[...document.querySelectorAll('meta[name=theme-color]')].map(x=>x.content).join()}))
 
@@ -27,7 +27,20 @@ try{
   for(const [amount,merchant,direction] of [[120,'早餐店','expense'],[980,'超市','expense'],[3000,'禮金','income']])await first.api('/ledger/transactions','POST',{amount:String(amount),merchant,direction,account_id:wallet,occurred_at:new Date().toISOString()})
   await first.api('/ledger/accounts','POST',{name:'信用卡',kind:'credit_card',statement_day:20,due_day:15,remind_due:true})
   for(const [name,days,repeat] of [['房租',0,'monthly'],['一個很長的名稱，用來確認手機上的提醒不會超出畫面',3,'none'],['牌照稅',40,'yearly']])await first.api('/reminders','POST',{name,amount:'15000',due_on:new Date(Date.now()+8*36e5+days*864e5).toISOString().slice(0,10),repeat})
-  const [phone]=await Promise.all([tour('phone look',360),tour('desktop look',1280)])
+  const [phone,desk]=await Promise.all([tour('phone look',360),tour('desktop look',1280)])
+
+  // ---------- 籌碼流向: the drawing, the list and the page of a stock say the same (market.py) ----------
+  for(const who of [phone,desk]){
+    await who.reload();await who.open('flows');await who.page.waitForSelector('.flow-chart circle')
+    const facts=await who.api('/market/flows?who=foreign'),group=facts.groups[2],top=group.top[0],shown=()=>who.text('.flow-group')
+    await who.press('外資','.page-tabs');check(await who.until(async()=>(await who.text()).includes('產業買賣超｜外資')&&(await who.page.$$('.flow-chart circle')).length===8),`${who.name}: one bubble for each industry`)
+    const spot=await who.page.evaluate(()=>{const c=[...document.querySelectorAll('.flow-chart circle.sold')].sort((a,b)=>b.getAttribute('r')-a.getAttribute('r'))[0];c.scrollIntoView({block:'center'});const r=c.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})
+    if(who===phone)await who.page.touchscreen.tap(...spot);else await who.page.mouse.click(...spot)
+    check(await who.until(async()=>/近 20 日\s+−/.test(await shown())),`${who.name}: a hollow bubble opens an industry that was sold`)
+    await who.press(group.name,'.flow-industries');check(await who.until(async()=>(await shown()).startsWith(group.name)&&(await who.page.$$('.flow-chart circle.chosen')).length===1),`${who.name}: the list chooses the bubble as well`)
+    await who.page.evaluate(code=>[...document.querySelectorAll('.flow-group button')].find(x=>x.innerText.includes(code)).click(),top.code);await who.page.waitForSelector('.flow-people')
+    const mine=(await who.api(`/instruments/${top.id}/flows`)).summary.foreign.sum5;check(mine===top.shares5&&(await who.text('.flow-people')).includes(Math.round(Math.abs(mine)/1000).toLocaleString('en-US')),`${who.name}: the stock shows the same five days`)
+  }
 
   // ---------- the choice ----------
   const me=await person('choice',1280);await me.page.emulateMediaFeatures([{name:'prefers-color-scheme',value:'dark'}])

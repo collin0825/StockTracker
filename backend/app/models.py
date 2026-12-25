@@ -415,4 +415,5 @@ from .modules.ledger import models as _ledger_models  # noqa: E402,F401
 from .modules.reminders import models as _reminder_models  # noqa: E402,F401
 from .modules.wealth import models as _wealth_models  # noqa: E402,F401
 from .modules.market import models as _market_models  # noqa: E402,F401
+from .modules.flows import models as _flow_models  # noqa: E402,F401
 from .core import models as _core_models  # noqa: E402,F401

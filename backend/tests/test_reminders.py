@@ -70,6 +70,9 @@ def said(text,now=NOW):
     ('11/5 繳水費，兩個月一次，記得提醒我',('水費',None,'2027-01-05','bimonthly',None,None)),   # that one is over: the next of the same rhythm
     ('提醒我兩個月換一次濾心，下次 4/10',('換濾心',None,'2027-04-10','bimonthly',None,None)),
     ('國泰帳單月底提醒我繳',('國泰帳單',None,'2026-12-31','none',None,None)),   # not 單月
+    ('每兩個月15號記得繳電費 下次2/15',('電費',None,'2027-02-15','bimonthly',None,None)),   # one date, said in two parts
+    ('隔月 30 號提醒我繳電費，下次 2/28',('電費',None,'2027-02-28','bimonthly',None,None)),
+    ('每個月15號提醒我繳電費，下次2/15',('電費',None,'2027-02-15','monthly',None,None)),
     ('兩個月後提醒我回診',('回診',None,'2027-02-25','none',None,None)),
     ('3點提醒我開會',('開會',None,'2026-12-25','none','15:00',None)),   # three in the morning is over today
     ('/remind 1/5 繳卡費 12846',('卡費','12846','2027-01-05','none',None,None)),
@@ -98,6 +101,7 @@ def test_every_two_months():
         r=words.read(line,NOW);assert (r.name,r.due,r.anchor,r.repeat,r.missing,r.problem)==('水費',None,anchor,'bimonthly',['month'],''),line   # of which month is asked
     for line in ['每兩個月提醒我繳水費','兩個月一次提醒我繳水費','隔月提醒我繳水費','每二個月週五提醒我繳水費','單月 2/5 提醒我繳水費','每兩個月 2/30 提醒我繳水費']:r=words.read(line,NOW);assert (r.name,r.due,r.repeat,r.missing)==('水費',None,'bimonthly',['date']),line
     assert all('每兩個月或每年' in words.read(line,NOW).problem for line in ['每三個月提醒我繳水費','每隔兩個月提醒我繳水費','每季提醒我繳水費']) and not words.read('提醒我續訂雙月刊 1/5',NOW).problem
+    assert words.read('隔月 30 號提醒我繳電費，下次 2/28',NOW).anchor==30 and all('一個日期' in words.read(line,NOW).problem for line in ['每兩個月15號記得繳電費 下次2/16','每兩個月 1/5 繳水費，2/5 繳電費，記得提醒我','每個月15號提醒我繳電費，下次2/16'])
     answer=lambda text,anchor=5,at=NOW:(found:=words.answer_month(text,at,anchor)) and str(found[0])
     assert [answer(t) for t in ('1月','二月','3','下個月','下下個月','單月','雙月','2/8','11 月')]==['2027-01-05','2027-02-05','2027-03-05','2027-01-05','2027-02-05','2027-01-05','2027-02-05','2027-02-08','2027-01-05'] and answer('2月',31)=='2027-02-28'
     assert [answer(t) for t in ('午餐 120','13月','提醒我 1/5 繳電費','8 號','好')]==[None]*5

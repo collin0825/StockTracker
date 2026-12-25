@@ -1,9 +1,10 @@
 import React,{useEffect,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {LayoutDashboard,ChartCandlestick,Filter,FlaskConical,Wallet,Bot,Database,CalendarClock,FileText,Radio,Settings,Menu,X,ArrowUpRight,RefreshCw,ShieldCheck,Send,PiggyBank,Receipt,ListChecks,FileSpreadsheet,Sparkles,SlidersHorizontal,UserCog,Users as UsersIcon,Plug,Plus,HousePlus,BellRing} from 'lucide-react'
+import {LayoutDashboard,ChartCandlestick,ChartScatter,Filter,FlaskConical,Wallet,Bot,Database,CalendarClock,FileText,Radio,Settings,Menu,X,ArrowUpRight,RefreshCw,ShieldCheck,Send,PiggyBank,Receipt,ListChecks,FileSpreadsheet,Sparkles,SlidersHorizontal,UserCog,Users as UsersIcon,Plug,Plus,HousePlus,BellRing} from 'lucide-react'
 import {api,post,workOn} from './api'
 import {Button,Notice,Rights,Space,useLoad} from './components'
 import {Overview,Research,Backtests,Paper,Monitor} from './research-pages'
+import {Flows} from './flows-page'
 import {Strategies,StrategyScreener,StrategyScorecard} from './strategy-pages'
 import {Sources,Models} from './settings-pages'
 import {Telegram} from './telegram-page'
@@ -23,13 +24,13 @@ import {Family,JoinDialog,SpaceBar,takeInvitation} from './family-page'
 import {takeSignup} from './signup-pages'
 import './styles.css'
 
-const pages=[['wealth','總資產總覽',PiggyBank],['ledger','記帳總覽',Receipt],['reminders','提醒',BellRing],['review','待審核',ListChecks],['imports','帳單對帳',FileSpreadsheet],['advisor','AI 財務顧問',Sparkles],['ledger-settings','記帳設定',SlidersHorizontal],['family','家庭共享',HousePlus],['overview','研究總覽',LayoutDashboard],['research','個股研究',ChartCandlestick],['strategies','策略管理',FlaskConical],['screener','條件選股',Filter],['scorecard','策略成績單',ChartCandlestick],['backtests','策略回測',FlaskConical],['paper','模擬帳戶',Wallet],['monitor','條件監控',Radio],['reports','研究報告',FileText],['agents','Agent 與事件',Bot],['sources','資料來源與網站',Database],['schedules','排程管理',CalendarClock],['models','模型與成本',Settings],['mcp','外部 MCP',Plug],['telegram-bots','Telegram 機器人',Send],['storage','資料庫與保存',Database],['users','使用者管理',UsersIcon],['account','帳號與登入',UserCog],['telegram','我的 Telegram',Send]]
+const pages=[['wealth','總資產總覽',PiggyBank],['ledger','記帳總覽',Receipt],['reminders','提醒',BellRing],['review','待審核',ListChecks],['imports','帳單對帳',FileSpreadsheet],['advisor','AI 財務顧問',Sparkles],['ledger-settings','記帳設定',SlidersHorizontal],['family','家庭共享',HousePlus],['overview','研究總覽',LayoutDashboard],['research','個股研究',ChartCandlestick],['flows','籌碼流向',ChartScatter],['strategies','策略管理',FlaskConical],['screener','條件選股',Filter],['scorecard','策略成績單',ChartCandlestick],['backtests','策略回測',FlaskConical],['paper','模擬帳戶',Wallet],['monitor','條件監控',Radio],['reports','研究報告',FileText],['agents','Agent 與事件',Bot],['sources','資料來源與網站',Database],['schedules','排程管理',CalendarClock],['models','模型與成本',Settings],['mcp','外部 MCP',Plug],['telegram-bots','Telegram 機器人',Send],['storage','資料庫與保存',Database],['users','使用者管理',UsersIcon],['account','帳號與登入',UserCog],['telegram','我的 Telegram',Send]]
 const sections={wealth:'財務總覽',overview:'研究工作台',agents:'系統管理',account:'我的帳號'}
 const sectionOf={};let section='';for(const [id] of pages)sectionOf[id]=section=sections[id]||section
 // Shared system pages. The API refuses members on these (backend app/core/policy.py); hiding them is only tidiness.
 const ADMIN_PAGES=['agents','sources','schedules','models','mcp','telegram-bots','storage','users']
 // What a page needs to be useful, and what it needs to change anything.
-const NEEDS={wealth:'wealth:read',ledger:'ledger:read',reminders:'ledger:read',review:'edit_own',imports:'manage',advisor:'ai:use','ledger-settings':'ledger:read',family:'ledger:read',...Object.fromEntries(['overview','research','strategies','screener','scorecard','backtests','paper','monitor','reports'].map(x=>[x,'research:read'])),...Object.fromEntries(ADMIN_PAGES.map(x=>[x,'admin']))}
+const NEEDS={wealth:'wealth:read',ledger:'ledger:read',reminders:'ledger:read',review:'edit_own',imports:'manage',advisor:'ai:use','ledger-settings':'ledger:read',family:'ledger:read',...Object.fromEntries(['overview','research','flows','strategies','screener','scorecard','backtests','paper','monitor','reports'].map(x=>[x,'research:read'])),...Object.fromEntries(ADMIN_PAGES.map(x=>[x,'admin']))}
 // Pages about one ledger: the switcher shows here, and what may be changed also depends on the role in that ledger.
 const LEDGER_PAGES=['wealth','ledger','review','imports','advisor','ledger-settings'],ROLE_RIGHTS=['add','edit_own','edit_any','manage','own']
 const CHANGES={'ledger-settings':'manage',...Object.fromEntries(['research','strategies','screener','backtests','paper','monitor'].map(x=>[x,'research:write']))}
@@ -81,7 +82,7 @@ function Workspace({me,onLogout,reloadMe}){
  const props={refresh,act,busy,instruments:instruments||[],selected,setSelected,system,go,me,spaces:shared,enter,add:()=>setAdding(true)}
  const scope=x=>me.scopes.includes(x),can=x=>ROLE_RIGHTS.includes(x)?scope('ledger:write')&&space.can.includes(x):scope(x)&&(x!=='wealth:write'||space.can.includes('manage')),visible=pages.filter(([id])=>!NEEDS[id]||can(NEEDS[id])),shown=id=>visible.some(x=>x[0]===id)
  const current=shown(page)?page:visible[0][0]
- const Page={wealth:WealthOverview,ledger:Ledger,reminders:Reminders,review:Review,imports:Imports,advisor:Advisor,'ledger-settings':LedgerSettings,family:Family,overview:Overview,research:Research,strategies:Strategies,screener:StrategyScreener,scorecard:StrategyScorecard,backtests:Backtests,paper:Paper,monitor:Monitor,reports:Reports,agents:AgentEvents,sources:Sources,schedules:EventSchedules,models:Models,mcp:ExternalMcp,telegram:Telegram,'telegram-bots':TelegramBots,storage:Storage,account:Account,users:Users}[current]||WealthOverview
+ const Page={wealth:WealthOverview,ledger:Ledger,reminders:Reminders,review:Review,imports:Imports,advisor:Advisor,'ledger-settings':LedgerSettings,family:Family,overview:Overview,research:Research,flows:Flows,strategies:Strategies,screener:StrategyScreener,scorecard:StrategyScorecard,backtests:Backtests,paper:Paper,monitor:Monitor,reports:Reports,agents:AgentEvents,sources:Sources,schedules:EventSchedules,models:Models,mcp:ExternalMcp,telegram:Telegram,'telegram-bots':TelegramBots,storage:Storage,account:Account,users:Users}[current]||WealthOverview
  useEffect(()=>{document.querySelector('.nav-item.active')?.scrollIntoView({block:'nearest'})},[current])
  const tab=(id,label,Icon)=><button key={id} aria-current={current===id?'page':undefined} onClick={()=>go(id)}><Icon size={21}/><span>{label}</span></button>
  const about=LEDGER_PAGES.includes(current),reading=chosen&&!spaces&&!spacesError   // never show one ledger while another was chosen

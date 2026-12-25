@@ -36,6 +36,7 @@ app -d --name $name-worker "$backend" python -m app.worker --queue ledger >/dev/
 "$engine" run -d --name $name-web --network $name --network-alias web "$web" >/dev/null
 printf '%s\n' "$password" | app --rm -i "$backend" python -m app.core.users create-admin helper --password-stdin >/dev/null
 for _ in $(seq 60); do "$engine" exec $name-api python -c "import urllib.request;urllib.request.urlopen('http://web:8080/api/v1/auth/status')" 2>/dev/null && break; sleep 1; done
+app --rm -i "$backend" python - <browser-tests/market.py
 mkdir -p browser-tests/shots; chmod 777 browser-tests/shots
 browser() { "$engine" run --name $name-$1 --network $name -e BASE_URL=http://web:8080 -e INITIAL_ADMIN_PASSWORD="$password" -e SHOTS=/shots -v "$PWD/browser-tests/shots:/shots" localhost/twstock-browser-tests node $1.js >browser-tests/shots/$1.log 2>&1; }
 browser household & one=$!; browser offline & two=$!

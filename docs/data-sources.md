@@ -1,6 +1,6 @@
 # 內建資料來源清單
 
-更新：2026-12-06。以下由 `backend/app/seed.py` 的來源定義整理，共 39 個。預設啟停是全新安裝值；既有資料庫的設定及更新狀態請看前端管理頁。
+更新：2026-12-25。以下由 `backend/app/seed.py` 的來源定義整理，共 41 個。預設啟停是全新安裝值；既有資料庫的設定及更新狀態請看前端管理頁。
 
 已建置 Adapter 不等於來源目前可用、免費帳戶可取用所有資料，或資料已完整回補。需金鑰的來源可在前端加密保存，或以表列環境參照提供。
 
@@ -11,6 +11,8 @@
 | `twse_latest` | 上市全市場・最新收盤與成交額 | [原始來源](https://www.twse.com.tw/exchangeReport/MI_INDEX) | 無 | 是 |
 | `tpex_latest` | 上櫃全市場・最新收盤與成交額 | [原始來源](https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes) | 無 | 是 |
 | `twse_institutional` | 上市・三大法人個股籌碼 | [原始來源](https://www.twse.com.tw/fund/T86) | 無 | 是 |
+| `twse_institutional_history` | 上市・三大法人個股籌碼・歷史補抓（逐日，見 [籌碼流向](institutional-flows.md)） | [原始來源](https://www.twse.com.tw/fund/T86) | 無 | 是 |
+| `tpex_institutional_history` | 上櫃・三大法人個股籌碼・歷史補抓（逐日） | [原始來源](https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade) | 無 | 是 |
 | `twse_institutional_summary` | 上市・三大法人買賣金額 | [原始來源](https://www.twse.com.tw/fund/BFI82U) | 無 | 是 |
 | `tpex_institutional_summary` | 上櫃・三大法人買賣金額 | [原始來源](https://www.tpex.org.tw/openapi/v1/tpex_3insti_summary) | 無 | 是 |
 | `taiex` | 台股加權指數・日線 | [原始來源](https://openapi.twse.com.tw/v1/indicesReport/MI_5MINS_HIST) | 無 | 是 |
