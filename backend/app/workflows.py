@@ -14,12 +14,13 @@ from .connectors import sync_source,client,save_fact,api_key,config_adapter
 from .schemas import BacktestRequest
 from .engine import run_backtest,execution_price,commission
 from .llm import analyze
-from .llm_routing import analyze_routed,RouteFailed
+from .llm_routing import analyze_routed,shareable
 from .runtime import llm_flags
 from .telegram import configuration as telegram_configuration,ready as telegram_ready
 from .core.auth import system_owner
-from .modules.prompts.service import chosen
-from .flow_steps import BY_ID,as_evidence,handed_over,keep
+from .modules.prompts.service import at_start
+from .flow_steps import BY_ID,Handed,handed_over,keep,quality_result,rests_on,screen_result,thinking,tokens
+from .step_output import from_research
 
 
 def enqueue(db,kind,payload=None,queue=None,dedup_key=None,priority=50,deadline=None):
@@ -73,14 +74,15 @@ def owned_by(db,model,user_id):
 def recent_news(db,cutoff):
     """What the model is given to sum up: the latest news known at that time."""
     events=db.scalars(select(Event).where(Event.first_seen_at<=cutoff,(Event.published_at<=cutoff)|Event.published_at.is_(None)).order_by(Event.first_seen_at.desc()).limit(20))
-    return [{'id':x.id,'title':x.title,'summary':x.summary[:300],'source':x.source,'url':x.url} for x in events]
+    from .modules.compose.data import brief
+    return [{'id':x.id,'title':x.title,'summary':brief(x,300),'source':x.source,'url':x.url} for x in events]
 
 
 def findings(db,row):
     """What an earlier step found, as a section of a report."""
     step=BY_ID.get(row.step);lines=['','【'+(step.heading if step and step.heading else row.name)+'】',*([step.intro] if step and step.intro else []),row.output['summary']]
-    quoted=[i for x in row.output['observations'] for i in x['evidence_ids']];titles=dict(db.execute(select(Event.id,Event.title).where(Event.id.in_(quoted))).all()) if quoted else {}
-    for x in row.output['observations']:lines+=['▸ '+x['topic']+'：'+x['summary']]+['  • 依據：'+titles[i] for i in x['evidence_ids'] if i in titles]
+    quoted=[i for x in row.output['findings'] for i in x['evidence_ids']];titles=dict(db.execute(select(Event.id,Event.title).where(Event.id.in_(quoted))).all()) if quoted else {}
+    for x in row.output['findings']:lines+=['▸ '+x['topic']+'：'+x['text']]+['  • 依據：'+titles[i] for i in x['evidence_ids'] if i in titles]
     return lines
 
 
@@ -93,8 +95,8 @@ def used_model(db,aid,attempts,provider_id=None):
 
 
 def gather(db,cutoff,user_id,handed=()):
-    """Everything a report says without a model, and the evidence a model may use for the rest. `handed`: what the
-    steps before it found."""
+    """Everything a report says without a model, and the evidence a model may use for the rest. `handed`: results of the
+    steps before it, of which some have a place of their own in a report."""
     from .research_context import ordered_watchlist,industry_map,industry
     from .sector_analysis import market_industries
     health=quality(db,cutoff);items=[]
@@ -107,7 +109,6 @@ def gather(db,cutoff,user_id,handed=()):
         lines.append(f'加權指數｜{bar["date"]} 收 {bar["close"]:,.2f} 點'+(f'｜{delta:+.2%}' if delta is not None else ''))
         items.append({'id':'market:'+bar['digest'][:16],'type':'market','source':bar['source'],'content':bar})
     else:lines.append('加權指數尚無資料，不以個股或示範價格代替。')
-    items+=[as_evidence(x) for x in handed]   # near the top: what does not fit into the model is left out from the end
     coverage=analysis['coverage']
     for amount in analysis.get('market_institutional_amounts',[]):
         if amount['investor'] in ('合計','三大法人合計'):lines.append(amount['market']+' 三大法人｜'+amount['date']+f' 官方淨買賣 {amount["net_twd"]/1e8:+,.2f} 億元')
@@ -157,7 +158,8 @@ def gather(db,cutoff,user_id,handed=()):
         lines.append('▸ '+sector+f'｜自選 {len(rows)} 檔')
         for x in rows:lines.append('  • '+x['instrument']['code']+' '+x['instrument']['name']+(f'｜{x["date"]} 收 {x["close"]:,.2f}'+(f'（{x["change"]:+.2%}）' if x['change'] is not None else '') if x['close'] is not None else '｜等待歷史資料'))
     if not watched:lines.append('尚未加入自選股；上方整體產業分析仍照常產生。加入後自動安排三年歷史。')
-    for row in handed:lines+=findings(db,row)
+    for row in handed:
+        if row.step in BY_ID and BY_ID[row.step].heading and row.status=='ok':lines+=findings(db,row)
     lines+=['','【產業與全球消息】'];event_groups={}
     for event in analysis['events']:
         category=event['industries'][0];event_groups.setdefault(category,[]).append(event)
@@ -182,40 +184,71 @@ def gather(db,cutoff,user_id,handed=()):
     return SimpleNamespace(lines=lines,items=items,health=health,index=index,sectors=sectors,analysis=analysis,sources=sources,snapshots=snapshots,groups=groups,watch_series=watch_series,strategy_analysis=strategy_analysis,strategy_chart=strategy_chart)
 
 
+def opinions(handed):
+    """One line on what each role thinks, one on where they differ, and one on who is missing."""
+    from .step_output import NONE
+    asked=[x for x in handed.results if x.model and x.step not in BY_ID];views={}
+    for x in asked:
+        if x.output['stance'] not in (NONE,'中立'):views.setdefault(x.output['stance'],[]).append(x.name)
+    out=['各角色看法：'+'｜'.join(x.name+(' '+x.output['stance'] if x.output['stance']!=NONE else ' 已完成') for x in asked)] if asked else []
+    if len(views)>1:out.append('意見不同：'+'；'.join(k+'—'+'、'.join(v) for k,v in views.items()))
+    return out+(['缺少的結果：'+'；'.join(x['role']+'（'+x['why']+'）' for x in handed.absent)] if handed.absent else [])
+
+
+def conclusion(answer,objections):
+    """What the last step of a flow with layers wrote, at the top of the report."""
+    lines=['','【AI 彙整結論】','整體看法：'+answer['stance'],answer['summary']]
+    for x in answer['observations']:lines+=['▸ '+x['topic']+'：'+x['summary'],'反向觀察：'+'；'.join(x['counterpoints']),'失效條件：'+x['invalidation']]
+    if objections:lines+=['','對反方意見的回應：']+['• 對「'+x['about']+'」：'+x['text']+' → '+answer['replies'][k]['decision']+'，'+answer['replies'][k]['reason'] for k,x in objections.items()]
+    return lines+(['待補資料：'+'；'.join(answer['missing_data'])] if answer['missing_data'] else [])
+
+
 def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_only=False,label=None,route=None,user_id=None,payload=None):
     """`payload`: of the job, when it is a step of a flow."""
+    from .modules.compose.questions import about_summary
     existing=db.get(Report,job_id)
     if existing:return existing
     cutoff=cutoff or now()
     # A report contains one person's watchlist and strategies. Scheduled AI reports are the system owner's.
     if not user_id:
         owner=system_owner(db);user_id=owner.id if owner else None
-    payload=payload or {};handed=handed_over(db,payload,user_id);found=gather(db,cutoff,user_id,handed);items=found.items
+    payload=payload or {};layered='version' in (payload.get('run') or {});handed=handed_over(db,payload,user_id);found=gather(db,cutoff,user_id,handed.results);items=found.items
     title=(label or '台股研究')+'・'+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%m/%d')
-    lines=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源與規則摘要',*found.lines]
-    llm_result=None;route_attempts=[];prompt=None;started=monotonic()
-    if (llm_flags(db)['enabled'] or local_only or route) and not force_rules:
-        prompt=chosen(db,'report',payload.get('event_id'))
+    head=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源與規則摘要'];lines=[]
+    llm_result=None;route_attempts=[];prompt=question=None;started=monotonic();ask=(llm_flags(db)['enabled'] or local_only or route) and not force_rules
+    if ask:
+        prompt=at_start(db,'report',payload);think=thinking(route,BY_ID['report']);question=about_summary(items,user_id,handed,prompt,layered);items=question.evidence['items']
         try:
-            llm_result,route_attempts=analyze_routed('A6',{'items':items},route=route,provider_id=provider_id,local_only=local_only,system_prompt=prompt)
+            llm_result,route_attempts=analyze_routed('A6',question.evidence,route=route,provider_id=provider_id,local_only=local_only,output_model=question.output,system_prompt=question.prompt,until=payload.get('finish_by'),think=think,tokens=tokens(think),said=True)
             used_local=route_attempts[-1]['location']=='local' if route_attempts else local_only
-            lines[2]='模式：'+('地端模型研判' if used_local else '雲端模型研判')
-            lines+=['','【AI 綜合研判】',llm_result['summary']]
-            for finding in llm_result['observations']:lines+=['▸ '+finding['topic']+'：'+finding['summary'],'反向觀察：'+'；'.join(finding['counterpoints']),'失效條件：'+finding['invalidation']]
-            if llm_result['missing_data']:lines.append('待補資料：'+'；'.join(llm_result['missing_data']))
+            head[2]='模式：'+('地端模型研判' if used_local else '雲端模型研判')
+            if layered:lines=conclusion(llm_result,question.objections)
+            else:
+                lines=['','【AI 綜合研判】',llm_result['summary']]
+                for finding in llm_result['observations']:lines+=['▸ '+finding['topic']+'：'+finding['summary'],'反向觀察：'+'；'.join(finding['counterpoints']),'失效條件：'+finding['invalidation']]
+                if llm_result['missing_data']:lines.append('待補資料：'+'；'.join(llm_result['missing_data']))
         except ValueError as exc:
-            route_attempts=exc.attempts if isinstance(exc,RouteFailed) else [{'status':'failed','reason':str(exc),'why':getattr(exc,'why',str(exc))}]
-            lines[2]='模式：來源與規則摘要（AI 未通過驗證）'
-            lines.append('AI 未完成或輸出驗證失敗，已使用規則報告；詳細原因見模型用量。')
+            route_attempts=getattr(exc,'attempts',None) or [{'status':'failed','reason':str(exc),'why':getattr(exc,'why',str(exc)),**{k:v for k,v in x.items() if k in ('think','check','said','words','seconds')}} for x in getattr(exc,'done',None) or [{}]]
+            head[2]='模式：來源與規則摘要（AI 未通過驗證）'
+            lines=([''] if layered else [])+['AI 未完成或輸出驗證失敗，已使用規則報告；詳細原因見模型用量。']
+    if layered:
+        # The conclusion comes first, then one line about everybody; each result in full is on the website (evidence.steps).
+        lines+=['']+opinions(handed) if handed.results or handed.absent else []
+        if not llm_result:lines+=['▸ '+x.name+'：'+x.output['summary'] for x in handed.results if x.model and x.step not in BY_ID]
+        lines=[*head,*lines,*found.lines]
+    else:lines=[*head,*found.lines,*lines]
     market_snapshot={k:v for k,v in found.analysis.items() if k!='stocks'}
     chart_sectors=[{k:v for k,v in row.items() if k!='news'} for row in found.sectors]
     source_snapshot=[{'id':s.id,'name':s.name,'url':s.url,'status':s.status,'last_success_at':s.last_success_at,'key_required':bool(s.key_ref)} for s in found.sources]
     report=Report(id=job_id,user_id=user_id,title=title,cutoff=cutoff,status='ai_reviewed' if llm_result else 'rules_only',content='\n'.join(lines),
         evidence=json_value({'quality':found.health,'items':items,'watchlist_snapshot':found.snapshots,'industries':found.groups,'market_analysis':market_snapshot,
-        **({'prompt':prompt.ref} if prompt else {}),'steps':[{'step':x.step,'name':x.name,'output':x.output,'prompt':x.prompt,'model':x.model} for x in handed],
-        'strategy_analysis':found.strategy_analysis,'charts':{'strategy_candidates':found.strategy_chart,'index':found.index[-60:],'sectors':chart_sectors,'watchlist':found.watch_series},'source_snapshot':source_snapshot,'route':route,'route_attempts':route_attempts,'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
+        **({'prompt':prompt.ref} if prompt else {}),**({'layered':True,'absent':handed.absent,'objections':question.objections if question else {}} if layered else {}),
+        'steps':[{'step':x.step,'name':x.name,'output':x.output,'prompt':x.prompt,'model':x.model} for x in handed.results],
+        'strategy_analysis':found.strategy_analysis,'charts':{'strategy_candidates':found.strategy_chart,'index':found.index[-60:],'sectors':chart_sectors,'watchlist':found.watch_series},'source_snapshot':source_snapshot,'route':route,'route_attempts':shareable(route_attempts),'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
     db.add(report);db.flush()
-    if prompt:keep(db,payload,'ok' if llm_result else 'fallback',llm_result,'' if llm_result else why_not(route_attempts),monotonic()-started,**used_model(db,'A6',route_attempts,provider_id),prompt=prompt.ref,job_id=job_id,user_id=user_id)
+    if prompt:
+        result=question.result(llm_result) if llm_result else None
+        keep(db,payload,'ok' if result else 'fallback',result,'' if result else why_not(route_attempts),monotonic()-started,**used_model(db,'A6',route_attempts,provider_id),prompt=prompt.ref,job_id=job_id,user_id=user_id,evidence=question.behind(result) if result else (),attempts=route_attempts)
     return report
 
 
@@ -359,6 +392,12 @@ def handle_job(db,job):
         from .strategy_api import create_draft
         from .strategy_schema import DraftRequest
         return create_draft(db,DraftRequest.model_validate({k:v for k,v in p.items() if k!='user_id'}),p.get('user_id'))
+    if job.kind=='role_run':
+        from .modules.compose.run import run
+        return run(db,job)
+    if job.kind=='flow_trial':
+        from .modules.compose.trial import run
+        return run(db,job)
     if job.kind=='prompt_trial':
         from .modules.prompts.trial import run
         return run(db,job)
@@ -411,16 +450,18 @@ def handle_job(db,job):
         summary={'mode':'rules','input_cutoff':cutoff.isoformat(),'items':items,'note':'來源摘要；未執行 LLM'}
         agent=db.get(Agent,'A3')
         if (llm_flags(db)['enabled'] or p.get('local_only') or p.get('route')) and agent and agent.llm_enabled:
-            prompt=chosen(db,'digest',p.get('event_id'))
+            prompt=at_start(db,'digest',p);think=thinking(p.get('route'),BY_ID['digest'])
             try:
-                result,attempts=analyze_routed('A3',{'items':items},route=p.get('route'),provider_id=p.get('provider_id'),local_only=p.get('local_only',False),system_prompt=prompt)
-                summary={'mode':'llm','input_cutoff':cutoff.isoformat(),'items':items,'analysis':result,'route_attempts':attempts};why=''
+                result,attempts=analyze_routed('A3',{'items':items},route=p.get('route'),provider_id=p.get('provider_id'),local_only=p.get('local_only',False),system_prompt=prompt,until=p.get('finish_by'),think=think,tokens=tokens(think),said=True)
+                summary={'mode':'llm','input_cutoff':cutoff.isoformat(),'items':items,'analysis':result,'route_attempts':shareable(attempts)};why=''
             except ValueError as exc:
                 summary['note']='模型未配置或驗證失敗，保留來源摘要';why=getattr(exc,'why','') or str(exc)
-                if isinstance(exc,RouteFailed):summary['route_attempts']=attempts=exc.attempts
+                attempts=getattr(exc,'attempts',None) or getattr(exc,'done',None) or []
+                if attempts:summary['route_attempts']=shareable(attempts)
             summary['prompt']=prompt.ref
         save_fact(db,'A3','global_event_digest',summary)
-        keep(db,p,'ok' if result else 'fallback',result,why,monotonic()-started,**used_model(db,'A3',attempts,p.get('provider_id')),prompt=prompt.ref if prompt else None,job_id=job.id)
+        found=from_research('事件整理',result) if result else None
+        keep(db,p,'ok' if found else 'fallback',found,why,monotonic()-started,**used_model(db,'A3',attempts,p.get('provider_id')),prompt=prompt.ref if prompt else None,job_id=job.id,evidence=rests_on(found,[{**x,'type':'news'} for x in items]) if found else (),attempts=attempts)
         return {'mode':summary['mode'],'events':len(items),**({'why':why} if why else {}),'dependencies':[x.id for x in db.scalars(select(Job).where(Job.id.in_(p.get('dependencies',[])))) if x.status!='succeeded']}
     if job.kind=='paper_process':return process_paper(db,p['account_id'])
     if job.kind=='agent_run':
@@ -435,7 +476,8 @@ def handle_job(db,job):
             result={'jobs':[enqueue(db,'source_sync',{'source_id':sid}).id for sid in ids]}
             if aid=='A1':result['history_plan_job']=enqueue(db,'history_plan',{},priority=30).id
             if aid=='A3':result['digest_job']=enqueue(db,'event_digest',{'dependencies':result['jobs']}).id
-        elif aid=='A4':result=quality(db)
+        elif aid=='A4':
+            result=quality(db);found=quality_result(BY_ID['quality'].name,result);keep(db,p,found['status'],found,job_id=job.id)
         elif aid=='A5':
             from .strategy_service import persist_screen
             from .strategy_performance import update_outcomes
@@ -444,6 +486,10 @@ def handle_job(db,job):
             from uuid import uuid5,NAMESPACE_URL
             runs=[persist_screen(db,SimpleNamespace(id=str(uuid5(NAMESPACE_URL,job.id+':'+s.id+':'+str(s.version))),payload={'strategy_snapshot':json_value(public(s)),'cutoff':p.get('cutoff')})) for s in db.scalars(select(Strategy).where(Strategy.enabled.is_(True)))]
             result={'strategy_runs':runs,'outcomes':update_outcomes(db),'paper_accounts':[process_paper(db,a.id) for a in db.scalars(select(PaperAccount))]}
+            owner=system_owner(db)
+            if owner and p.get('run_id'):   # handed on is only what the reports of the owner may read
+                from .strategy_reports import report_section
+                found=screen_result(BY_ID['screen'].name,report_section(db,datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else now(),owner.id)[1]['strategies']);keep(db,p,found['status'],found,job_id=job.id,user_id=owner.id)
         elif aid in ('A6','A7'):result={'report_id':build_report(db,job.id).id}
         elif aid=='A9':
             from .core import rls

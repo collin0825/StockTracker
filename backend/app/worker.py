@@ -10,7 +10,7 @@ from .connectors import SourceRateLimited
 from .core.quota import acting_for
 
 log=logging.getLogger(__name__)
-LEASE={'prompt_trial':30}   # minutes; everything else has 10
+LEASE={'prompt_trial':30,'flow_trial':15}   # minutes; everything else has 10
 
 
 def run_one(queue):

@@ -8,13 +8,14 @@ from fastapi import HTTPException
 from sqlalchemy import func,select,text as sql
 from ...db import now
 from ...models import WorkflowEvent
-from .catalogue import BY_ID,MAX_TEXT,compose,fingerprint
+from .catalogue import MADE,MAX_TEXT,compose,entry as entry_of,fingerprint
 from .models import PromptVersion
 
 MIN_TEXT=10
 CONSEQUENCE={'digest':'模型的整理如果被檢查擋下，報告會沒有「新聞重點」，改列新聞標題。','report':'模型的研判如果被檢查擋下，報告會改用規則版，沒有「AI 綜合研判」。',
     'strategy':'模型的草稿如果被檢查擋下，會改用規則範本。','classify':'模型的分類如果被檢查擋下，交易會進待審核。',
     'answer':'模型的回答如果被檢查擋下，顧問會回覆沒有完成。','filings':'模型的回答如果被檢查擋下，提問會顯示失敗。'}
+ROLE='這個角色的結果如果被檢查擋下，彙整會寫「缺少這個角色的結果」，其他步驟照常。'
 
 
 class Prompt(str):
@@ -35,12 +36,32 @@ def in_use(db,pid,flow=None):
     return rows.get(flow or '') or rows.get('')
 
 
-def chosen(db,pid,flow=None):return built(BY_ID[pid],in_use(db,pid,flow))
+def pending(db,pid,flow):
+    """The draft that would change what this flow asks, or None. One for all flows changes nothing where a flow has its own."""
+    return one(db,pid,flow,'draft') or (None if one(db,pid,flow,'active') else one(db,pid,'','draft'))
 
 
-def editable(pid):
-    entry=BY_ID.get(pid)
-    if not entry:raise HTTPException(404,'找不到這個 prompt')
+def begun(db,pid,flow=''):
+    """Whether there is a text to work with. The one a new role is made with is a draft like any other."""
+    return not pid.startswith(MADE) or in_use(db,pid,flow) is not None
+
+
+def chosen(db,pid,flow=None):return built(entry_of(db,pid),in_use(db,pid,flow))
+
+
+def at_start(db,pid,payload):
+    """For a step of a run: the version that was in use when the run began, if the run says which."""
+    if 'prompt_version' not in payload:return chosen(db,pid,payload.get('event_id'))
+    return built(entry_of(db,pid),db.get(PromptVersion,payload['prompt_version']) if payload['prompt_version'] else None)
+
+
+def with_rules(prompt,rules):
+    """The same prompt with more fixed rules behind it, for what only this question needs."""
+    return Prompt(prompt+rules,prompt.ref)
+
+
+def editable(db,pid):
+    entry=entry_of(db,pid)
     if entry.locked:raise HTTPException(409,'這個 prompt 只能看：'+entry.locked)
     return entry
 
@@ -64,7 +85,7 @@ def _locked(db,pid,scope):
     db.execute(sql('SELECT pg_advisory_xact_lock(hashtext(:k))'),{'k':f'prompt:{pid}:{scope}'})
 
 
-def _one(db,pid,scope,status):
+def one(db,pid,scope,status):
     return db.scalar(select(PromptVersion).where(PromptVersion.prompt==pid,PromptVersion.scope==scope,PromptVersion.status==status))
 
 
@@ -75,10 +96,10 @@ def check_scope(db,entry,scope):
 
 def save_draft(db,pid,scope,text,note,user_id):
     """(the draft, whether it is a new one)"""
-    entry=editable(pid);check_scope(db,entry,scope);text=cleaned(text);_locked(db,pid,scope)
+    entry=editable(db,pid);check_scope(db,entry,scope);text=cleaned(text);_locked(db,pid,scope)
     used=in_use(db,pid,scope)
-    if text==cleaned(used.text if used else entry.text):raise ValueError('文字和使用中的相同，沒有需要儲存的草稿')
-    row=_one(db,pid,scope,'draft');new=not row
+    if (used or not pid.startswith(MADE)) and text==cleaned(used.text if used else entry.text):raise ValueError('文字和使用中的相同，沒有需要儲存的草稿')
+    row=one(db,pid,scope,'draft');new=not row
     if new:
         last=db.scalar(select(func.max(PromptVersion.version)).where(PromptVersion.prompt==pid,PromptVersion.scope==scope))
         row=PromptVersion(prompt=pid,scope=scope,version=(last or 0)+1,created_by=user_id);db.add(row)
@@ -88,24 +109,24 @@ def save_draft(db,pid,scope,text,note,user_id):
 
 
 def drop_draft(db,pid,scope):
-    editable(pid);_locked(db,pid,scope);row=_one(db,pid,scope,'draft')
+    editable(db,pid);_locked(db,pid,scope);row=one(db,pid,scope,'draft')
     if not row:raise HTTPException(404,'沒有草稿')
     db.delete(row);db.flush()
 
 
-def passed(row):return row.trial.get('status')=='passed' and row.trial.get('fingerprint')==fingerprint(BY_ID[row.prompt],row.text)
+def passed(db,row):return row.trial.get('status')=='passed' and row.trial.get('fingerprint')==fingerprint(entry_of(db,row.prompt),row.text)
 
 
 def activate(db,pid,version_id,user_id,confirm=False):
     """A draft, or a version that was in use before. Returns (row, the version it replaces)."""
-    editable(pid);row=db.get(PromptVersion,version_id)
+    editable(db,pid);row=db.get(PromptVersion,version_id)
     if not row or row.prompt!=pid:raise HTTPException(404,'找不到這個版本')
     _locked(db,pid,row.scope);db.refresh(row)
     if row.status=='active':raise HTTPException(409,'這一版已經在使用')
-    if not passed(row) and not confirm:
-        why='這一版還沒有試跑' if not row.trial else '試跑之後改過文字或固定規則' if row.trial.get('fingerprint')!=fingerprint(BY_ID[pid],row.text) else '這一版沒有通過試跑'
-        raise HTTPException(409,{'message':why+'。'+CONSEQUENCE[pid]+'確定要啟用嗎？','needs_confirm':True})
-    before=_one(db,pid,row.scope,'active')
+    if not passed(db,row) and not confirm:
+        why='這一版還沒有試跑' if not row.trial else '試跑之後改過文字或固定規則' if row.trial.get('fingerprint')!=fingerprint(entry_of(db,pid),row.text) else '這一版沒有通過試跑'
+        raise HTTPException(409,{'message':why+'。'+(ROLE if pid.startswith(MADE) else CONSEQUENCE[pid])+'確定要啟用嗎？','needs_confirm':True})
+    before=one(db,pid,row.scope,'active')
     if before:before.status='old';db.flush()   # never two in use, not even for a moment
     row.status='active';row.activated_by=user_id;row.activated_at=now();db.flush()
     return row,before
@@ -113,6 +134,7 @@ def activate(db,pid,version_id,user_id,confirm=False):
 
 def restore(db,pid,scope):
     """Back to the default, or for one flow back to what all flows use. Returns the version that was in use."""
-    editable(pid);_locked(db,pid,scope);row=_one(db,pid,scope,'active')
+    editable(db,pid);_locked(db,pid,scope);row=one(db,pid,scope,'active')
     if not row:raise HTTPException(409,'目前用的就是'+('全部流程共用的文字' if scope else '預設文字'))
+    if pid.startswith(MADE) and not (scope and one(db,pid,'','active')):raise HTTPException(409,'共用的版本還沒有啟用過，不能改用它' if scope else '自訂的角色沒有預設文字，可以從歷史版本換回以前的')
     row.status='old';db.flush();return row

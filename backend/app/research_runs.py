@@ -13,10 +13,13 @@ from .config import settings
 from .connectors import HISTORY,api_key,config_adapter
 from .core.catchup import TZ
 from .db import now
-from .flow_steps import BY_ID,OF_ROLE,steps_of
+from .flow_steps import BY_ID,OF_ROLE,thinking
+from .llm import MENTIONS,RULES
+from .modules.compose import layout as L
 from .models import Agent,AppSetting,Job,Provider,Report,Schedule,Source,StepResult,WorkflowEvent
 from .runtime import llm_flags
 from .scheduler import planned_times
+from .step_output import readable
 from .workflows import report_owner
 
 RUNS=30             # listed at most
@@ -26,6 +29,7 @@ FINISHED=('succeeded','failed','expired','cancelled')
 # The more to the left, the more it says about several steps together.
 WEIGHT=('running','waiting','failed','expired','cancelled','partial','fallback','ok','skipped','never')
 EXPIRED='超過最後期限還沒輪到，所以沒有執行'
+NO_TIME='前面的步驟用掉了時間，還沒輪到就要彙整，所以沒有執行'
 ERRORS={'工作租約到期且已達重試上限':'執行到一半中斷（程式重新啟動或等太久），重試後仍沒有完成','依賴工作不存在':'前面的步驟不見了，所以沒有執行'}
 
 
@@ -39,7 +43,7 @@ def clock(value):return value.astimezone(TZ).strftime('%H:%M')
 
 def reason(job):
     """Why a job did not do its work, for somebody who does not read logs."""
-    if job.status=='expired':return EXPIRED
+    if job.status=='expired':return NO_TIME if job.payload.get('finish_by') and job.kind!='report' else EXPIRED
     if job.status=='cancelled':return '有人取消了這個工作'
     if job.error.startswith('工作失敗：'):return '程式發生沒有預期的錯誤（'+job.error.removeprefix('工作失敗：')+'）'
     return ERRORS.get(job.error,job.error)
@@ -76,8 +80,14 @@ def nothing_done(step,run,jobs):
     return NO_WORK.get(step['id'],'這次沒有要做的事')
 
 
-def step_view(step,run,jobs,stamp,names,kept=None):
-    known=BY_ID.get(step['id']);view={'id':step['id'],'name':step['name'],'kind':step['kind'],'agent':step['agent'],'ai':bool(known and known.prompt)}
+def attempt_view(x,mine):
+    """One time a model was asked. What it wrote, when that was refused, is told like any other result: not to somebody else
+    when it is about a watchlist."""
+    return {**{k:x.get(k) for k in ('location','think','status','why','seconds')},**({'check':x['check'],'rule':RULES[x['check']]} if x.get('check') else {}),**({'said':MENTIONS.sub('',readable(x['said'])),'words':x.get('words',[])} if mine and x.get('said') else {})}
+
+
+def step_view(step,run,jobs,stamp,names,kept=None,user_id=None):
+    view={'id':step['id'],'name':step['name'],'kind':step['kind'],'agent':step['agent'],'layer':step.get('layer'),'ai':step['kind']=='ai'}
     if not jobs:return {**view,'state':'skipped','notes':[{'what':'','why':nothing_done(step,run,jobs)}],'started_at':None,'ended_at':None,'seconds':None,'jobs':{}}
     # The job that adds up the downloads always succeeds and says nothing about them.
     work=[j for j in jobs if j.kind!='agent_run'] if step['kind']=='download' else jobs
@@ -86,8 +96,13 @@ def step_view(step,run,jobs,stamp,names,kept=None):
     for x in notes:x['what']=names.get(x['what'],x['what'])
     begun=[t for j in jobs if (t:=started(j))];ended=max(j.updated_at for j in jobs) if begun and all(j.status in FINISHED for j in jobs) else None
     result={**view,'state':state,'notes':notes[:12],'started_at':iso(min(begun)) if begun else None,'ended_at':iso(ended),'seconds':round((ended-min(begun)).total_seconds(),1) if ended else None,'jobs':dict(Counter(j.status for j in work))}
-    if kept:result|={'model':kept.model,'prompt':kept.prompt,'model_seconds':float(kept.seconds)}
-    return result
+    if not kept:return result
+    if kept.status in ('failed','skipped') and state!='running':result|={'state':kept.status,'notes':[{'what':'','why':kept.why}]}
+    # Thinking took too long and it was asked again without: worth knowing, even when the second answer was good.
+    if len(kept.attempts)>1 and kept.attempts[-1].get('think') is False and kept.attempts[-2].get('status') in ('truncated','failed'):result['again']=kept.attempts[-2].get('why','')
+    mine=kept.user_id in (None,user_id)
+    if view['ai']:result|={'model':kept.model,'prompt':kept.prompt,'model_seconds':float(kept.seconds),'attempts':[attempt_view(x,mine) for x in kept.attempts]}
+    return {**result,'output':kept.output} if mine else result
 
 
 # ---------- runs ----------
@@ -115,9 +130,9 @@ def report_of(db,jobs,user_id):
 def run_view(db,run_id,jobs,user_id,stamp,names):
     run=next((j.payload['run'] for j in jobs if j.payload.get('run')),None) or {'name':'','trigger':'manual','planned':iso(jobs[0].created_at),'steps':[]}
     kept={x.step:x for x in db.scalars(select(StepResult).where(StepResult.run_id==run_id))}
-    steps=[step_view(s,run,[j for j in jobs if j.payload.get('step')==s['id']],stamp,names,kept.get(s['id'])) for s in run['steps']]
+    steps=[step_view(s,run,[j for j in jobs if j.payload.get('step')==s['id']],stamp,names,kept.get(s['id']),user_id) for s in run['steps']]
     ended=max((s['ended_at'] for s in steps if s['ended_at']),default=None);state=overall(steps)
-    return {'id':run_id,'flow_id':next((j.payload.get('event_id') for j in jobs if j.payload.get('event_id')),None),'name':run['name'],'trigger':run['trigger'],'planned_at':run['planned'],
+    return {'id':run_id,'flow_id':next((j.payload.get('event_id') for j in jobs if j.payload.get('event_id')),None),'name':run['name'],'version':run.get('version'),'trigger':run['trigger'],'planned_at':run['planned'],
         'started_at':iso(min(j.created_at for j in jobs)),'ended_at':None if state in ('running','waiting') else ended,'state':state,'steps':steps,'report':report_of(db,jobs,user_id)}
 
 
@@ -141,6 +156,23 @@ def runs(db,user_id,flow=None,limit=RUNS,stamp=None):
 def one_run(db,run_id,user_id,stamp=None):
     jobs=jobs_of(db,run_id)[run_id]
     return run_view(db,run_id,jobs,user_id,stamp or now(),source_names(db)) if jobs else None
+
+
+def last_sent(db,flow,user_id):
+    """Whether a model had a part in the last message of a flow, or what kept it from that. For the owner of the reports: everybody
+    else always gets the version of the program."""
+    job=db.scalar(select(Job).where(Job.kind=='send_report',Job.status=='succeeded',RUN.is_not(None),Job.payload['event_id'].astext==flow.id,Job.payload['user_id'].astext.is_(None)).order_by(Job.updated_at.desc()).limit(1))
+    if not job:return None
+    rid=job.payload['run_id'];jobs=jobs_of(db,rid)[rid];asked=next((j for j in jobs if j.kind=='report' and not j.payload.get('user_id')),None);kept=db.scalar(select(StepResult).where(StepResult.run_id==rid,StepResult.step=='report'))
+    row=db.get(Report,job.id) or asked and db.get(Report,(asked.result or {}).get('report_id') or asked.id);ai=bool(row and row.status=='ai_reviewed');why='';last={}
+    if not ai:
+        name=BY_ID['report'].name
+        if not asked:why=f'這個流程沒有「{name}」' if not any(s['id']=='report' for s in job.payload['run']['steps']) else f'「{name}」的角色已經關閉'
+        elif row and row.id==job.id:why=f'寄出的時候「{name}」還沒有完成'+('：'+reason(asked) if asked.status in ('failed','expired','cancelled') else '')
+        elif kept:why=kept.why;last=next((x for x in reversed(kept.attempts) if x.get('check')),{})
+        why=why or '沒有問模型'
+    mine=kept is not None and kept.user_id in (None,user_id)
+    return {'at':iso(job.updated_at),'run_id':rid,'report_id':row.id if row and report_owner(db,row)==user_id else None,'ai':ai,'why':why,'rule':RULES.get(last.get('check'),''),'words':last.get('words',[]) if mine else []}
 
 
 # ---------- when a role last worked ----------
@@ -176,22 +208,26 @@ def role_view(db,agent,stamp=None):
 
 # ---------- flows ----------
 
-def models_for(db,flow,step):
-    """Which model a step really asks, in what order, or why none."""
-    agent=db.get(Agent,step.agent);route=(flow.config.get('agent_routes') or {}).get(step.agent);mode=(route or {}).get('llm_mode')
+def models_for(db,flow,step,layout=None):
+    route=L.route_of(db,flow,step,layout);return models_of(db,db.get(Agent,step.agent),route,thinking(route,step))
+
+
+def models_of(db,agent,route,think):
+    """Which model is really asked, in what order, or why none."""
+    mode=(route or {}).get('llm_mode')
     wanted=[(route or {}).get(k) for k in ('local_provider_id','cloud_provider_id') if mode in {'local_provider_id':('local_only','local_then_cloud'),'cloud_provider_id':('cloud_only','local_then_cloud')}[k]] if route else [agent.provider_id if agent else None]
     rows=[{'id':x.id,'name':x.name,'model':x.model,'local':x.kind=='ollama','enabled':x.enabled} for pid in wanted if pid and (x:=db.get(Provider,pid))];flags=llm_flags(db)['enabled']
     for x in rows:x['usable']=x['enabled'] and bool(x['model']) and (x['local'] and bool(route) or flags)
     why=('這個角色已經關閉' if not agent or not agent.enabled else '這個角色的 AI 沒有開啟' if not agent.llm_enabled else '還沒有選模型' if not rows
         else '' if any(x['usable'] for x in rows) else '選的模型沒有啟用，或全站的 AI 已關閉')
-    return {'mode':mode or 'default','models':rows,'why_none':why}
+    return {'mode':mode or 'default','models':rows,'why_none':why,'think':think}
 
 
 def moments(flow,at):
     """Clock times of one start: from the minutes of the flow."""
     h,m=int(at[:2]),int(at[3:]);c=flow.config
     def plus(key,default):n=(h*60+m+c.get(key,default))%1440;return f'{n//60:02d}:{n%60:02d}'
-    return {'start':at,'cutoff':plus('collection_minutes',10),'send':plus('delivery_minutes',40) if 'A7' in flow.agent_ids else None,'deadline':plus('deadline_minutes',50)}
+    return {'start':at,'cutoff':plus('collection_minutes',10),'send':plus('delivery_minutes',40) if 'A7' in flow.agent_ids or not flow.agent_ids else None,'deadline':plus('deadline_minutes',50)}
 
 
 def engine(db):
@@ -215,23 +251,23 @@ def flows(db,user_id,stamp=None):
             at=post_us_close_time(stamp.astimezone(ZoneInfo(s.timezone)).date(),s.config.get('us_close_offset_minutes',15)) if s.config.get('after_us_close') else s.time
             coming=next_time(db,s,stamp) if s.enabled and flow.enabled else None
             times.append({'schedule_id':s.id,'name':s.name,'enabled':s.enabled,'timezone':s.timezone,'weekdays':s.weekdays,'trading_days_only':s.trading_days_only,'after_us_close':bool(s.config.get('after_us_close')),**moments(flow,at),'next_at':iso(coming)})
-        chosen=[x for x in sources if x.id in flow.source_ids];steps=[]
-        for step in steps_of(flow.agent_ids):
-            view={**{k:getattr(step,k) for k in ('id','name','kind','agent','does','reads','makes')},'ai':bool(step.prompt),'prompt':step.prompt or None,'enabled':step.agent not in off}
+        chosen=[x for x in sources if x.id in flow.source_ids];steps=[];version=L.in_use(db,flow.id);draft=L.one(db,flow.id,'draft')
+        for step,layer in L.steps_in(db,flow):
+            view={**{k:getattr(step,k) for k in ('id','name','kind','agent','does','reads','makes')},'layer':layer,'made':step.id not in BY_ID,'ai':bool(step.prompt),'prompt':step.prompt or None,'enabled':step.agent not in off}
             if step.kind=='download':
                 mine=[x for x in chosen if collects(step.agent,x) or step.id=='tw' and config_adapter(x) in HISTORY]
                 view['sources']=[{'id':x.id,'name':x.name,'needs_key':bool(x.key_ref and not api_key(x.key_ref))} for x in mine]
             if step.prompt:view['model']=models_for(db,flow,step)
             steps.append(view)
         last=runs(db,user_id,flow.id,1,stamp);coming=[t['next_at'] for t in times if t['next_at']]
-        out.append({'id':flow.id,'name':flow.name,'description':flow.description,'enabled':flow.enabled,'times':times,'next_at':min(coming,key=datetime.fromisoformat) if coming else None,
-            'no_time':None if times else next((s.config['archived_reason'] for s in archived if s.config.get('archived_reason')),'還沒有設定開始時間，只能手動執行'),'steps':steps,'last_run':last[0] if last else None})
+        out.append({'id':flow.id,'name':flow.name,'description':flow.description,'enabled':flow.enabled,'version':version.version if version else None,'draft':draft.version if draft else None,'ready':bool(flow.agent_ids),'minutes':{k:flow.config.get(k,d) for k,d in (('collection_minutes',10),('delivery_minutes',40),('deadline_minutes',50))},'times':times,'next_at':min(coming,key=datetime.fromisoformat) if coming else None,
+            'no_time':None if times else next((s.config['archived_reason'] for s in archived if s.config.get('archived_reason')),'還沒有設定開始時間，只能手動執行' if flow.agent_ids else '還沒有啟用任何版本'),'steps':steps,'last_run':last[0] if last else None,'last_sent':last_sent(db,flow,user_id)})
     return {'engine':engine(db),'flows':out}
 
 
 # ---------- is a model free for something else ----------
 
-ASKS_MODEL=('event_digest','report')
+ASKS_MODEL=('event_digest','role_run','report')
 
 
 def in_the_way(db,ahead,stamp=None):
@@ -246,7 +282,7 @@ def in_the_way(db,ahead,stamp=None):
     if not engine(db):return None
     for s in db.scalars(select(Schedule).where(Schedule.enabled.is_(True),Schedule.event_id.is_not(None))):
         flow=db.get(WorkflowEvent,s.event_id)
-        if not flow or not flow.enabled or not any(x.prompt for x in steps_of(flow.agent_ids)):continue
+        if not flow or not flow.enabled or not any(x.prompt for x,_ in L.steps_in(db,flow)):continue
         start=next_time(db,s,stamp)
         if start and start-stamp<=ahead:
             until=start+timedelta(minutes=flow.config.get('deadline_minutes',50))

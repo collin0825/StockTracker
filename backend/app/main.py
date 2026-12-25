@@ -28,6 +28,9 @@ from .market import ingest_quote,quote_state
 from .storage import storage_state
 from .runtime import llm_flags
 from .model_catalog import list_models
+from .modules.compose.layout import in_use as arranged
+from .modules.compose.models import ResearchRole
+from .modules.compose.router import router as compose_router
 from .manual_refresh import start_refresh,status as refresh_status
 from .research_context import overview_context,ordered_watchlist,set_watch,watch_ids,with_watch
 from .core.auth import auth,current_user,require_admin,token_principal,resolve as resolve_principal
@@ -72,7 +75,7 @@ app.include_router(spaces_router)
 app.include_router(strategy_router)
 app.include_router(telegram_router)
 app.include_router(external_mcp_router)
-for module_router in (ledger_router,scan_router,statement_router,reminder_router,flows_router,webhook_router,wealth_router,rag_router,prompt_router,research_router):app.include_router(module_router)
+for module_router in (ledger_router,scan_router,statement_router,reminder_router,flows_router,webhook_router,wealth_router,rag_router,prompt_router,research_router,compose_router):app.include_router(module_router)
 register_database_collector()
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(CORSMiddleware,allow_origins=settings().cors_origins.split(','),allow_credentials=False,allow_methods=['GET','POST','PATCH','PUT','DELETE'],allow_headers=['Authorization','Content-Type','Idempotency-Key','X-Requested-With'])
@@ -369,13 +372,14 @@ def backtest_detail(bid:str,user=Depends(current_user),db=Depends(get_db)):
 @app.get('/api/v1/agents')
 def agents(db=Depends(get_db)):
     """`uses_llm` is the list of the program (modules/prompts/catalogue.py); when a role last worked comes from the jobs."""
-    return json_value([{**public(x),**role_view(db,x),'uses_llm':x.id in LLM_AGENTS} for x in db.scalars(select(Agent).order_by(Agent.id))])
+    return json_value([{**public(x),**role_view(db,x),'uses_llm':x.id in LLM_AGENTS} for x in db.scalars(select(Agent).where(Agent.id.not_in(select(ResearchRole.id))).order_by(Agent.id))])
 
 
 @app.patch('/api/v1/agents/{aid}')
 def patch_agent(aid:str,data:AgentPatch,db=Depends(get_db)):
     agent=db.get(Agent,aid)
     if not agent:raise HTTPException(404,'找不到 Agent')
+    if db.get(ResearchRole,aid):raise HTTPException(409,'自訂的角色請在「自動研究流程」的角色設定修改')
     updates=data.model_dump(exclude_unset=True)
     if any(v is None for k,v in updates.items() if k!='provider_id'):raise ValueError('設定值不可為 null')
     if updates.get('llm_enabled') and aid not in LLM_AGENTS:raise ValueError('此角色使用程式，不支援 LLM 綁定')
@@ -396,7 +400,7 @@ def patch_agent(aid:str,data:AgentPatch,db=Depends(get_db)):
 @app.post('/api/v1/agents/{aid}/runs',status_code=202)
 def run_agent(aid:str,db=Depends(get_db)):
     agent=db.get(Agent,aid)
-    if not agent or not agent.enabled:raise ValueError('Agent 不存在或已停用')
+    if not agent or not agent.enabled or db.get(ResearchRole,aid):raise ValueError('Agent 不存在或已停用')
     job=enqueue(db,'agent_run',{'agent_id':aid})
     db.commit()
     return public(job)
@@ -514,6 +518,7 @@ def event_create(data:WorkflowEventInput,db=Depends(get_db)):
 def event_update(eid:str,data:WorkflowEventInput,db=Depends(get_db)):
     check_event_sources(db,data);row=db.get(WorkflowEvent,eid)
     if not row:raise HTTPException(404,'事件不存在')
+    if arranged(db,eid) and (set(data.agent_ids)!=set(row.agent_ids) or set(data.source_ids)!=set(row.source_ids) or data.config.get('agent_routes',{})!=row.config.get('agent_routes',{})):raise HTTPException(409,'這個流程的步驟、來源和模型有自己的版本，請在「自動研究流程」的編排頁修改')
     for key,value in data.model_dump().items():setattr(row,key,value)
     row.updated_at=now();db.commit();return json_value(public(row))
 

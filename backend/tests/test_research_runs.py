@@ -25,6 +25,11 @@ TPE=ZoneInfo('Asia/Taipei')
 NEWS={'summary':'晶圓代工擴產受到留意','observations':[{'topic':'晶圓代工','summary':'擴產消息影響供應鏈','evidence_ids':['n1'],'counterpoints':['需求可能放緩'],'invalidation':'計畫取消'}],'missing_data':['缺少海外消息']}
 
 
+def as_numbered(answer,asked):
+    """A model only sees short numbers: 'n1' becomes the one the first news item has in this question."""
+    number=next((x['id'] for x in asked['items'] if 'title' in x or x.get('type')=='news'),next((x['id'] for x in asked['items']),'n1'));return json.loads(json.dumps(answer,ensure_ascii=False).replace('"n1"','"'+str(number)+'"'))
+
+
 @pytest.fixture
 def people(db,monkeypatch):
     """The owner and a second person, both with a bot that takes reports."""
@@ -41,11 +46,11 @@ def home(db,monkeypatch):
     for x in db.scalars(select(WorkflowEvent)):x.config={**x.config,'agent_routes':{a:{'llm_mode':'local_only','local_provider_id':row.id,'cloud_provider_id':None} for a in ('A3','A6')}};x.source_ids=[]
     for a in ('A3','A6'):db.get(Agent,a).llm_enabled=True
     db.add(Event(id='n1',source='cna',external_key='k1',title='晶圓代工擴產',summary='供應鏈消息',url='https://example.com/1',tags=[]));db.commit()
-    fake=SimpleNamespace(digest=NEWS,report={**NEWS,'summary':'綜合來看半導體受到留意','observations':[{**NEWS['observations'][0],'evidence_ids':['step:digest','n1']}]},asked=[],id=row.id)
+    fake=SimpleNamespace(digest=NEWS,report={**NEWS,'summary':'綜合來看半導體受到留意','observations':[{**NEWS['observations'][0],'evidence_ids':['n1']}]},asked=[],id=row.id)
     def reply(request):
         body=json.loads(request.content);which='digest' if '新聞編輯' in body['messages'][0]['content'] else 'report';fake.asked.append((which,json.loads(body['messages'][1]['content'])));answer=getattr(fake,which)
         if isinstance(answer,Exception):raise answer
-        return httpx.Response(200,json={'message':{'content':json.dumps(answer,ensure_ascii=False)},'prompt_eval_count':50,'eval_count':20,'done_reason':'stop'})
+        return httpx.Response(200,json={'message':{'content':json.dumps(as_numbered(answer,fake.asked[-1][1]),ensure_ascii=False)},'prompt_eval_count':50,'eval_count':20,'done_reason':'stop'})
     monkeypatch.setattr('app.llm.client',lambda:httpx.Client(transport=httpx.MockTransport(reply)));return fake
 
 
@@ -102,19 +107,21 @@ def test_every_job_of_a_start_has_the_same_number(db,people):
 def test_the_findings_reach_the_report_of_the_same_run_only(db,home,people):
     jobs=start(db);work(db);report=next(j for j in jobs if j.kind=='report');row=db.get(Report,report.result['report_id'])
     assert [x[0] for x in home.asked]==['digest','report'] and row.status=='ai_reviewed'
-    given=next(x for x in home.asked[1][1]['items'] if x['id']=='step:digest');assert given['content']['summary']==NEWS['summary'] and given['content']['missing_data']==NEWS['missing_data'] and 'evidence_ids' not in given['content']['observations'][0]
+    question=home.asked[1][1];given=question['upstream'][0];assert given['role']=='事件整理' and given['summary']==NEWS['summary'] and given['missing']==NEWS['missing_data'] and given['counterpoints']==['需求可能放緩'] and [x['role'] for x in question['upstream']]==['事件整理','資料檢查','選股與成績單']
+    # The original behind a finding comes along, first of all evidence, and is what the report has to point at.
+    first=question['items'][0];assert first['title']=='晶圓代工擴產' and given['findings'][0]['evidence_ids']==['e1']==[first['id']];assert row.llm_result['observations'][0]['evidence_ids']==['n1'] and any(x['id']=='n1' for x in row.evidence['items'])
     assert '【新聞重點】' in row.content and '▸ 晶圓代工：擴產消息影響供應鏈' in row.content and '• 依據：晶圓代工擴產' in row.content and row.content.index('【新聞重點】')<row.content.index('【產業與全球消息】')<row.content.index('【AI 綜合研判】')
     assert row.evidence['prompt']=={'id':'report','version':0,'scope':''} and row.evidence['steps'][0]['step']=='digest'
-    kept={x.step:x for x in db.scalars(select(StepResult))};assert set(kept)=={'digest','report'} and kept['digest'].user_id is None and kept['report'].user_id=='owner' and kept['digest'].output==NEWS and kept['digest'].model=='gemma-test' and kept['digest'].prompt['id']=='digest'
+    kept={x.step:x for x in db.scalars(select(StepResult))};assert set(kept)=={'digest','quality','screen','report'} and kept['digest'].user_id is None and kept['report'].user_id=='owner' and kept['digest'].output['findings']==[{'topic':'晶圓代工','text':'擴產消息影響供應鏈','evidence_ids':['n1'],'about':''}] and [x['id'] for x in kept['digest'].evidence]==['n1'] and kept['digest'].model=='gemma-test' and kept['digest'].prompt['id']=='digest'
     # The next run fails to sum up the news: nothing of the first one appears.
     home.digest={**NEWS,'summary':'上漲 5%'};later=start(db);work(db);row=db.get(Report,next(j for j in later if j.kind=='report').result['report_id'])
-    assert not any(x['id']=='step:digest' for x in home.asked[-1][1]['items']) and '【新聞重點】' not in row.content and '【產業與全球消息】' in row.content and '晶圓代工擴產' in row.content
+    last=home.asked[-1][1];assert [x['role'] for x in last['upstream']]==['資料檢查','選股與成績單'] and last['absent']==[{'role':'事件整理','why':'自己寫了數字或排名：「5%」'}] and '【新聞重點】' not in row.content and '【產業與全球消息】' in row.content and '晶圓代工擴產' in row.content
     run=view(db,later);assert states(run)['digest']=='fallback' and next(s for s in run['steps'] if s['id']=='digest')['notes'][0]['why']=='自己寫了數字或排名：「5%」'
 
 
 def test_the_report_of_somebody_else_has_the_news_but_not_the_owners_findings(db,home,people):
     stamp=now();jobs=start(db,manual=False,stamp=stamp,due=Due(stamp,False));work(db);theirs=db.scalar(select(Report).where(Report.user_id=='second'))
-    assert '【新聞重點】' in theirs.content and '【AI 綜合研判】' not in theirs.content and theirs.status=='rules_only' and [x['step'] for x in theirs.evidence['steps']]==['digest'] and '綜合來看' not in json.dumps(theirs.evidence,ensure_ascii=False)
+    assert '【新聞重點】' in theirs.content and '【AI 綜合研判】' not in theirs.content and theirs.status=='rules_only' and [x['step'] for x in theirs.evidence['steps']]==['digest','quality'] and '綜合來看' not in json.dumps(theirs.evidence,ensure_ascii=False)
     assert len(home.asked)==2   # one call for the news, one for the owner's report
     follow=db.scalar(select(Job).where(Job.kind=='send_report',Job.payload['report_id'].astext==theirs.id));assert follow.payload['run_id']==jobs[0].payload['run_id'] and follow.payload['step']=='send'
 
@@ -225,4 +232,4 @@ def test_a_report_by_hand_from_a_chosen_flow(db,home,people):
 def test_what_steps_found_goes_with_the_news(db,home,people):
     start(db);work(db);old=db.scalar(select(StepResult).where(StepResult.step=='digest'));old.created_at=now()-timedelta(days=31);db.commit()
     from app.retention import cleanup
-    assert cleanup(db)['steps_removed']==1;db.commit();assert [x.step for x in db.scalars(select(StepResult))]==['report']
+    assert cleanup(db)['steps_removed']==1;db.commit();assert 'digest' not in [x.step for x in db.scalars(select(StepResult))]

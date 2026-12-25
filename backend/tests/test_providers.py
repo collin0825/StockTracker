@@ -64,8 +64,11 @@ def test_mocked_inference_validates_evidence_without_network(db,monkeypatch):
     db.commit()
     expected={'summary':'測試摘要','observations':[{'topic':'fixture','summary':'根據測試來源','evidence_ids':['source-1'],'counterpoints':[],'invalidation':'資訊更新'}],'missing_data':[]}
     import json
-    transport=httpx.MockTransport(lambda request:httpx.Response(200,json={'message':{'content':json.dumps(expected)},'prompt_eval_count':100,'eval_count':50,'done_reason':'stop'}))
-    with httpx.Client(transport=transport) as mock:
+    def reply(request):
+        # The model reads and writes short numbers, and can choose no others; the caller gets the real ones.
+        body=json.loads(request.content);assert json.loads(body['messages'][1]['content'])['items'][0]['id']=='e1' and body['format']['$defs']['Finding']['properties']['evidence_ids']['items']=={'type':'string','enum':['e1']}
+        return httpx.Response(200,json={'message':{'content':json.dumps(expected).replace('source-1','e1')},'prompt_eval_count':100,'eval_count':50,'done_reason':'stop'})
+    with httpx.Client(transport=httpx.MockTransport(reply)) as mock:
         result=analyze('A6',{'items':[{'id':'source-1','title':'測試資料'}]},http=mock)
     assert result==expected
     assert db.scalar(select(Usage.status))=='ok'

@@ -58,7 +58,8 @@ _RULES=[
     (W,r'jobs/[^/]+/(retry|cancel)',()),
     # ---- what the models are told, and the flows of the daily research
     (R+' '+W,r'prompts(/.*)?',('admin',)),
-    (R,r'research-(flows|runs)(/.*)?',('admin',)),
+    (R,r'research-runs(/.*)?',('admin',)),
+    (R+' '+W,r'research-(flows|roles|trials)(/.*)?',('admin',)),
     # ---- ledger
     (R+' '+W,r'ledger/(settings|embedding/status|embeddings/rebuild)',('admin',),NO_SPACE),
     (W,r'ledger/webhook-keys(/[^/]+)?',('ledger:write',SESSION),NO_SPACE),

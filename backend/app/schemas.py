@@ -192,6 +192,10 @@ class ResearchOutput(Strict):
     observations: list[Finding] = Field(max_length=3)
     missing_data: list[Annotated[str,Field(max_length=100)]] = Field(max_length=3)
 
+    # For the checks of llm.py: the evidence each finding rests on, and everything the model said in its own words.
+    def quoted(self):return [x.evidence_ids for x in self.observations]
+    def words(self):return [self.summary,*self.missing_data,*(t for x in self.observations for t in (x.topic,x.summary,x.invalidation,*x.counterpoints))]
+
 
 class SourceInput(Strict):
     name: str = Field(min_length=1,max_length=120)

@@ -345,13 +345,15 @@ class Report(Base):
 
 
 class StepResult(Base):
-    """What one step of a run hands over to the next (flow_steps.py). `output`: summary, observations with the
-    numbers of their evidence, missing_data."""
+    """What one step of a run hands over to the next. `output`: the shape all steps share (step_output.py). `evidence`: the
+    originals its findings rest on, so that later steps can point at them as well. `round`: always 1 so far; a role that is
+    asked back would answer in a second one."""
     __tablename__ = 'run_step_results'
-    __table_args__ = (UniqueConstraint('run_id','step'),)
+    __table_args__ = (UniqueConstraint('run_id','step','round'),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     run_id: Mapped[str] = mapped_column(String(36))
     step: Mapped[str] = mapped_column(String(60))
+    round: Mapped[int] = mapped_column(Integer, default=1)
     name: Mapped[str] = mapped_column(String(100), default='')
     agent: Mapped[str] = mapped_column(String(40), default='')
     job_id: Mapped[str] = mapped_column(String(36), default='')
@@ -359,7 +361,10 @@ class StepResult(Base):
     user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     status: Mapped[str] = mapped_column(String(20))
     output: Mapped[dict] = mapped_column(JSONB, default=dict)
+    evidence: Mapped[list] = mapped_column(JSONB, default=list)
     why: Mapped[str] = mapped_column(Text, default='')
+    # Every time a model was asked: with thinking or not, how it went, how long it took.
+    attempts: Mapped[list] = mapped_column(JSONB, default=list)
     seconds: Mapped[Decimal] = mapped_column(Numeric(10, 1), default=0)
     provider_id: Mapped[str] = mapped_column(String(36), default='')
     model: Mapped[str] = mapped_column(String(150), default='')
@@ -442,4 +447,5 @@ from .modules.wealth import models as _wealth_models  # noqa: E402,F401
 from .modules.market import models as _market_models  # noqa: E402,F401
 from .modules.flows import models as _flow_models  # noqa: E402,F401
 from .modules.prompts import models as _prompt_models  # noqa: E402,F401
+from .modules.compose import models as _compose_models  # noqa: E402,F401
 from .core import models as _core_models  # noqa: E402,F401

@@ -26,12 +26,25 @@ CLAIMS=re.compile(r'\d[\d,.]*\s*(?:%|％|元|點|億|萬|年|月|日)|最高|最
 
 
 class ModelFailed(ValueError):
-    """The message is what the ledger and the reports always said; `why` says what exactly was wrong with the answer."""
-    def __init__(self,why):super().__init__('模型呼叫或證據驗證失敗；保留成本紀錄並改用規則報告');self.why=why
+    """The message is what the ledger and the reports always said; `why` says what exactly was wrong with the answer. `said` is
+    that answer and `words` what in it was refused: only for the record of a step, which administrators alone can read."""
+    def __init__(self,why,status='',seconds=0,said='',words=()):
+        super().__init__('模型呼叫或證據驗證失敗；保留成本紀錄並改用規則報告');self.why=why;self.status=status;self.seconds=seconds;self.said=said[:SAID];self.words=list(words)[:20]
+
+
+class Stopped(ModelFailed):
+    """Somebody stopped the trial."""
+    def __init__(self):super().__init__('已取消','cancelled')
+
+
+SAID=6000   # characters
+# The checks an answer has to pass, by the status it gets when it does not.
+RULES={'truncated':'長度：要在輸出上限以內寫完','invalid_output':'格式：要照規定的欄位和字數','invalid_evidence':'證據：每個重點都要引用提供給它的證據','invalid_claims':'數字與排名：由程式的表格提供，AI 不能自己寫'}
 
 
 PART={'summary':'說明','observations':'重點','topic':'標題','evidence_ids':'引用的證據','counterpoints':'反向觀察','invalidation':'失效條件','missing_data':'待補資料',
-    'answer':'回答','used_calls':'引用的資料','citations':'引用的段落','missing':'缺少的資料','category_id':'分類','confidence':'把握程度','reason':'理由','name':'名稱','description':'說明','factors':'條件','weight':'權重'}
+    'findings':'重點','text':'內容','stance':'看法','missing':'缺少什麼','extra':'額外欄位','about':'反對的對象','replies':'對反方意見的回應','decision':'採納或不採納',
+    'answer':'回答','used_calls':'引用的資料','citations':'引用的段落','category_id':'分類','confidence':'把握程度','reason':'理由','name':'名稱','description':'說明','factors':'條件','weight':'權重'}
 
 
 def format_problems(exc):
@@ -115,7 +128,65 @@ def add_images(provider,body,images):
     body['messages'][-1]['images']=[base64.b64encode(x).decode() for x in images];return len(images)*IMAGE_TOKENS
 
 
-def reserve(provider,agent_id,input_bound,prompt=None,trial=False):
+# ---------- what fits into the model ----------
+
+def shortened(handed,level):
+    """A result of an earlier step with less in it. The view, the summary and one finding always stay."""
+    if level<1:return handed
+    out={**{k:v for k,v in handed.items() if k not in ('counterpoints','extra')},'missing':handed.get('missing',[])[:1]}
+    return {**out,'findings':out.get('findings',[])[:1]} if level>1 else out
+
+
+def less(packed,keep):
+    """One thing less for the model to read, or False when nothing more may go. What earlier steps found stays: the general
+    evidence behind the first `keep` items goes before them, then the details of the results, and what those rest on last."""
+    if len(packed['items'])>keep or packed['items'] and (packed.get('short',0)>1 or not packed.get('upstream')):
+        gone=packed['items'].pop();packed['omitted_items']+=1
+        for x in packed.get('upstream',[]):
+            for f in x.get('findings',[]):f['evidence_ids']=[i for i in f['evidence_ids'] if i!=gone['id']]
+        return True
+    if packed.get('upstream') and packed.get('short',0)<2:
+        packed['short']=packed.get('short',0)+1;packed['upstream']=[shortened(x,packed['short']) for x in packed['upstream']];return True
+    return False
+
+
+FOR_THE_PROGRAM={'digest','ingested_at','url'}
+
+
+def slim(value):
+    """The same without what says nothing to a model: empty fields, our own bookkeeping, and the tail of long fractions."""
+    if isinstance(value,dict):return {k:v for k,x in value.items() if k not in FOR_THE_PROGRAM and (v:=slim(x)) not in (None,'',[],{})}
+    if isinstance(value,list):return [slim(x) for x in value]
+    return float(f'{value:.6g}') if isinstance(value,float) and value==value and abs(value)<1e6 else round(value) if isinstance(value,float) and abs(value)<1e18 else value
+
+
+def numbered(packed):
+    """Evidence under short numbers, as a model makes mistakes when it copies long ones. (what it reads, short → real)"""
+    short={x['id']:f'e{i}' for i,x in enumerate(packed['items'],1)}
+    seen={**{k:v for k,v in packed.items() if k!='short'},'items':[{**slim(x),'id':short[x['id']]} for x in packed['items']]}
+    if seen.get('upstream'):seen['upstream']=[slim({**x,'findings':[{**f,'evidence_ids':[short[i] for i in f['evidence_ids'] if i in short]} for f in x['findings']]}) for x in seen['upstream']]
+    return seen,{v:k for k,v in short.items()}
+
+
+def only_these(schema,ids):
+    """The same schema, in which evidence can only be chosen from the numbers that were given."""
+    if isinstance(schema,list):return [only_these(x,ids) for x in schema]
+    if not isinstance(schema,dict):return schema
+    return {k:{**v,'items':{'type':'string','enum':ids}} if k=='evidence_ids' and isinstance(v,dict) and 'items' in v else only_these(v,ids) for k,v in schema.items()}
+
+
+MENTIONS=re.compile(r'\s*[（(\[【]\s*(?:(?:證據|依據|參考|見|ref\.?)\s*[:：]?\s*)?e\d+(?:\s*[,，、;；和與及]\s*e\d+)*\s*[）)\]】]',re.I)
+
+
+def renamed(value,real):
+    """An answer with the real numbers of its evidence, and without the short ones in the middle of a sentence."""
+    if isinstance(value,str):return MENTIONS.sub('',value)
+    if isinstance(value,list):return [renamed(x,real) for x in value]
+    if isinstance(value,dict):return {k:[real.get(i,i) for i in v] if k=='evidence_ids' else renamed(v,real) for k,v in value.items()}
+    return value
+
+
+def reserve(provider,agent_id,input_bound,prompt=None,trial=False,again=False):
     with transaction() as db:
         budget=db.scalar(select(Budget).where(Budget.id=='global').with_for_update())
         today=now().astimezone(ZoneInfo('Asia/Taipei')).date()
@@ -142,16 +213,36 @@ def reserve(provider,agent_id,input_bound,prompt=None,trial=False):
                 if limit<=0 or spent+projected>limit:raise ValueError('LLM 預算不足，使用規則報告')
         user_id=quota.acting_user()
         if not trial:quota.check_call(db,user_id,agent_id,projected)
-        usage=Usage(provider_id=provider.id,agent_id=agent_id,user_id=user_id,model=provider.model,reserved_cost=projected,detail={'input_price':str(provider.input_price),'output_price':str(provider.output_price),'is_free':provider.is_free,**({'prompt':prompt} if prompt else {}),**({'trial':True} if trial else {})})
+        usage=Usage(provider_id=provider.id,agent_id=agent_id,user_id=user_id,model=provider.model,reserved_cost=projected,detail={'input_price':str(provider.input_price),'output_price':str(provider.output_price),'is_free':provider.is_free,**({'prompt':prompt} if prompt else {}),**({'trial':True} if trial else {}),**({'again':True} if again else {})})
         db.add(usage)
         db.flush()
         return usage.id
 
 
-def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output_model=ResearchOutput,system_prompt=None,images=(),room=0,trace=None):
+def in_pieces(http,url,headers,body,wait,stop):
+    """The same answer, piece by piece, so that it can be given up halfway: the model at home then stops writing as well."""
+    end=time.monotonic()+wait;whole={};message={'content':'','thinking':''}
+    with http.stream('POST',url,headers=headers,json={**body,'stream':True},timeout=wait,follow_redirects=False) as r:
+        if r.is_error:return r
+        for line in r.iter_lines():
+            if stop():raise Stopped()
+            if time.monotonic()>end:raise httpx.ReadTimeout('')
+            if not line.strip():continue
+            part=json.loads(line);said=part.pop('message',{});whole|=part
+            for k in message:message[k]+=said.get(k) or ''
+    return httpx.Response(200,json={**whole,'message':message})
+
+
+def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output_model=ResearchOutput,system_prompt=None,images=(),room=0,trace=None,think=None,tokens=0,seconds=None,again=False,stop=None):
     """`system_prompt`: from modules/prompts, which also says which version it is. `room`: tokens an answer of this kind may
     need, whatever the limit of the provider; only for a free model at home. `trace`: a dict that makes this a trial of a
-    prompt. It is filled with what happened, the limits of the real work do not count, and the role may be switched off."""
+    prompt. It is filled with what happened, the limits of the real work do not count, and the role may be switched off.
+
+    For a step of a flow: `think`: whether the model may think first, whatever its own setting. `tokens`: as much as thinking and
+    answer may take together on a model at home that has no smaller limit; without it a model can think until nothing fits
+    any more. `seconds`: how long there is. `again`: this is the second try. In `evidence`, `upstream` are the results of
+    earlier steps, and the first `keep` items are what those rest on. `stop`: asked now and then during a trial; the answer
+    is given up when it says yes."""
     trial=trace is not None
     if trial and not local_only:raise ValueError('試跑只用家裡的免費模型')
     with transaction() as db:
@@ -163,27 +254,32 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
         if local_only and (provider.kind!='ollama' or not provider.is_free):raise ValueError('此排程只允許本機 Ollama 免費模型，不會改呼叫雲端')
         db.expunge(provider)
     if local_only and 0<provider.max_output_tokens<room:provider.max_output_tokens=room
+    if tokens and provider.kind=='ollama' and provider.max_output_tokens<tokens:provider.max_output_tokens=tokens
+    if think is not None:provider.thinking=think
+    wait=provider.timeout_seconds if seconds is None else min(provider.timeout_seconds,seconds)
+    cites=hasattr(output_model,'quoted')
     system=system_prompt or compose(BY_ID['report'])
     key=api_key(provider.key_ref)
-    packed={**evidence,'items':list(evidence.get('items',[])),'omitted_items':0}
+    packed={**{k:v for k,v in evidence.items() if k!='keep'},'items':list(evidence.get('items',[])),'omitted_items':0};real={}
+    schema=output_model.model_json_schema()
+    if packed.get('upstream'):packed['upstream']=json.loads(json.dumps(packed['upstream'],default=str))   # a copy: `less` changes it
     while True:
-        user=json.dumps(packed,ensure_ascii=False,default=str)
-        url,headers,body=build_request(provider,system,user,key,schema=output_model.model_json_schema())
+        given,real=numbered(packed) if cites else (packed,{})
+        user=json.dumps(given,ensure_ascii=False,default=str)
+        url,headers,body=build_request(provider,system,user,key,schema=only_these(schema,list(real)) if cites and real and provider.kind=='ollama' else schema)
         # Include the schema and request envelope in the conservative byte bound.
         bound=len(json.dumps(body,ensure_ascii=False).encode())
         if bound<=provider.max_input_tokens:break
-        if not packed['items']:raise ValueError('輸入額度不足以容納結構化回應契約，請增加上限')
-        packed['items'].pop()
-        packed['omitted_items']+=1
+        if not less(packed,evidence.get('keep',0)):raise ValueError('輸入額度不足以容納結構化回應契約，請增加上限')
     if images:bound+=add_images(provider,body,images)
-    if trial:trace.update(omitted=packed['omitted_items'],given=len(packed['items']),model=provider.model)
-    usage_id=reserve(provider,agent_id,bound,getattr(system_prompt,'ref',None),trial)
+    if trial:trace.update(omitted=packed['omitted_items'],given=len(packed['items']),model=provider.model,shortened=packed.get('short',0))
+    usage_id=reserve(provider,agent_id,bound,getattr(system_prompt,'ref',None),trial,again)
     stage='request';reason='';truncated=False;error_message=''
-    started=time.monotonic();text='';why=''
+    started=time.monotonic();text='';why='';claims=[]
     try:
         if http is None:
-            with client() as transport:r=transport.post(url,headers=headers,json=body,timeout=provider.timeout_seconds,follow_redirects=False)
-        else:r=http.post(url,headers=headers,json=body,timeout=provider.timeout_seconds)
+            with client() as transport:r=in_pieces(transport,url,headers,body,wait,stop) if stop and provider.kind=='ollama' else transport.post(url,headers=headers,json=body,timeout=wait,follow_redirects=False)
+        else:r=http.post(url,headers=headers,json=body,timeout=wait)
         if r.is_error:
             stage='http_error';error_message=f'模型回應 HTTP {r.status_code}'
             raise ValueError(error_message)
@@ -208,26 +304,24 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
         text=text.strip()
         if text.startswith('```'):text=text.split('\n',1)[1].rsplit('```',1)[0]
         result=output_model.model_validate_json(text)
-        if output_model is not ResearchOutput:
+        if not cites:
             with transaction() as db:db.get(Usage,usage_id).status='ok'
             if trial:trace.update(status='ok',text=text,seconds=round(time.monotonic()-started,1))
             return result.model_dump(mode='json')
-        stage='evidence';allowed={x['id'] for x in packed['items']}
-        if any(not set(x.evidence_ids)<=allowed or not x.evidence_ids for x in result.observations):
-            wrong=next(i for i,x in enumerate(result.observations,1) if not x.evidence_ids or not set(x.evidence_ids)<=allowed);why=f'第 {wrong} 個重點引用了不存在或空白的證據'
+        stage='evidence';wrong=next((i for i,ids in enumerate(result.quoted(),1) if not ids or not set(ids)<=set(real)),0)
+        if wrong:
+            why=f'第 {wrong} 個重點引用了不存在或空白的證據'
             raise ValueError(why)
-        stage='claims'
-        narrative=' '.join([result.summary,*result.missing_data]+[text for finding in result.observations for text in [finding.topic,finding.summary,finding.invalidation,*finding.counterpoints]])
-        claims=list(dict.fromkeys(CLAIMS.findall(narrative)))
+        stage='claims';claims=list(dict.fromkeys(CLAIMS.findall(' '.join(result.words()))))
         if claims:
             why='自己寫了數字或排名：'+'、'.join('「'+x+'」' for x in claims[:6])
-            if trial:trace['words']=claims[:20]
             raise ValueError('數字與排名需使用程式表格，不採用模型重述')
         with transaction() as db:db.get(Usage,usage_id).status='ok'
         if trial:trace.update(status='ok',text=text,seconds=round(time.monotonic()-started,1))
-        return result.model_dump()
+        return renamed(result.model_dump(by_alias=True),real)
     except Exception as exc:
-        if isinstance(exc,httpx.TimeoutException):status,message='timeout','模型請求逾時，已使用規則摘要'
+        if isinstance(exc,Stopped):status,message='cancelled',exc.why
+        elif isinstance(exc,httpx.TimeoutException):status,message='timeout','模型請求逾時，已使用規則摘要'
         elif isinstance(exc,httpx.RequestError):status,message='connection_error','模型服務連線未確認'
         elif stage=='truncated':status,message='truncated',error_message
         elif stage=='http_error':status,message='http_error',error_message
@@ -243,5 +337,6 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
             usage.duration_ms=int((time.monotonic()-started)*1000)
             usage.detail={**usage.detail,'error_type':type(exc).__name__,'error_stage':stage,'message':message,'why':why,'output_limit':provider.max_output_tokens}
             if isinstance(exc,ValidationError):usage.detail={**usage.detail,'validation_fields':[{'field':'.'.join(str(x) for x in e['loc']),'type':e['type']} for e in exc.errors(include_url=False,include_context=False,include_input=False)[:8]]}
-        if trial:trace.update(status=status,text=text,seconds=round(time.monotonic()-started,1))
-        raise ModelFailed(why) from None
+        took=round(time.monotonic()-started,1)
+        if trial:trace.update(status=status,text=text,seconds=took,words=claims[:20])
+        raise ModelFailed(why,status,took,text if status in RULES else '',claims) from None

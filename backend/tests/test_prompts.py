@@ -10,6 +10,7 @@ from app.core.models import LoginEvent
 from app.db import now
 from app.llm import analyze,reserve
 from app.main import app
+from test_research_runs import as_numbered
 from app.models import Agent,Event,Fact,Job,Outbox,Provider,Report,Schedule,StepResult,Usage,WorkflowEvent
 from app.modules.prompts import catalogue as C,service,trial
 from app.modules.prompts.models import PromptVersion
@@ -43,7 +44,7 @@ def model(monkeypatch):
             if self.before:self.before(len(self.asked))
             answer=self.answers.pop(0) if len(self.answers)>1 else self.answers[0]
             if isinstance(answer,Exception):raise answer
-            return httpx.Response(200,json={'message':{'content':answer if isinstance(answer,str) else json.dumps(answer,ensure_ascii=False)},'prompt_eval_count':50,'eval_count':20,'done_reason':'stop'})
+            return httpx.Response(200,json={'message':{'content':answer if isinstance(answer,str) else json.dumps(as_numbered(answer,self.asked[-1][1]),ensure_ascii=False)},'prompt_eval_count':50,'eval_count':20,'done_reason':'stop'})
     fake=Fake();fake.asked=[];monkeypatch.setattr('app.llm.client',lambda:httpx.Client(transport=httpx.MockTransport(fake.reply)));return fake
 
 
