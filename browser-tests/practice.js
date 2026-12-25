@@ -73,7 +73,7 @@ try{
   const boss=await person('boss',1440);await signIn(boss,'helper')
   const lin=await person('lin',1440),vera=await person('vera',390),yuki=await person('yuki',1440)
   await newcomer(boss,lin,'lin','林小明','admin');await newcomer(boss,vera,'vera','阿姨','viewer');await newcomer(boss,yuki,'yuki','美美','member');await research(lin)
-  for(const [name,called,width] of [['mia','小雅',1440],['leo','阿樂',390]]){const who=await person(name,width);await newcomer(boss,who,name,called,'member');await practise(who,yuki);await who.close()}
+  for(const [name,called,width] of [['mia','小雅',1440],['noah','阿樂',390]]){const who=await person(name,width);await newcomer(boss,who,name,called,'member');await practise(who,yuki);await who.close()}
   await boss.close()
 
   // ---------- an administrator and a report ----------
