@@ -378,6 +378,13 @@ class SplitInput(Strict):
     def pairs(self):return [(p.user_id,p.value) for p in self.parts]
 
 
+class InvoiceInput(Strict):
+    """From a photographed receipt: what keeps the same one from being recorded twice, and whose shop it was."""
+    number:str=Field(pattern=r'^[A-Z]{2}[0-9]{8}$')
+    date:date
+    seller:str=Field('',pattern=r'^([0-9]{8})?$')
+
+
 class ManualInput(Strict):
     amount:Decimal=Field(gt=0,le=100000000)
     merchant:str=Field(min_length=1,max_length=500)
@@ -390,6 +397,7 @@ class ManualInput(Strict):
     note:str=Field('',max_length=500)
     currency:str|None=None  # default: the account's currency
     split:SplitInput|None=None
+    invoice:InvoiceInput|None=None
     # Made on the device that recorded it: sending the same one again returns the first instead of recording twice.
     client_ref:str|None=Field(None,pattern=r'^[0-9a-f-]{36}$')
     recorded_by:str|None=Field(None,max_length=36)   # refused when somebody else is signed in on that device by now
@@ -438,9 +446,15 @@ def transaction_create(data:ManualInput,space=Depends(current_space),db=Depends(
     sent=db.scalar(select(LedgerTransaction).where(LedgerTransaction.space_id==space.space_id,LedgerTransaction.client_ref=='web:'+data.client_ref)) if data.client_ref else None
     if sent:return {**tx_view(db,sent,category_map(db,space.space_id)),'duplicate':True}   # before any check that may fail by now, e.g. an archived account
     check_refs(db,space,(data.account_id,data.counter_account_id),data.category_id)
-    payload={**data.model_dump(exclude={'split','client_ref','recorded_by','counter_amount'}),'amount':str(data.amount),'client_id':'web:'+data.client_ref if data.client_ref else None}
+    from ..scan import receipt
+    payload={**data.model_dump(exclude={'split','client_ref','recorded_by','counter_amount','invoice'}),'amount':str(data.amount),'invoice_key':receipt.key(data.invoice.number,data.invoice.date) if data.invoice else None,'client_id':'web:'+data.client_ref if data.client_ref else None}
     # With a reference two equal purchases in a row are two purchases; without one the second counts as a repeat.
     tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=bool(data.client_ref))
+    if duplicate and payload['invoice_key'] and tx.invoice_key==payload['invoice_key'] and not (payload['client_id'] and tx.client_ref==payload['client_id']):
+        raise HTTPException(409,{'code':'recorded','message':'這張發票已經記過了'+(f'：{tx.occurred_at.astimezone(TZ):%m/%d} {described(tx)}' if visible_tx(access.view(db,space),tx) else '')})
+    if data.invoice and data.invoice.seller and not duplicate:
+        category=db.get(Category,data.category_id) if data.category_id else None
+        if not category or category.name!=data.merchant:rls.allow(db,space.user_id);receipt.remember(db,space.user_id,data.invoice.seller,data.merchant)
     if duplicate and not data.client_ref and not visible_tx(access.view(db,space),tx):tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=True)
     if data.counter_account_id:tx.counter_account_id=data.counter_account_id
     if data.counter_amount and not duplicate:

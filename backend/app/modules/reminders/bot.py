@@ -188,7 +188,11 @@ class Flow:
         with transaction() as db:
             row=db.get(AppSetting,_key(self.chat.user_id),with_for_update=True);asked=row.value if row else {}
             if not asked or self.stamp-datetime.fromisoformat(asked['at'])>timedelta(minutes=ANSWER_MINUTES) or '\n' in text:return False
-            self.chat.person(db,'ledger:write');r=own(db,self.chat.user_id,asked['id'])
+            self.chat.person(db,'ledger:write')
+            if asked.get('receipt'):
+                from ..scan.bot import Receipts
+                return Receipts(self.chat).answer(db,row,text)
+            r=own(db,self.chat.user_id,asked['id'])
             if not r or r.status=='done':return False
             fits=self.fill(db,r,asked['field'],text)
             if fits=='which':self.chat.say(*question(db,r,'time',self.stamp));return True
@@ -257,7 +261,12 @@ class Flow:
             if group and last_photo(db,self.chat.user_id,self.stamp-timedelta(minutes=PHOTO_MINUTES),group):return   # one question for an album
             keep(db,self.chat.user_id,ref,message.get('caption') or '',self.local,photo=file,group=group)
         if words.wants_bill(message.get('caption')):return self.bill(file,ref)
-        self.chat.say('這張照片要做什麼？',[[button('設帳單提醒','rk:'+ref),button('取消','rc:'+ref)]])
+        alone='一次只能處理一張，其他的請分開傳。' if group else ''
+        if words.wants_receipt(message.get('caption')):
+            if alone:self.chat.say(alone)
+            from ..scan.bot import Receipts
+            return Receipts(self.chat).start(ref)
+        self.chat.say('這張照片要做什麼？'+('\n'+alone if alone else ''),[[button('記一筆','ek:'+ref),button('設帳單提醒','rk:'+ref)],[button('取消','rc:'+ref)]])
 
     def pointed(self,text):
         """這是帳單提醒: about the photo it answers, or the last one of the past minutes."""

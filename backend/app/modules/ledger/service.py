@@ -7,7 +7,7 @@ from ...data import public,json_value
 from ...workflows import enqueue
 from .models import LedgerTransaction,LedgerAccount,Category,StatementLine
 from .normalize import parse_amount,normalize_merchant
-from .dedupe import fingerprint,find_duplicate
+from .dedupe import fingerprint,find_duplicate,lock
 from ..wealth import fx
 
 DEFAULT_CATEGORIES=[
@@ -60,12 +60,16 @@ def ingest(db,payload,source='applepay',*,space_id,user_id,enqueue_job=True,repe
     norm=normalize_merchant(merchant_raw)
     digest=fingerprint(space_id,amount,norm,card,direction)
     client_ref=(str(payload.get('client_id') or '').strip()[:64]) or None
-    duplicate=find_duplicate(db,space_id,digest,occurred,client_ref,**({'window':None} if repeat else {}))
+    invoice=payload.get('invoice_key')   # its number tells two purchases apart, however equal they look
+    if invoice:
+        lock(db,f'invoice:{space_id}:{invoice}');known=db.scalar(select(LedgerTransaction).where(LedgerTransaction.space_id==space_id,LedgerTransaction.invoice_key==invoice))
+        if known:return known,True
+    duplicate=find_duplicate(db,space_id,digest,occurred,client_ref,**({'window':None} if repeat or invoice else {}))
     if duplicate:return duplicate,True
     tx=LedgerTransaction(space_id=space_id,account_id=account_id,occurred_at=occurred,amount=amount,direction=direction,currency=currency,
         amount_twd=None if currency==fx.BASE else fx.convert(db,amount,currency,fx.BASE,fx.local_day(occurred)),
         merchant_raw=merchant_raw,merchant_norm=norm,card_label=card,note=str(payload.get('note') or '')[:500],source=source,status='pending',
-        category_id=payload.get('category_id'),dedupe_hash=digest,client_ref=client_ref,created_by=user_id,
+        category_id=payload.get('category_id'),dedupe_hash=digest,client_ref=client_ref,invoice_key=invoice,created_by=user_id,
         raw_payload={k:(v.isoformat() if isinstance(v,datetime) else str(v) if isinstance(v,Decimal) else v) for k,v in payload.items() if k in ('amount','merchant','name','card','occurred_at','client_id','note','direction','currency') and v is not None})
     if tx.category_id:tx.status='classified';tx.classify_source='user'
     db.add(tx);db.flush()

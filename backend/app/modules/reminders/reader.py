@@ -5,10 +5,8 @@ then forgotten: it is not in the database, on a disk, in a log or in a backup. W
 the text as printed (or as typed); dates and amounts are worked out by words.py, and nothing is set up
 before the person has confirmed it.
 """
-import io
 import logging
 import re
-import warnings
 from decimal import Decimal
 from pydantic import BaseModel,ConfigDict,Field
 from sqlalchemy import select
@@ -16,15 +14,12 @@ from ...core import rls
 from ...db import now
 from ...models import Agent,Provider
 from ..ledger.models import LedgerAccount
+from ..scan.pictures import FORMATS,MAX_BYTES,shrink
 from . import service,words
 from .models import Reminder
 
 log=logging.getLogger(__name__)
 AGENT='A11'
-LONG_SIDE=1600
-MAX_PIXELS=50_000_000
-MAX_BYTES=10_000_000
-FORMATS={'image/jpeg','image/png','image/webp'}
 NO_MODEL='目前不能讀照片：還沒有設定看圖的模型，或模型暫時連不上。\n\n可以直接用文字設定，例如：\n提醒我 1/5 繳國泰卡費 12846'
 
 
@@ -63,25 +58,9 @@ def available(db):
     return bool(agent and agent.enabled and agent.llm_enabled and provider and provider.enabled and provider.kind=='ollama' and provider.is_free)
 
 
-def shrink(data):
-    """A smaller JPEG without anything a camera adds (place, time, device)."""
-    from PIL import Image,ImageOps
-    if len(data)>MAX_BYTES:raise ValueError(f'照片太大，請傳 {MAX_BYTES//1_000_000} MB 以內的照片。')
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore',Image.DecompressionBombWarning)   # checked below, before anything is unpacked
-            image=Image.open(io.BytesIO(data),formats=('JPEG','PNG','WEBP'))
-        if image.width*image.height>MAX_PIXELS:raise ValueError('照片的尺寸太大，請傳小一點的照片。')
-        image.draft('RGB',(LONG_SIDE,LONG_SIDE));image=ImageOps.exif_transpose(image)
-        if image.mode in ('RGBA','LA','P','PA'):
-            image=image.convert('RGBA');paper=Image.new('RGB',image.size,'white');paper.paste(image,mask=image.getchannel('A'));image=paper
-        image=image.convert('RGB');image.thumbnail((LONG_SIDE,LONG_SIDE));out=io.BytesIO();image.save(out,'JPEG',quality=88);return out.getvalue()
-    except (OSError,SyntaxError,Image.DecompressionBombError):raise ValueError('這個檔案不是可以讀的照片（支援 JPEG、PNG、WebP）。') from None
-
-
-def ask(evidence,output,prompt,images=()):
+def ask(evidence,output,prompt,images=(),room=0):
     from ...llm import analyze
-    return output.model_validate(analyze(AGENT,evidence,local_only=True,output_model=output,system_prompt=prompt,images=images))
+    return output.model_validate(analyze(AGENT,evidence,local_only=True,output_model=output,system_prompt=prompt,images=images,room=room))
 
 
 # ---------- which card ----------

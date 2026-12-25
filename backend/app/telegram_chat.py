@@ -39,6 +39,8 @@ HELP='''直接傳一行就能記帳：
 
 一次傳多行，會記成多筆。最後面可以加上帳戶或卡片名稱。
 
+也可以傳發票或收據的照片，說明寫「記帳」。
+
 設定提醒：
 提醒我 1/5 繳國泰卡費 12846
 每個月 5 號提醒我繳房租 15000
@@ -114,6 +116,9 @@ class Chat:
         return spaces.resolve(db,self.who,found)
 
     # ---------- incoming ----------
+    def sent(self):return datetime.fromtimestamp(self.message['date'],TZ) if self.message.get('date') else now().astimezone(TZ)
+    def client_id(self,ref):return f'tg:{self.token.split(":")[0]}:{self.chat_id}:{ref}'
+
     def handle(self):
         try:
             if self.query:
@@ -140,10 +145,13 @@ class Chat:
         if text in WORDS:return self.command(WORDS[text],'')
         if words.is_list(text):return Flow(self).list()
         if words.is_bill_photo(text) and Flow(self).pointed(text):return
+        if words.is_receipt_photo(text):
+            from .modules.scan.bot import Receipts
+            if Receipts(self).pointed():return
         if Flow(self).answered(text):return
         lines=[x.strip() for x in text.splitlines() if x.strip()]
         if len(lines)>MAX_LINES:raise Refused(f'一次最多 {MAX_LINES} 筆，請分開傳。')
-        sent=datetime.fromtimestamp(self.message['date'],TZ) if self.message.get('date') else now().astimezone(TZ)
+        sent=self.sent()
         for n,line in enumerate(lines):
             ref=f'{self.message["message_id"]}.{n}'
             if words.is_reminder(line):   # before anything looks for an amount: 提醒我 1/5 繳卡費 12846 is no expense
@@ -191,21 +199,27 @@ class Chat:
         """Record, tell, then let the background worker find the category."""
         tell=tell or self.say;today=now().astimezone(TZ).date();day=entry.day
         occurred=datetime.combine(day,time(12),TZ) if day and day!=sent.date() else sent
-        bot_id=self.token.split(':')[0];client_id=f'tg:{bot_id}:{self.chat_id}:{ref}'+(':2' if again else '')
+        payload={'amount':entry.amount,'currency':entry.currency,'merchant':entry.item or NO_ITEM,'direction':entry.direction,'card':entry.card,'occurred_at':min(occurred,now().astimezone(TZ)),'client_id':self.client_id(ref)+(':2' if again else '')}
+        def same(db,tx):
+            keep(db,self.user_id,ref,self.text,sent)
+            return f'剛剛已經記過「{tx.merchant_raw}」{amount_text(tx.amount,tx.currency)}，這次沒有再記。',[[button('是另一筆，再記一次',f'a:{ref}:{self.choice}')]]
+        self.record(payload,tell,repeat=again,named=bool(entry.item),same=same)
+
+    def record(self,payload,tell,repeat=False,named=True,same=None,after=None):
+        """One transaction into the ledger entries go to. `same(db,tx)` is the answer when it is there already, `after(db,tx)`
+        belongs to the same work."""
         with transaction() as db:
             user=self.person(db,'ledger:write');home=self.home(db)
-            payload={'amount':entry.amount,'currency':entry.currency,'merchant':entry.item or NO_ITEM,'direction':entry.direction,'card':entry.card,'occurred_at':min(occurred,now().astimezone(TZ)),'client_id':client_id}
-            tx,duplicate=ingest(db,payload,source='telegram',space_id=home.space_id,user_id=user.id,enqueue_job=False,repeat=again)
-            if duplicate and tx.client_ref!=client_id:
-                keep(db,self.user_id,ref,self.text,sent)
-                answer=(f'剛剛已經記過「{tx.merchant_raw}」{amount_text(tx.amount,tx.currency)}，這次沒有再記。',[[button('是另一筆，再記一次',f'a:{ref}:{self.choice}')]]);tx_id=None
+            tx,duplicate=ingest(db,payload,source='telegram',space_id=home.space_id,user_id=user.id,enqueue_job=False,repeat=repeat)
+            if duplicate and tx.client_ref!=payload['client_id']:answer=same(db,tx);tx_id=None
             elif (tx.raw_payload or {}).get('telegram_message'):return   # a repeated update; already answered
             else:
                 from .modules.ledger.classify import classify_known
-                if not entry.item:tx.merchant_norm='';tx.status='needs_review';tx.classify_source='review'   # nothing to learn from or to guess with
+                if not named:tx.merchant_norm='';tx.status='needs_review';tx.classify_source='review'   # nothing to learn from or to guess with
                 elif tx.status=='pending':classify_known(db,tx)
                 if tx.currency!=fx.BASE and tx.amount_twd is None:fx.sync_soon(db,user.id)
-                db.flush();answer=confirmation(db,tx,self.who) if entry.item else picker(db,tx);tx_id=tx.id
+                if after:after(db,tx)
+                db.flush();answer=confirmation(db,tx,self.who) if named else picker(db,tx);tx_id=tx.id
         number=tell(*answer)
         if not tx_id:return
         with transaction() as db:
@@ -224,6 +238,9 @@ class Chat:
         if kind[:1]=='r':
             from .modules.reminders.bot import Flow
             return Flow(self).press(kind,rest)
+        if kind[:1]=='e':
+            from .modules.scan.bot import Receipts
+            return Receipts(self).press(kind,rest)
         if kind in ('b','a'):
             ref,_,number=rest.rpartition(':')
             with transaction() as db:
@@ -443,6 +460,20 @@ def kept(db,space_id,ref,part=None):
     row=db.get(AppSetting,_asked(space_id));item=(row.value if row else {}).get(ref)
     if part:return item.get(part) if item and now()-datetime.fromisoformat(item['at'])<timedelta(hours=ASK_HOURS) else None
     return (item['line'],datetime.fromisoformat(item['sent']).astimezone(TZ)) if item else ('',now().astimezone(TZ))
+
+
+def waiting(db,space_id,ref,lock=True):
+    """Everything kept for one question, or None when it is too old."""
+    row=db.get(AppSetting,_asked(space_id),with_for_update=lock or None);item=(row.value if row else {}).get(ref)
+    return item if item and now()-datetime.fromisoformat(item['at'])<timedelta(hours=ASK_HOURS) else None
+
+
+def put(db,space_id,ref,new=False,**more):
+    """Change what is kept for a question; None takes something out."""
+    if new:keep(db,space_id,ref,'',now())
+    item=waiting(db,space_id,ref)
+    if item is None:return
+    row=db.get(AppSetting,_asked(space_id));row.value={**row.value,ref:{k:v for k,v in {**item,**more}.items() if v is not None}};db.flush()
 
 
 def last_photo(db,space_id,since,group=None):

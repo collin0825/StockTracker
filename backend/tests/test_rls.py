@@ -12,7 +12,7 @@ from app.core.models import SpaceEvent
 from app.db import Base,Session,engine,now,owner_engine
 from app.models import Instrument
 from app.modules.ledger import router as ledger_router
-from app.modules.ledger.models import AccountGrant,AccountOwner,Category,LedgerAccount,LedgerTransaction,MerchantMemory,Settlement,StatementImport,StatementLine,TransactionLink,TransactionShare
+from app.modules.ledger.models import AccountGrant,AccountOwner,Category,InvoiceSeller,LedgerAccount,LedgerTransaction,MerchantMemory,Settlement,StatementImport,StatementLine,TransactionLink,TransactionShare
 from app.modules.reminders.models import Reminder,ReminderEvent
 from app.modules.wealth import queries
 from app.modules.wealth.models import AdvisorQuestion,Holding,NetWorthSnapshot
@@ -32,7 +32,7 @@ def fill(db,sid,uid):
     db.add_all([MerchantMemory(space_id=sid,merchant_norm='店',category_id=category,source='user'),StatementLine(import_id=batch.id,account_id=account.id,occurred_on=date(2026,1,1),amount=1,description='x',fingerprint=sid,status='unmatched'),
         Settlement(space_id=sid,from_user=uid,to_user='someone',amount=1,settled_on=date(2026,1,1),note='',created_by=uid),AccountGrant(account_id=account.id,grantee_kind='user',grantee_id='someone',level='none',granted_by=uid),
         AccountOwner(account_id=account.id,user_id='someone',percent=50),TransactionShare(transaction_id=tx.id,user_id=uid,amount=100),TransactionLink(origin_tx_id=tx.id,origin_space_id=sid,tx_id=copy.id,space_id=sid,own_amount=100),
-        Holding(space_id=sid,instrument_id='TWSE:2330',quantity=1),NetWorthSnapshot(space_id=sid,day=date(2026,1,1),cash=0,securities=0,liabilities=0,net_worth=0),AdvisorQuestion(user_id=sid,question='？'),SpaceEvent(space_id=sid,actor_id=uid,action='x',summary='店 100')])
+        InvoiceSeller(user_id=sid,tax_id='12345678',name='店'),Holding(space_id=sid,instrument_id='TWSE:2330',quantity=1),NetWorthSnapshot(space_id=sid,day=date(2026,1,1),cash=0,securities=0,liabilities=0,net_worth=0),AdvisorQuestion(user_id=sid,question='？'),SpaceEvent(space_id=sid,actor_id=uid,action='x',summary='店 100')])
     db.commit();return account.id,tx.id
 
 

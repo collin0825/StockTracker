@@ -93,6 +93,7 @@ _ASK_NOT=re.compile(r'別忘|不要忘|勿忘')
 _REMEMBER=re.compile(rf'記得\s*(?:我)?(?:要|得)?\s*({_VERB})?')
 LIST=re.compile(r'(?:我的|所有|全部|目前的?|現在的?|有哪些|有什麼|看|查|列出|顯示)*提醒(?:清單|列表|一覽)?')
 _POINTS=re.compile(r'(?:這|那|剛剛|剛才|剛|上面|前面|照片|圖片|傳|張|個|份|是|的|幫我|請|要|設定?|當|用|做)*(?:信用卡)?(?:帳單|繳費單|繳款單|繳款通知|卡費單?|電費單|水費單|電話費單)的?(?:提醒)?(?:我)?(?:喔|哦|啦|吧)?')
+_RECEIPT=re.compile(r'(?:這|那|剛剛|剛才|剛|上面|前面|照片|圖片|傳|張|個|是|的|幫我|請|要|用|把|拿)*(?:電子)?(?:發票|收據|(?:購物|消費|交易)?明細|記帳|記一筆|入帳)(?:的?照片|幫我|請|記帳|記一筆|入帳|一下|喔|哦|啦|吧)*')
 _CAPTION=re.compile(r'帳單|提醒|繳費|繳款|卡費|截止|費單')
 
 
@@ -102,6 +103,10 @@ def is_bill_photo(text):
     """'This is a reminder for a bill': about the picture sent just before."""
     return bool(_POINTS.fullmatch(_bare(text)))
 def wants_bill(caption):return bool(_CAPTION.search(caption or ''))
+def is_receipt_photo(text):
+    """'Record this receipt': about the picture sent just before."""
+    return bool(_RECEIPT.fullmatch(_bare(text)))
+def wants_receipt(caption):return bool(re.search('記帳|記一筆|發票|收據|明細|消費|花費',caption or ''))
 
 
 def is_reminder(text):
@@ -396,14 +401,14 @@ def answer_amount(text):
 
 # ---------- what is printed on a bill ----------
 
-def printed_date(text,today):
-    """115/01/05, 2027年1月5日, 民國115年1月5日 or 01/05, close to today; None when it cannot be a due date."""
+def printed_date(text,today,back=timedelta(days=45),ahead=timedelta(days=90)):
+    """115/01/05, 2027年1月5日, 民國115年1月5日 or 01/05, the one closest to today; None when none is near enough."""
     text=re.sub(r'\s+','',normal(text));m=re.search(r'(\d{2,4})(?:年|/|-|\.)(\d{1,2})(?:月|/|-|\.)(\d{1,2})',text)
     if m:y,mo,d=(int(x) for x in m.groups());found=[_day(y+1911 if y<1000 else y,mo,d)]
     elif m:=re.fullmatch(r'(\d{3})(\d{2})(\d{2})|(\d{4})(\d{2})(\d{2})',text):y,mo,d=(int(x) for x in m.groups() if x);found=[_day(y+1911 if y<1000 else y,mo,d)]
     elif m:=re.search(r'(\d{1,2})(?:月|/|-)(\d{1,2})',text):found=[_day(today.year+n,int(m[1]),int(m[2])) for n in (0,1,-1)]
     else:found=[]
-    near=[d for d in found if d and today-timedelta(days=45)<=d<=today+timedelta(days=90)]
+    near=[d for d in found if d and today-back<=d<=today+ahead]
     return min(near,key=lambda d:abs((d-today).days)) if near else None
 
 

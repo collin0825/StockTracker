@@ -32,6 +32,6 @@
 
 ## 檢查
 
-`sh scripts/test-ui.sh` 的第三部分（`browser-tests/look.js`）會打開每一頁，在 360px 與 1280px、深色與淺色各量一次：對比、字級、有沒有超出畫面，並測試切換與記住選擇。GitHub 每次檢查都會跑。
+`sh scripts/test-ui.sh` 的第三部分（`browser-tests/look.js`）會打開每一頁，在 360px 與 1280px、深色與淺色各量一次：對比、字級、有沒有超出畫面，並測試切換與記住選擇。`browser-tests/receipt.js` 用合成的發票與收據照片測拍照記帳。只跑其中一部分：`sh scripts/test-ui.sh look`。GitHub 每次檢查都會跑。
 
 尚未在真的手機上看過：iPhone 主畫面 App 的狀態列顏色，以及已經加到主畫面的舊圖示（iOS 要移除後重新加入才會換）。

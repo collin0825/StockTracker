@@ -3,6 +3,7 @@ import React,{useContext,useEffect,useMemo,useRef,useState} from 'react'
 import {CloudUpload,Delete,PencilLine,Plus,Trash2,WifiOff} from 'lucide-react'
 import {dateTime} from './api'
 import {Button,Check,ErrorBox,Field,Modal,Notice,Space} from './components'
+import {ReceiptFacts,usePhoto} from './receipt'
 import {SplitFields,newSplit,shown,splitBody,splitProblem} from './split-panel'
 import {forget,kit,lastKit,loadNames,mayBeRecorded,record,remember,useWaiting} from './offline'
 
@@ -31,6 +32,7 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
  const [split,setSplit]=useState(()=>{const s=newSplit(ledger.members,me),had=entry?.body.split;return had?{...s,on:true,paid_by:had.paid_by||'',method:had.method,parts:Object.fromEntries(Object.keys(s.parts).map(u=>{const p=had.parts.find(x=>x.user_id===u);return [u,{in:!!p,value:p?.value??''}]}))}:s})
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[typing,setTyping]=useState(false),[saved,setSaved]=useState('')
  const set=(k,v)=>{setError('');setForm(f=>({...f,[k]:v}))}
+ const [receipt,setReceipt]=useState(null),photo=usePhoto({ledger,offline,onRead:fromPhoto}),store=useRef(null)
  useEffect(()=>{if(!entry)amount.current?.focus()},[])
  // Not chosen yet: what was used last time. The currency only on the same day, so that no trip abroad goes on at home.
  const used=names?.used||{categories:[]},accounts=names?.accounts||[],known=x=>!names||accounts.some(a=>a.id===x)?x:''
@@ -40,7 +42,16 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
  const choices=(names?.categories||[]).filter(c=>c.kind===form.direction),category=choices.find(c=>c.id===form.category_id)
  const often=useMemo(()=>{const mine=used.categories.filter(x=>choices.some(c=>c.id===x)),top=new Set([...mine,...choices.map(c=>c.id)].slice(0,7));return choices.filter(c=>top.has(c.id))},[names,form.direction])
  const name=form.merchant.trim()||category?.name||(transfer?'轉帳':'')
- function another(next){choose(next);setSplit(newSplit(ledgers.find(x=>x.id===next).members,me));setForm(({account_id,...f})=>({...f,category_id:'',counter_account_id:''}))}
+ // What was read goes into the fields; what was not stays as it is.
+ function fromPhoto(r){
+  setReceipt(r);setSaved('');setError('');if(r.recorded)return
+  // An electronic invoice is from Taiwan, wherever this phone is by now; other receipts are from where it is.
+  const today=new Date(Date.now()+8*36e5).toISOString().slice(0,10),moment=r.date&&new Date(`${r.date}T${r.time||'12:00'}:00${r.from==='invoice'?'+08:00':''}`),at=moment&&local(new Date(Math.min(moment,Date.now())))
+  setForm(f=>({...f,direction:'expense',category_id:f.direction==='expense'?f.category_id:'',amount:r.amount?String(Number(r.amount)):f.amount,merchant:r.store||f.merchant,note:r.note,currency:r.currency===own?'':r.currency,...(!at?{}:r.date===today&&!r.time?{day:'today'}:{day:'other',at}),invoice:r.number&&r.date?{number:r.number,date:r.date,seller:r.seller}:undefined}))
+  if(!r.store&&!phone)store.current?.focus()
+ }
+ const forgetPhoto=()=>{photo.stop();setReceipt(null);setForm(({invoice,...f})=>({...f,note:receipt&&f.note===receipt.note?'':f.note}))}
+ function another(next){setReceipt(r=>r&&{...r,similar:[]});choose(next);setSplit(newSplit(ledgers.find(x=>x.id===next).members,me));setForm(({account_id,...f})=>({...f,category_id:'',counter_account_id:''}))}
  function problem(){
   if(!Number(form.amount))return '請輸入金額'
   if(!name)return '請填商家，或選一個分類'
@@ -51,7 +62,7 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
  async function save(again){
   const wrong=problem();if(wrong){setError(wrong);return}
   const when=form.day==='today'?new Date():form.day==='yesterday'?new Date(Date.now()-864e5):new Date(form.at)
-  const body={amount:form.amount,merchant:name,direction:form.direction,occurred_at:when.toISOString(),currency:foreign||null,account_id:account||null,counter_account_id:transfer&&form.counter_account_id||null,counter_amount:exchange&&Number(form.counter_amount)?form.counter_amount:null,category_id:category?.id||(names?null:form.category_id||null),note:form.note||'',split:together?splitBody(split):null}
+  const body={amount:form.amount,merchant:name,direction:form.direction,occurred_at:when.toISOString(),currency:foreign||null,account_id:account||null,counter_account_id:transfer&&form.counter_account_id||null,counter_amount:exchange&&Number(form.counter_amount)?form.counter_amount:null,category_id:category?.id||(names?null:form.category_id||null),note:form.note||'',split:together?splitBody(split):null,...(form.invoice&&form.direction==='expense'?{invoice:form.invoice}:{})}
   const same=[form.direction,form.amount,name].join('|');if(same===last.current&&!confirm(`剛剛才記過「${name} ${shown(form.amount,currency)}」，要再記一筆嗎？`))return
   const text=there=>there?ledgers.length>1?`已記到「${ledger.name}」`:'已新增交易':'已存在這台裝置，連上主機後會自動送出'
   setBusy(true);setError('')
@@ -60,7 +71,7 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
    remember(me,ledger,{account_id:account,category_id:category?.id,currency:foreign}).catch(()=>{})
    if(!again){onClose();return}
    setSaved(`${name} ${shown(form.amount,currency)}：${text(there)}`);setSplit(newSplit(ledger.members,me))
-   setForm(f=>({...f,amount:'',counter_amount:'',merchant:'',category_id:'',note:'',account_id:account,currency:foreign}));amount.current?.focus()
+   photo.stop();setReceipt(null);setForm(({invoice,...f})=>({...f,...(receipt?{day:'today'}:{}),amount:'',counter_amount:'',merchant:'',category_id:'',note:'',account_id:account,currency:foreign}));amount.current?.focus()
   }catch(x){setError(x.message)}finally{setBusy(false)}
  }
  const press=k=>{setSaved('');set('amount',k==='back'?form.amount.slice(0,-1):digits(form.amount+k))}
@@ -68,19 +79,21 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
  return <Modal title={entry?'修改還沒送出的交易':'新增交易'} onClose={onClose}><form className="entry" noValidate onSubmit={e=>{e.preventDefault();save(false)}} onFocus={e=>setTyping(e.target!==amount.current&&e.target.matches('input:not([type=checkbox]),textarea'))} onBlur={()=>setTyping(false)}>
   <div className="entry-fields">
    {ledgers.length>1&&<div className="entry-ledger"><Field label="記到" hint={ledger.id===me.id?'':'這本帳的成員都看得到這筆'}><select aria-label="記到哪本帳" value={ledger.id} onChange={e=>another(e.target.value)}>{ledgers.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field></div>}
+   {form.direction==='expense'&&!entry&&(receipt?<ReceiptFacts receipt={receipt} onRemove={forgetPhoto}/>:photo.buttons(phone))}
    <div className="tabs entry-type" role="group" aria-label="類型">{Object.entries(TYPES).map(([k,l])=><button type="button" key={k} className={form.direction===k?'active':''} aria-pressed={form.direction===k} onClick={()=>{set('direction',k);set('category_id','')}}>{l}</button>)}</div>
    <label className="entry-amount"><span>{currency==='TWD'?'NT$':currency}</span><input ref={amount} aria-label="金額" placeholder="0" autoComplete="off" inputMode={phone?'none':'decimal'} value={form.amount} onChange={e=>{setSaved('');set('amount',digits(e.target.value))}}/></label>
-   <Field label={transfer?'說明':'商家／說明'}><input value={form.merchant} maxLength={500} enterKeyHint="done" placeholder={category?`不填就寫「${category.name}」`:transfer?'可以不填':'選了分類就可以不填'} onChange={e=>set('merchant',e.target.value)}/></Field>
+   <Field label={transfer?'說明':'商家／說明'}><input ref={store} value={form.merchant} maxLength={500} enterKeyHint="done" placeholder={category?`不填就寫「${category.name}」`:transfer?'可以不填':'選了分類就可以不填'} onChange={e=>set('merchant',e.target.value)}/></Field>
    {!transfer&&<div className="entry-categories" role="group" aria-label="常用分類"><small>{unread?'讀不到分類，可以先記，之後再補':'分類（不選就自動判斷）'}</small>{often.map(c=><button type="button" key={c.id} title={c.path} className={form.category_id===c.id?'active':''} aria-pressed={form.category_id===c.id} onClick={()=>set('category_id',form.category_id===c.id?'':c.id)}>{often.some(x=>x!==c&&x.name===c.name)?c.path:c.name}</button>)}
     <select aria-label="分類" value={form.category_id||''} onChange={e=>set('category_id',e.target.value)}><option value="">更多</option>{choices.map(c=><option key={c.id} value={c.id}>{c.path}</option>)}</select></div>}
    <div className="form-grid">{pick(transfer?'從哪個帳戶':'帳戶','account_id',accounts,'未指定')}{transfer&&pick('到哪個帳戶','counter_account_id',accounts,'未指定')}{exchange&&<div className="whole"><Field label={`實際收到（${arrives}）`} hint="不填就用當天匯率估算"><input inputMode="decimal" autoComplete="off" value={form.counter_amount||''} onChange={e=>set('counter_amount',digits(e.target.value))}/></Field></div>}
     <div className={'field '+(transfer||form.day==='other'?'whole':'')}><span>時間</span><div className="tabs entry-day" role="group" aria-label="時間">{Object.entries(DAYS).map(([k,l])=><button type="button" key={k} className={form.day===k?'active':''} aria-pressed={form.day===k} onClick={()=>set('day',k)}>{l}</button>)}</div>{form.day==='other'&&<input type="datetime-local" aria-label="交易時間" value={form.at} onChange={e=>set('at',e.target.value)}/>}</div></div>
    {together&&<><Check checked={split.on} onChange={e=>setSplit({...split,on:e.target.checked})}>要分帳（有人先付，大家分攤）</Check>{split.on&&<SplitFields value={split} onChange={x=>{setError('');setSplit(x)}} members={ledger.members} me={me} amount={form.amount} currency={currency}/>}</>}
-   <details open={!!(foreign||form.note)||undefined}><summary>幣別與備註</summary><div className="form-grid"><Field label="幣別" hint={currency&&currency!=='TWD'?'支出統計會依當日匯率換算成新台幣':''}><select value={foreign} onChange={e=>set('currency',e.target.value)}><option value="">跟隨帳戶（{own||'—'}）</option>{CURRENCIES.map(c=><option key={c} value={c}>{c}</option>)}</select></Field><Field label="備註"><input value={form.note||''} maxLength={500} onChange={e=>set('note',e.target.value)}/></Field></div></details>
+   <details open={!!(foreign||form.note&&!receipt)||undefined}><summary>幣別與備註</summary><div className="form-grid"><Field label="幣別" hint={currency&&currency!=='TWD'?'支出統計會依當日匯率換算成新台幣':''}><select value={foreign} onChange={e=>set('currency',e.target.value)}><option value="">跟隨帳戶（{own||'—'}）</option>{CURRENCIES.map(c=><option key={c} value={c}>{c}</option>)}</select></Field><Field label="備註"><input value={form.note||''} maxLength={500} onChange={e=>set('note',e.target.value)}/></Field></div></details>
   </div>
   <div className="entry-foot"><ErrorBox message={error}/>{saved&&!error&&<p className="entry-saved" role="status">{saved}</p>}
    {phone&&!typing&&<div className="entry-pad" role="group" aria-label="數字鍵盤">{['1','2','3','4','5','6','7','8','9','.','0','back'].map(k=><button type="button" key={k} aria-label={k==='back'?'刪除一個數字':k==='.'?'小數點':undefined} onPointerDown={e=>e.preventDefault()} onClick={()=>press(k)}>{k==='back'?<Delete size={20}/>:k}</button>)}</div>}
    <div className="modal-actions">{!entry&&<Button type="button" secondary disabled={busy} onClick={()=>save(true)}>保存並再記一筆</Button>}<Button type="submit" busy={busy}>保存</Button></div></div>
+  {!entry&&photo.inputs}
  </form></Modal>
 }
 

@@ -18,6 +18,7 @@ from app.modules.ledger import router as ledger_router,service as ledger_service
 from app.modules.ledger.models import LedgerAccount,LedgerTransaction
 from app.modules.reminders import bot as flow,reader,router as reminder_router,service,words
 from app.modules.reminders.models import Reminder,ReminderEvent
+from app.modules.scan import bot as receipt_flow,pictures
 from app import telegram_chat as chat
 from app.telegram import TelegramError
 from test_auth import H,make_user,signed_in as login
@@ -136,7 +137,7 @@ def test_what_is_printed_on_a_bill():
 def clock(monkeypatch):
     """The time that everything about reminders sees."""
     c=SimpleNamespace(now=NOW.replace(tzinfo=TZ))
-    for module in (flow,reader,reminder_router,chat,jobs,workflows,ledger_router,ledger_service):monkeypatch.setattr(module,'now',lambda:c.now)
+    for module in (flow,reader,receipt_flow,reminder_router,chat,jobs,workflows,ledger_router,ledger_service):monkeypatch.setattr(module,'now',lambda:c.now)
     c.to=lambda *a:setattr(c,'now',datetime(*a,tzinfo=TZ));return c
 
 
@@ -371,7 +372,7 @@ def test_no_model_no_photo_but_sentences_still_work(db,phone,model):
 
 def test_a_picture_that_is_a_trap(monkeypatch):
     with pytest.raises(ValueError,match='太大'):reader.shrink(b'x'*(reader.MAX_BYTES+1))
-    monkeypatch.setattr(reader,'MAX_PIXELS',1000)
+    monkeypatch.setattr(pictures,'MAX_PIXELS',1000)
     with pytest.raises(ValueError,match='尺寸太大'):reader.shrink(picture((200,100)))
     monkeypatch.undo()
     for kind in ('PNG','WEBP'):assert reader.shrink(picture((40,30),kind))[:3]==b'\xff\xd8\xff'

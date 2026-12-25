@@ -78,6 +78,7 @@ class LedgerTransaction(Base):
         Index('ix_ledger_tx_dedupe','dedupe_hash','occurred_at'),
         Index('ix_ledger_tx_status','status'),
         UniqueConstraint('user_id','client_ref'),
+        UniqueConstraint('user_id','invoice_key'),
         {'schema':SCHEMA})
     id:Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
     space_id:Mapped[str]=mapped_column('user_id',String(36))
@@ -103,6 +104,7 @@ class LedgerTransaction(Base):
     classify_detail:Mapped[dict]=mapped_column(JSONB,default=dict)
     dedupe_hash:Mapped[str]=mapped_column(String(64),default='')
     client_ref:Mapped[str|None]=mapped_column(String(64),nullable=True)
+    invoice_key:Mapped[str|None]=mapped_column(String(40),nullable=True)  # AB12345678@20261224: one invoice, one transaction
     is_reconciled:Mapped[bool]=mapped_column(Boolean,default=False)
     statement_line_id:Mapped[str|None]=mapped_column(String(36),nullable=True)
     raw_payload:Mapped[dict]=mapped_column(JSONB,default=dict)
@@ -164,6 +166,16 @@ class MerchantMemory(Base):
     embedding_model:Mapped[str|None]=mapped_column(String(80),nullable=True)
     source:Mapped[str]=mapped_column(String(20),default='user')  # user | llm
     hits:Mapped[int]=mapped_column(Integer,default=0)
+    updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class InvoiceSeller(Base):
+    """The name a person gave to a seller. An electronic invoice only has the tax number of the shop."""
+    __tablename__='invoice_sellers'
+    __table_args__={'schema':SCHEMA}
+    user_id:Mapped[str]=mapped_column(String(36),primary_key=True)
+    tax_id:Mapped[str]=mapped_column(String(8),primary_key=True)
+    name:Mapped[str]=mapped_column(String(200))
     updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
 
 

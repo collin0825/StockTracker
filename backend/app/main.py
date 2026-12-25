@@ -59,6 +59,7 @@ from .modules.external_mcp.router import router as external_mcp_router
 from .modules.ledger.router import router as ledger_router,webhooks as webhook_router
 from .modules.reminders.router import router as reminder_router
 from .modules.flows.router import router as flows_router
+from .modules.scan.router import router as scan_router
 from .modules.wealth.router import router as wealth_router,market_router as rag_router
 from .core.metrics import MetricsMiddleware,metrics_response,register_database_collector
 app.include_router(auth_router)
@@ -67,7 +68,7 @@ app.include_router(spaces_router)
 app.include_router(strategy_router)
 app.include_router(telegram_router)
 app.include_router(external_mcp_router)
-for module_router in (ledger_router,reminder_router,flows_router,webhook_router,wealth_router,rag_router):app.include_router(module_router)
+for module_router in (ledger_router,scan_router,reminder_router,flows_router,webhook_router,wealth_router,rag_router):app.include_router(module_router)
 register_database_collector()
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(CORSMiddleware,allow_origins=settings().cors_origins.split(','),allow_credentials=False,allow_methods=['GET','POST','PATCH','PUT','DELETE'],allow_headers=['Authorization','Content-Type','Idempotency-Key','X-Requested-With'])

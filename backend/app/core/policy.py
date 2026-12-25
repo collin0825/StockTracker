@@ -61,7 +61,8 @@ _RULES=[
     (W,r'ledger/webhook-keys(/[^/]+)?',('ledger:write',SESSION),NO_SPACE),
     (R,r'ledger/webhook-keys',('ledger:read',),NO_SPACE),
     (R,r'ledger/(accounts|categories|transactions|review|summary|imports(/[^/]+)?|memory|balances|settlements)',('ledger:read',),'view'),
-    ('POST',r'ledger/transactions',('ledger:write',),'add'),
+    ('POST',r'ledger/(transactions|receipts)',('ledger:write',),'add'),
+    (R,r'ledger/receipts/[^/]+',('ledger:read',),'view'),   # what was read from a picture one sent
     ('POST',r'ledger/settlements',('ledger:write',),'add'),
     ('DELETE',r'ledger/settlements/[^/]+',('ledger:write',),'edit_own'),
     ('PUT',r'ledger/transactions/[^/]+/split',('ledger:write',),'edit_own'),
@@ -163,7 +164,7 @@ def job_module(kind):
     return 'research'
 
 
-JOB_KINDS={'ledger':('ledger_classify','ledger_embed_memory','fx_sync','reminder_send','reminder_read'),'wealth':('wealth_ask','net_worth_snapshot','budget_alert')}
+JOB_KINDS={'ledger':('ledger_classify','ledger_embed_memory','fx_sync','reminder_send','reminder_read','ledger_receipt_read'),'wealth':('wealth_ask','net_worth_snapshot','budget_alert')}
 
 
 def hidden_job_kinds(principal):

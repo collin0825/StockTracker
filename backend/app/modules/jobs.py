@@ -9,7 +9,7 @@ from ..workflows import enqueue
 
 TZ=ZoneInfo('Asia/Taipei')
 PAST_DAY='已經跨日，不能用今天的數字代替'
-KINDS={'ledger_classify','ledger_embed_memory','rag_index','rag_ask','wealth_ask','net_worth_snapshot','budget_alert','fx_sync','database_backup','reminder_send','reminder_read','signup_notice'}
+KINDS={'ledger_classify','ledger_embed_memory','rag_index','rag_ask','wealth_ask','net_worth_snapshot','budget_alert','fx_sync','database_backup','reminder_send','reminder_read','ledger_receipt_read','signup_notice'}
 
 
 def handle(db,job):
@@ -67,6 +67,9 @@ def handle(db,job):
     if job.kind=='reminder_send':
         from .reminders.service import prepare
         return prepare(db,p,now())
+    if job.kind=='ledger_receipt_read':
+        from .scan.bot import read
+        return read(db,p)
     if job.kind=='reminder_read':
         from .reminders.reader import read
         return read(db,p)

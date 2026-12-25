@@ -11,6 +11,8 @@ Noto Sans TC（Google Fonts）用於本機PNG圖表，採SIL Open Font License�
 
 [Pillow](https://python-pillow.org) 用於讀取與縮小帳單照片，採 MIT-CMU 授權；全文見 [Pillow-LICENSE](licenses/Pillow-LICENSE.txt)。
 
+[zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) 用於讀取電子發票的 QR code，採 Apache License 2.0；全文見 [zxing-cpp-LICENSE](licenses/zxing-cpp-LICENSE.txt)。它的安裝檔內含 [libzint](https://sourceforge.net/projects/zint/)（產生條碼用，只有測試會用到），採 BSD-3-Clause；全文見 [libzint-LICENSE](licenses/libzint-LICENSE.txt)。
+
 Matplotlib及其相依授權依各套件分發內容。
 
 

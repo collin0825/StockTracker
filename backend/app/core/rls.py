@@ -83,7 +83,7 @@ OWN_ACCOUNT='EXISTS (SELECT 1 FROM ledger.accounts a WHERE a.id={0}.account_id A
 # Tables whose rows name their space.
 SPACE_COLUMN={
     'ledger.accounts':'user_id','ledger.reminders':'user_id','ledger.categories':'user_id','ledger.transactions':'user_id','ledger.merchant_memory':'user_id',
-    'ledger.statement_imports':'user_id','ledger.settlements':'space_id','wealth.holdings':'user_id','wealth.net_worth_snapshots':'user_id',
+    'ledger.statement_imports':'user_id','ledger.invoice_sellers':'user_id','ledger.settlements':'space_id','wealth.holdings':'user_id','wealth.net_worth_snapshots':'user_id',
     'wealth.advisor_questions':'user_id',  # who asked, whichever ledger it was about
     'core.space_events':'space_id',        # the activity list quotes merchants and amounts
 }
