@@ -33,8 +33,8 @@ def _send(db,report):
     return box
 
 
-def _event(db,eid,title,at,source='cna_finance',tags=()):
-    row=Event(id=eid,source=source,external_key=eid,title=title,summary='摘要：'+title,url='https://example.com/'+eid,published_at=at,first_seen_at=at,tags=list(tags))
+def _event(db,eid,title,at,source='cna_finance',tags=(),seen=None):
+    row=Event(id=eid,source=source,external_key=eid,title=title,summary='摘要：'+title,url='https://example.com/'+eid,published_at=at,first_seen_at=seen or at,tags=list(tags))
     db.add(row);db.flush()
     return row
 
@@ -218,3 +218,35 @@ def test_api_flow_times_reject_both_trading_and_non_trading_and_accept_non_tradi
         assert ok.status_code==200
         updated=next(x for x in c.get('/api/v1/research-flows').json()['flows'] if x['id']==HOLIDAY_FLOW_ID)
         assert updated['times'][0]['start']=='08:30' and updated['times'][0]['non_trading_days_only'] is True
+
+
+def test_late_crawled_news_published_before_cutoff_is_caught_next_day(db):
+    from app.modules.compose.data import news
+    sat_cut=datetime(2026,12,26,8,5,tzinfo=TPE);sun_cut=datetime(2026,12,27,8,5,tzinfo=TPE)
+    # Published at 07:58 before Saturday's 08:05 cutoff, but crawled after cutoff (Sunday 07:50).
+    _event(db,'ev-sat-seen','週六準時新聞',datetime(2026,12,26,7,0,tzinfo=TPE))
+    _event(db,'ev-late-news','延遲抓到的週六新聞',datetime(2026,12,26,7,58,tzinfo=TPE),seen=datetime(2026,12,27,7,50,tzinfo=TPE))
+    r_sat=build_report(db,'hol-late-sat',cutoff=sat_cut,force_rules=True,label='休市日整理',payload={'event_id':HOLIDAY_FLOW_ID})
+    assert '週六準時新聞' in r_sat.content and '延遲抓到的週六新聞' not in r_sat.content
+    _send(db,r_sat)
+    found=news(db,sun_cut,since=sat_cut)
+    assert [x['id'] for x in found]==['ev-late-news']
+    r_sun=build_report(db,'hol-late-sun',cutoff=sun_cut,force_rules=True,label='休市日整理',payload={'event_id':HOLIDAY_FLOW_ID})
+    assert '延遲抓到的週六新聞' in r_sun.content and '週六準時新聞' not in r_sun.content
+
+
+def test_late_crawled_watchlist_announcement_is_caught_next_day(db):
+    u=User(username='late_watch',display_name='測試人',role='admin',password_hash='!',active=True)
+    db.add(u);db.flush()
+    s2330=upsert_instrument(db,'2330','台積電','TWSE')
+    db.add(WatchItem(user_id=u.id,instrument_id=s2330,position=0))
+    sat_cut=datetime(2026,12,26,8,5,tzinfo=TPE);sun_cut=datetime(2026,12,27,8,5,tzinfo=TPE)
+    _event(db,'ev-w-sat','2330 台積電週六早盤前公告',datetime(2026,12,26,7,10,tzinfo=TPE),source='twse_announcements',tags=[s2330])
+    _event(db,'ev-w-late','2330 台積電延遲入庫重訊',datetime(2026,12,26,7,58,tzinfo=TPE),source='twse_announcements',tags=[s2330],seen=datetime(2026,12,27,7,55,tzinfo=TPE))
+    r_sat=build_report(db,'hol-wlate-sat',cutoff=sat_cut,force_rules=True,label='休市日整理',user_id=u.id,payload={'event_id':HOLIDAY_FLOW_ID})
+    sec_sat=r_sat.content.split('【自選股新聞與公告】')[1].split('【美股與總經】')[0]
+    assert '週六早盤前公告' in sec_sat and '延遲入庫重訊' not in sec_sat
+    _send(db,r_sat)
+    r_sun=build_report(db,'hol-wlate-sun',cutoff=sun_cut,force_rules=True,label='休市日整理',user_id=u.id,payload={'event_id':HOLIDAY_FLOW_ID})
+    sec_sun=r_sun.content.split('【自選股新聞與公告】')[1].split('【美股與總經】')[0]
+    assert '延遲入庫重訊' in sec_sun and '週六早盤前公告' not in sec_sun

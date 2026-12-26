@@ -119,12 +119,11 @@ def expected_us_session(cutoff):
 
 def _watchlist_news(db,watched,cutoff,since,exclude):
     at=func.coalesce(Event.published_at,Event.first_seen_at)
-    floor=max(since,cutoff-timedelta(days=NEWS_DAYS))
     found=[]
     for inst in watched:
         about=[Event.tags.contains([inst.id]),Event.title.regexp_match('(^|[^0-9])'+re.escape(inst.code)+'([^0-9]|$)')]
         if len(inst.name)>1:about.append(Event.title.contains(inst.name,autoescape=True))
-        cond=[Event.first_seen_at<=cutoff,at<=cutoff,at>floor,or_(*about)]
+        cond=[Event.first_seen_at<=cutoff,Event.first_seen_at>since,at<=cutoff,at>=cutoff-timedelta(days=NEWS_DAYS),or_(*about)]
         if exclude:cond.append(Event.id.notin_(list(exclude)))
         rows=list(db.scalars(select(Event).where(*cond).order_by(at.desc(),Event.id).limit(5)))
         if rows:found.append((inst,rows))

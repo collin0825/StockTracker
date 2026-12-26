@@ -102,11 +102,11 @@ def news(db,cutoff,limit=20,length=300,since=None,exclude=()):
     """The news of the last days, the same for every step that is given any: what came since the last close goes first, then
     every source in turn (all announcements are one), the newest first. The time is that of the news itself; when the source
     does not say, it is when we first saw it. So old news does not become new because it was downloaded late.
-    When `since` is set (holiday digest), only events strictly newer than `since` and not in `exclude` are returned."""
+    When `since` is set (holiday digest), events first seen strictly after `since` (within NEWS_DAYS and not in `exclude`) are returned."""
     at=func.coalesce(Event.published_at,Event.first_seen_at);mark=since or last_close(db,cutoff);fresh=case((at>=mark,1),else_=0)
     source=case((Event.source.like(ANNOUNCEMENTS),'announcements'),else_=Event.source)
-    floor=max(since,cutoff-timedelta(days=NEWS_DAYS)) if since else cutoff-timedelta(days=NEWS_DAYS)
-    cond=[Event.first_seen_at<=cutoff,at<=cutoff,at>floor if since else at>=floor]
+    cond=[Event.first_seen_at<=cutoff,at<=cutoff,at>=cutoff-timedelta(days=NEWS_DAYS)]
+    if since is not None:cond.append(Event.first_seen_at>since)
     if exclude:cond.append(Event.id.notin_(list(exclude)))
     known=select(Event.id,at.label('at'),fresh.label('fresh'),func.row_number().over(partition_by=(fresh,source),order_by=(at.desc(),Event.id)).label('turn')).where(*cond).subquery()
     rows=db.execute(select(Event,known.c.at,known.c.fresh).join(known,known.c.id==Event.id).order_by(known.c.fresh.desc(),known.c.turn,known.c.at.desc(),Event.id).limit(limit))
