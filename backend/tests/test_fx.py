@@ -30,7 +30,8 @@ def account(db,name,currency='TWD',kind='bank',opening=0):
 
 
 def spend(db,amount,merchant,acct=None,**extra):
-    return ingest(db,{'amount':amount,'merchant':merchant,'account_id':acct.id if acct else None,'occurred_at':now()-timedelta(minutes=5),**extra},source='manual',space_id=OWNER,user_id=OWNER,enqueue_job=False)[0]
+    when=max(datetime.combine(TODAY,datetime.min.time(),TW),now()-timedelta(minutes=5))
+    return ingest(db,{'amount':amount,'merchant':merchant,'account_id':acct.id if acct else None,'occurred_at':when,**extra},source='manual',space_id=OWNER,user_id=OWNER,enqueue_job=False)[0]
 
 
 def test_net_worth_converts_every_account_to_twd(db):

@@ -30,7 +30,7 @@ class Phone:
         return True
     def update(self,text,sender=None,kind='private',**extra):
         self.number+=1;who=sender or self.me
-        return {'update_id':self.number,'message':{'message_id':self.number,'date':int(now().timestamp()),'chat':{'id':who if kind=='private' else -5,'type':kind},'from':{'id':who},'text':text,**extra}}
+        return {'update_id':self.number,'message':{'message_id':self.number,'date':int(chat.now().timestamp()),'chat':{'id':who if kind=='private' else -5,'type':kind},'from':{'id':who},'text':text,**extra}}
     def send(self,text,**k):self.receiver.dispatch(self.update(text,**k));self.db.expire_all();return self.last
     @property
     def last(self):return self.messages[max(self.messages)][0] if self.messages else ''
