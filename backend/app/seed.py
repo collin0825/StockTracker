@@ -2,7 +2,7 @@ import math
 import random
 from datetime import date,timedelta
 from sqlalchemy import select
-from .models import Agent,Source,Provider,Budget,Instrument,Fact,Schedule,WorkflowEvent
+from .models import Agent,Source,Provider,Budget,Instrument,Fact,Schedule,WorkflowEvent,AppSetting
 from .db import now
 from .config import settings
 from zoneinfo import ZoneInfo
@@ -91,6 +91,24 @@ def seed(db):
             ('event-postclose','盤後研究','17:50',[0,1,2,3,4],True,{}),
         ]:
             if db.get(WorkflowEvent,eid):db.add(Schedule(name=name,event_id=eid,time=time,weekdays=weekdays,trading_days_only=trade,action='event',source_ids=[],config=config))
+    seed_holiday_flow(db)
+
+
+def seed_holiday_flow(db):
+    """Once: add the non-trading-day digest flow. Never re-added if an admin later disables or deletes it."""
+    from .holiday_digest import HOLIDAY_FLOW_ID,HOLIDAY_SOURCES
+    if db.get(AppSetting,'seed:holiday_flow'):return
+    db.add(AppSetting(key='seed:holiday_flow',value={'added':True}))
+    preopen=db.get(WorkflowEvent,'event-preopen')
+    routes={k:v for k,v in ((preopen.config or {}).get('agent_routes') or {}).items() if k in ('A3','A6')} if preopen else {}
+    if not db.get(WorkflowEvent,HOLIDAY_FLOW_ID):
+        db.add(WorkflowEvent(id=HOLIDAY_FLOW_ID,name='休市日整理',description='休市日整理上一份報告以來的新聞、自選股公告與美股總經變化，不重貼台股收盤表。',
+            enabled=True,agent_ids=['A1','A2','A3','A6','A7'],source_ids=list(HOLIDAY_SOURCES),
+            config={'kind':'holiday','collection_minutes':5,'delivery_minutes':25,'deadline_minutes':35,'agent_routes':routes}))
+        db.flush()
+    if not db.scalar(select(Schedule.id).where(Schedule.event_id==HOLIDAY_FLOW_ID).limit(1)):
+        db.add(Schedule(name='休市日整理',event_id=HOLIDAY_FLOW_ID,time='08:00',weekdays=[0,1,2,3,4,5,6],trading_days_only=False,enabled=True,action='event',source_ids=[],config={'non_trading_days_only':True}))
+    db.flush()
 
 
 def seed_reader(db):

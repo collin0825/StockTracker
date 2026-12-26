@@ -22,6 +22,7 @@ export const between=(a,b)=>(parts(b)-parts(a)+1440)%1440
 export const WEEK=['一','二','三','四','五','六','日']
 export function days(t){
  const w=t.weekdays,all=w.join(),name=all==='0,1,2,3,4'?'週一至週五':all==='1,2,3,4,5'?'週二至週六':w.length===7?'每天':w.length>2&&w.at(-1)-w[0]===w.length-1?`週${WEEK[w[0]]}至週${WEEK[w.at(-1)]}`:'週'+w.map(x=>WEEK[x]).join('、')
+ if(t.non_trading_days_only)return w.length===7?'只在休市日':name+'（只在休市日）'
  return name+(t.trading_days_only?'（只在交易日）':'')
 }
 

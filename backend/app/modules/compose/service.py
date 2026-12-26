@@ -88,9 +88,10 @@ def _name(db,name,but=''):
 
 def _begins(row,t):
     """A schedule as the page describes it."""
-    row.time=t['time'];row.weekdays=sorted(set(t['weekdays']));row.trading_days_only=t['trading_days_only'];row.enabled=t['enabled'];row.timezone=t['timezone']
-    config={k:v for k,v in (row.config or {}).items() if k not in ('after_us_close','us_close_offset_minutes')}
-    row.config={**config,**({'after_us_close':True,'us_close_offset_minutes':t['offset']} if t['after_us_close'] else {})};return row
+    non_trading=bool(t.get('non_trading_days_only'))
+    row.time=t['time'];row.weekdays=sorted(set(t['weekdays']));row.trading_days_only=bool(t['trading_days_only']) and not non_trading;row.enabled=t['enabled'];row.timezone=t['timezone']
+    config={k:v for k,v in (row.config or {}).items() if k not in ('after_us_close','us_close_offset_minutes','non_trading_days_only')}
+    row.config={**config,**({'after_us_close':True,'us_close_offset_minutes':t['offset']} if t['after_us_close'] else {}),**({'non_trading_days_only':True} if non_trading else {})};return row
 
 
 def _new_time(db,flow,t):db.add(_begins(Schedule(name=flow.name,event_id=flow.id,action='event',source_ids=[],config={}),t))

@@ -91,7 +91,7 @@ def gather(db,cutoff,user_id,handed=()):
     steps before it, of which some have a place of their own in a report."""
     from .research_context import ordered_watchlist,industry_map,industry
     from .sector_analysis import market_industries
-    from .modules.compose.data import NO_NEWS,news,occasion,whole_market
+    from .modules.compose.data import MARKET,NO_NEWS,news,occasion,whole_market
     from .evidence import in_turn
     health=quality(db,cutoff);items=[]
     watched=ordered_watchlist(db,user_id) if user_id else [];industries=industry_map(db,cutoff);groups={};snapshots=[];watch_series=[]
@@ -145,7 +145,7 @@ def gather(db,cutoff,user_id,handed=()):
         data={'instrument':public(inst),'industry':sector,'bars_available':len(bars),'date':bars[-1]['date'] if bars else None,'close':bars[-1]['close'] if bars else None,'change':bars[-1]['close']/bars[-2]['close']-1 if len(bars)>1 else None}
         snapshots.append(data);groups.setdefault(sector,[]).append(data)
         if bars:
-            items.append({'id':'watch:'+inst.code+':'+bars[-1]['digest'][:12],'type':'watch','content':data})
+            items.append({'id':'watch:'+inst.code+':'+bars[-1]['digest'][:12],'type':'watch','content':{**data,'instrument':{**data['instrument'],'market':MARKET.get(inst.market,inst.market)}}})
             if len(watch_series)<4:watch_series.append({'name':inst.code+' '+inst.name,'bars':bars[-60:]})
     for sector,rows in groups.items():
         lines.append('▸ '+sector+f'｜自選 {len(rows)} 檔')
@@ -173,7 +173,7 @@ def gather(db,cutoff,user_id,handed=()):
     lines+=strategy_lines
     # The best of every strategy before the second best of any, as not all of them may fit into a model.
     for group,candidate in in_turn([[(group,x) for x in group['rows']] for group in strategy_analysis['strategies']]):
-        items.append({'id':'candidate:'+group['strategy_id']+':'+candidate['instrument']['id'],'type':'strategy_candidate','content':{'strategy':group['name'],'instrument':candidate['instrument'],'industry':candidate['industry'],'score':candidate['score'],'reasons':candidate['reasons'],'missing':candidate['missing']}})
+        inst_info=candidate['instrument'];items.append({'id':'candidate:'+group['strategy_id']+':'+inst_info['id'],'type':'strategy_candidate','content':{'strategy':group['name'],'instrument':{**inst_info,'market':MARKET.get(inst_info.get('market'),inst_info.get('market'))},'industry':candidate['industry'],'score':candidate['score'],'reasons':candidate['reasons'],'missing':candidate['missing']}})
     return SimpleNamespace(lines=lines,items=items,old=old,occasion=occasion(db,cutoff),health=health,index=index,sectors=sectors,analysis=analysis,sources=sources,snapshots=snapshots,groups=groups,watch_series=watch_series,strategy_analysis=strategy_analysis,strategy_chart=strategy_chart)
 
 
@@ -196,8 +196,52 @@ def conclusion(answer,objections):
     return lines+(['待補資料：'+'；'.join(answer['missing_data'])] if answer['missing_data'] else [])
 
 
+def _build_holiday_report(db,job_id,cutoff,user_id,payload,force_rules,provider_id,local_only,label,route,layered,handed):
+    from .holiday_digest import gather_holiday,holiday_title
+    from .modules.compose.questions import about_summary
+    from .step_output import shell
+    found=gather_holiday(db,cutoff,user_id,handed.results);items=found.items
+    title=holiday_title(label,cutoff)
+    head=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源摘要'];lines=[]
+    llm_result=None;route_attempts=[];prompt=question=None;started=monotonic();ask=(llm_flags(db)['enabled'] or local_only or route) and not force_rules
+    no_news=not found.has_updates
+    if ask and not no_news:
+        prompt=at_start(db,'report',payload);think=thinking(route,BY_ID['report']);question=about_summary(found,user_id,handed,prompt,layered);items=question.evidence['items']
+        try:
+            llm_result,route_attempts=analyze_routed('A6',question.evidence,route=route,provider_id=provider_id,local_only=local_only,output_model=question.output,system_prompt=question.prompt,until=payload.get('finish_by'),think=think,tokens=tokens(think),said=True);llm_result=question.whole(llm_result)
+            used_local=route_attempts[-1]['location']=='local' if route_attempts else local_only
+            head[2]='模式：'+('地端模型整理' if used_local else '雲端模型整理')
+            if layered:lines=conclusion(llm_result,question.objections)
+            else:
+                lines=['','【AI 整理重點】',llm_result['summary']]
+                for finding in llm_result['observations']:lines+=['▸ '+finding['topic']+'：'+finding['summary'],'反向觀察：'+'；'.join(finding['counterpoints']),'失效條件：'+finding['invalidation']]
+                if llm_result['missing_data']:lines.append('待補資料：'+'；'.join(llm_result['missing_data']))
+        except ValueError as exc:
+            route_attempts=getattr(exc,'attempts',None) or [{'status':'failed','reason':str(exc),'why':getattr(exc,'why',str(exc)),**{k:v for k,v in x.items() if k in ('think','check','said','words','seconds')}} for x in getattr(exc,'done',None) or [{}]]
+            head[2]='模式：來源摘要（AI 未完成，改列新聞標題）'
+            lines=['','AI 未完成或輸出驗證失敗，改列來源新聞標題。']
+    elif ask and no_news:
+        head[2]='模式：休市日無新消息'
+        keep(db,payload,'ok',shell('綜合研判','ok',summary='沒有新的重要消息。'),seconds=monotonic()-started,job_id=job_id,user_id=user_id)
+    if layered and (handed.results or handed.absent):
+        lines+=['']+opinions(handed)
+    body=[*head,*found.lines[:1],*lines,*found.lines[1:]] if (llm_result or layered) else [*head,*found.lines,*lines]
+    source_snapshot=[{'id':s.id,'name':s.name,'url':s.url,'status':s.status,'last_success_at':s.last_success_at,'key_required':bool(s.key_ref)} for s in found.sources]
+    report=Report(id=job_id,user_id=user_id,title=title,cutoff=cutoff,status='ai_reviewed' if llm_result else 'rules_only',content='\n'.join(body),
+        evidence=json_value({'holiday':True,'no_news':no_news,'since':found.since,'reported_event_ids':found.reported_event_ids,'us_meta':found.us_meta,'items':items,'watchlist_snapshot':[],'charts':{},
+        **({'prompt':prompt.ref} if prompt else {}),**({'layered':True,'absent':handed.absent,'objections':question.objections if question else {}} if layered else {}),
+        'steps':[{'step':x.step,'name':x.name,'output':x.output,'prompt':x.prompt,'model':x.model} for x in handed.results],
+        'source_snapshot':source_snapshot,'route':route,'route_attempts':shareable(route_attempts),'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
+    db.add(report);db.flush()
+    if prompt:
+        result=question.result(llm_result) if llm_result else None
+        keep(db,payload,'ok' if result else 'fallback',result,'' if result else why_not(route_attempts),monotonic()-started,**used_model(db,'A6',route_attempts,provider_id),prompt=prompt.ref,job_id=job_id,user_id=user_id,evidence=question.behind(result) if result else (),attempts=route_attempts)
+    return report
+
+
 def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_only=False,label=None,route=None,user_id=None,payload=None):
     """`payload`: of the job, when it is a step of a flow."""
+    from .holiday_digest import is_holiday_flow
     from .modules.compose.questions import about_summary
     existing=db.get(Report,job_id)
     if existing:return existing
@@ -205,7 +249,10 @@ def build_report(db,job_id,cutoff=None,force_rules=False,provider_id=None,local_
     # A report contains one person's watchlist and strategies. Scheduled AI reports are the system owner's.
     if not user_id:
         owner=system_owner(db);user_id=owner.id if owner else None
-    payload=payload or {};layered='version' in (payload.get('run') or {});handed=handed_over(db,payload,user_id);found=gather(db,cutoff,user_id,handed.results);items=found.items
+    payload=payload or {};layered='version' in (payload.get('run') or {});handed=handed_over(db,payload,user_id)
+    if is_holiday_flow(db,payload=payload):
+        return _build_holiday_report(db,job_id,cutoff,user_id,payload,force_rules,provider_id,local_only,label,route,layered,handed)
+    found=gather(db,cutoff,user_id,handed.results);items=found.items
     title=(label or '台股研究')+'・'+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%m/%d')
     head=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源與規則摘要'];lines=[]
     llm_result=None;route_attempts=[];prompt=question=None;started=monotonic();ask=(llm_flags(db)['enabled'] or local_only or route) and not force_rules
@@ -422,13 +469,15 @@ def handle_job(db,job):
         report=build_report(db,job.id,datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else None,p.get('force_rules',False),p.get('provider_id'),p.get('local_only',False),label=p.get('report_label'),route=p.get('route'),user_id=p.get('user_id'),payload=p)
         if p.get('send_after') and telegram_ready(telegram_configuration(db,report_owner(db,report))):enqueue(db,'send_report',{'report_id':report.id,**{k:p[k] for k in ('user_id','run_id','run','step','event_id','scheduled_agent') if p.get(k)}},queue='monitor',priority=0,deadline=job.deadline_at)
         why=why_not(report.evidence.get('route_attempts') or []) if report.status=='rules_only' else ''
-        return {'report_id':report.id,'status':report.status,**({'why':why} if why else {})}
+        return {'report_id':report.id,'status':report.status,**({'no_news':True} if report.evidence.get('no_news') else {}),**({'why':why} if why else {})}
     if job.kind=='send_report':
         rid=p.get('report_id')
         if p.get('from_job'):
             dependency=db.get(Job,p['from_job']);rid=dependency.result.get('report_id') if dependency else None
         report=db.get(Report,rid) if rid else None
-        if not report and p.get('from_job'):report=build_report(db,job.id,force_rules=True,label='盤前／盤後備援研究',payload=p)
+        if not report and p.get('from_job'):
+            from .holiday_digest import is_holiday_flow
+            report=build_report(db,job.id,force_rules=True,label='休市日整理' if is_holiday_flow(db,payload=p) else '盤前／盤後備援研究',payload=p)
         if not report and p.get('latest_report_date'):
             start=datetime.fromisoformat(p['latest_report_date']).replace(tzinfo=ZoneInfo('Asia/Taipei'))
             owner=system_owner(db)
@@ -439,15 +488,18 @@ def handle_job(db,job):
     if job.kind=='monitor_quote':return monitor_quote(db,p)
     if job.kind=='event_digest':
         cutoff=datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else now()
+        from .holiday_digest import is_holiday_flow,news_window
         from .modules.compose.data import news
         from .modules.compose.questions import NothingNew,about_digest
-        items=news(db,cutoff);why=AI_OFF;attempts=[];result=prompt=None;started=monotonic();name=BY_ID['digest'].name
+        owner=system_owner(db)
+        since,exclude,_=news_window(db,owner.id if owner else None,cutoff) if is_holiday_flow(db,payload=p) else (None,(),None)
+        items=news(db,cutoff,since=since,exclude=exclude);why=AI_OFF;attempts=[];result=prompt=None;started=monotonic();name=BY_ID['digest'].name
         summary={'mode':'rules','input_cutoff':cutoff.isoformat(),'items':items,'note':'來源摘要；未執行 LLM'}
         agent=db.get(Agent,'A3')
         if not items:
             none=NothingNew(name);keep(db,p,'ok',none.output,seconds=monotonic()-started,job_id=job.id);save_fact(db,'A3','global_event_digest',{**summary,'note':str(none)});return {'mode':'none','events':0,'note':str(none)}
         if (llm_flags(db)['enabled'] or p.get('local_only') or p.get('route')) and agent and agent.llm_enabled:
-            prompt=at_start(db,'digest',p);think=thinking(p.get('route'),BY_ID['digest']);question=about_digest(db,cutoff,name,prompt)
+            prompt=at_start(db,'digest',p);think=thinking(p.get('route'),BY_ID['digest']);question=about_digest(db,cutoff,name,prompt,since=since,exclude=exclude)
             try:
                 result,attempts=analyze_routed('A3',question.evidence,route=p.get('route'),provider_id=p.get('provider_id'),local_only=p.get('local_only',False),system_prompt=prompt,until=p.get('finish_by'),think=think,tokens=tokens(think),said=True)
                 summary={'mode':'llm','input_cutoff':cutoff.isoformat(),'items':items,'analysis':result,'route_attempts':shareable(attempts)};why=''

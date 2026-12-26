@@ -3,8 +3,8 @@
 正式環境執行在 Windows Server，這台 Mac 只用來開發。映像全部是 Linux，而 Docker Desktop [不支援 Windows Server](https://docs.docker.com/desktop/setup/install/windows-install/)，所以做法是：
 
 ```
-合併到 main ─▶ GitHub Actions ─▶ GHCR :latest
-                                   ▲ 每 5 分鐘詢問，不開對外連接埠
+合併到 main ─▶ GitHub Actions 檢查 ─▶ 你按「部署到主機」 ─▶ GHCR :latest
+                                                                 ▲ 每 5 分鐘詢問，不開對外連接埠
 Windows Server
   └ WSL2 專用 Ubuntu「wealth-os」
       ├ Docker Engine：網站、API、worker、資料庫、Prometheus、Grafana
@@ -28,8 +28,8 @@ Windows 不用安裝 Python 或 Docker。
 
 **順序很重要。** 兩台主機同時執行時，報告會重複寄送，帳務也會分岔。
 
-1. **確認 Mac 不會自己更新**（已設定）。`python3 ~/.wealth-os/deploy.py status` 的 `channel` 要是 `none`，否則合併到 `main` 後新版會先裝到 Mac。
-2. **合併**：功能分支 → `dev` → `main`，等 GitHub Actions 發佈 `:latest`。
+1. **確認 Mac 不會自己更新**（已設定）。`python3 ~/.wealth-os/deploy.py status` 的 `channel` 要是 `none`，否則新版會先裝到 Mac。
+2. **合併並選定版本**：功能分支 → `dev` → `main`，等檢查完成，再[按「部署到主機」](deploy.md#怎麼按部署)發佈 `:latest`。
 3. **準備伺服器**：把 `scripts/windows/` 複製過去，用系統管理員身分的 PowerShell 執行。第一次可能要求重新開機，開機後再執行一次。
 
    ```powershell

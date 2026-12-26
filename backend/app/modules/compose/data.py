@@ -17,6 +17,7 @@ TAIPEI=ZoneInfo('Asia/Taipei')
 CLOSE=time(13,30)
 NEWS_DAYS=7
 NO_NEWS='沒有新的新聞'
+MARKET={'TWSE':'上市','TPEX':'上櫃'}
 ANNOUNCEMENTS='%_announcements'
 FIGURES={'income_statement':{'eps':('基本每股盈餘（元）','基本每股盈餘(元)','基本每股盈餘','EPS','eps'),'net_income':('本期淨利（淨損）','本期淨利(淨損)')}}
 
@@ -64,8 +65,8 @@ def whole_market(analysis,index):
         else:old['market']=['加權指數不是最新交易日的，沒有交給 AI']
     for x in analysis.get('market_institutional_amounts',[]):markets.setdefault((x['market'],x['date']),{})[x['investor']]=x['net_twd']
     for (market,day),amounts in markets.items():
-        if _current(analysis,market,day):items.append({'id':f'institutions:{market}:{day}','type':'institutions','content':{'market':market,'date':day,'net_buy_twd':amounts}})
-        else:old.setdefault('institutions',[]).append({'TWSE':'上市','TPEX':'上櫃'}[market]+'三大法人總額不是最新交易日的，沒有交給 AI')
+        if _current(analysis,market,day):items.append({'id':f'institutions:{market}:{day}','type':'institutions','content':{'market':MARKET.get(market,market),'date':day,'net_buy_twd':amounts}})
+        else:old.setdefault('institutions',[]).append(MARKET.get(market,market)+'三大法人總額不是最新交易日的，沒有交給 AI')
     return items,old
 
 
@@ -97,13 +98,17 @@ def occasion(db,cutoff):
     day=cutoff.astimezone(TAIPEI);return {'date':day.date().isoformat(),'weekday':'星期'+'一二三四五六日'[day.weekday()],'last_close':f'{last_close(db,cutoff):%Y-%m-%d %H:%M}'}
 
 
-def news(db,cutoff,limit=20,length=300):
+def news(db,cutoff,limit=20,length=300,since=None,exclude=()):
     """The news of the last days, the same for every step that is given any: what came since the last close goes first, then
     every source in turn (all announcements are one), the newest first. The time is that of the news itself; when the source
-    does not say, it is when we first saw it. So old news does not become new because it was downloaded late."""
-    at=func.coalesce(Event.published_at,Event.first_seen_at);since=last_close(db,cutoff);fresh=case((at>=since,1),else_=0)
+    does not say, it is when we first saw it. So old news does not become new because it was downloaded late.
+    When `since` is set (holiday digest), events first seen strictly after `since` (within NEWS_DAYS and not in `exclude`) are returned."""
+    at=func.coalesce(Event.published_at,Event.first_seen_at);mark=since or last_close(db,cutoff);fresh=case((at>=mark,1),else_=0)
     source=case((Event.source.like(ANNOUNCEMENTS),'announcements'),else_=Event.source)
-    known=select(Event.id,at.label('at'),fresh.label('fresh'),func.row_number().over(partition_by=(fresh,source),order_by=(at.desc(),Event.id)).label('turn')).where(Event.first_seen_at<=cutoff,at<=cutoff,at>=cutoff-timedelta(days=NEWS_DAYS)).subquery()
+    cond=[Event.first_seen_at<=cutoff,at<=cutoff,at>=cutoff-timedelta(days=NEWS_DAYS)]
+    if since is not None:cond.append(Event.first_seen_at>since)
+    if exclude:cond.append(Event.id.notin_(list(exclude)))
+    known=select(Event.id,at.label('at'),fresh.label('fresh'),func.row_number().over(partition_by=(fresh,source),order_by=(at.desc(),Event.id)).label('turn')).where(*cond).subquery()
     rows=db.execute(select(Event,known.c.at,known.c.fresh).join(known,known.c.id==Event.id).order_by(known.c.fresh.desc(),known.c.turn,known.c.at.desc(),Event.id).limit(limit))
     return [{'id':x.id,'type':'news','title':x.title,'summary':brief(x,length),'source':x.source,'url':x.url,'published_at' if x.published_at else 'received_at':when.astimezone(TAIPEI).isoformat(timespec='minutes'),'after_last_close':bool(new)} for x,when,new in rows]
 

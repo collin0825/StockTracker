@@ -105,7 +105,9 @@ stock-research/
 │  └─ grafana/         監控圖表
 ├─ gateway/            Apple Pay 記帳的對外入口（選用）
 ├─ browser-tests/      用真的瀏覽器操作的測試
+├─ config/             不含秘密的設定檔範本（`dev.env.example`、`prod.env.example`）
 ├─ scripts/            產生設定、測試、部署、搬家
+│  ├─ local/           在 Mac 上試用的網站
 │  └─ windows/         Windows Server 安裝
 ├─ docs/               說明文件、截圖、第三方授權
 ├─ .github/workflows/  GitHub 自動檢查
@@ -599,23 +601,28 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 | `monitoring/prometheus/` | 收集哪些數字、什麼情況要告警 |
 | `monitoring/grafana/build_dashboards.py` | 打包時在容器裡產生監控圖表 |
 | `browser-tests/` | 家庭共用帳本、離線記帳、每頁外觀、研究頁的操作、註冊與登入、拍照記帳、帳單匯入的瀏覽器測試 |
-| `scripts/configure.sh` | 建立 `.env` |
+| `scripts/configure.sh` | 從 `config/*.env.example` 建立設定檔並補齊隨機密碼與金鑰 |
 | `scripts/test.sh`、`scripts/test-ui.sh` | 執行後端測試、瀏覽器測試 |
 | `scripts/test-proxy.sh` | 確認沒有人能假冒 Tailscale 身分或來源位址 |
+| `scripts/test-local.sh` | 確認試用的網站拿不到正式版的密碼與金鑰，也不會寄送訊息 |
 | `scripts/deploy.py` | 自動更新：先備份，失敗就退回上一版；也能用備份還原 |
+| `scripts/release.py` | 按「部署到主機」時執行：確認版本可以用，再把 `latest` 指過去 |
+| `scripts/local.sh`、`scripts/local/` | 在 Mac 上啟動試用的網站，見 [在 Mac 上試用](local-dev.md) |
 | `scripts/export.sh` | 搬到另一台主機時打包資料 |
 | `scripts/windows/` | Windows Server 的安裝腳本 |
-| `.github/workflows/ci.yml` | 開 PR 時自動測試與打包 |
+| `.github/workflows/ci.yml` | 開 PR 時自動測試，合併後打包 |
+| `.github/workflows/deploy.yml` | 「部署到主機」按鈕 |
 
 **監控**：api、scheduler 和 worker 各自提供一頁數字，Prometheus 每 15 秒來讀一次，並依 `rules.yml` 判斷要不要告警；scheduler 再把告警送到系統管理員的 Telegram。Grafana 只負責把 Prometheus 的數字畫成圖。見 [監控](observability.md)。
 
 **部署**：
 
-1. 功能分支開 PR 到 `dev`，GitHub 執行後端測試、前端建置與瀏覽器測試。
-2. `dev` 合併到 `main`，GitHub 產生新的容器映像。
-3. 正式主機每 5 分鐘檢查一次。有新版時先備份資料庫，再更新並檢查是否正常；失敗就換回上一版，新增的資料會保留。
+1. 功能分支開 PR 到 `dev`，GitHub 執行後端測試、前端建置與瀏覽器測試。合併後，Mac 上的 dev 會自動更新，可以先試用。
+2. 開 PR 把 `dev` 合併到 `main`，由使用者同意。GitHub 產生新的容器映像，這時主機還不會更新。
+3. 使用者在 GitHub 按「部署到主機」，選定要上線的版本。
+4. 正式主機每 5 分鐘檢查一次。有選定的新版時先備份資料庫，再更新並檢查是否正常；失敗就換回上一版，新增的資料會保留。
 
-這台 Mac 只監看、不自動更新。步驟見 [部署](deploy.md)、[Windows Server](windows-server.md)、[GitHub 檢查](github-actions.md)、[備份與還原](backup.md)。
+正式版在 Windows 主機上，開發用的 Mac 不執行它。步驟見 [部署](deploy.md)、[Windows Server](windows-server.md)、[GitHub 檢查](github-actions.md)、[備份與還原](backup.md)。
 
 ## 12. 開發與測試
 
@@ -634,12 +641,13 @@ sh scripts/test-proxy.sh                # 確認 nginx 沒有讓人假冒身分
 
 後端測試不能連外，向量用假資料代替。Podman 虛擬機不大，一次只跑一種測試。
 
-改完程式後重新打包並更新：
+改完程式後，在 `http://localhost:8288` 試用。它有自己的資料庫，不影響正式版：
 
 ```bash
-podman compose build api web
-podman compose up -d
+sh scripts/local.sh feature up
 ```
+
+合併到 `dev` 之後，Mac 上的 `http://localhost:8188` 會自動更新，用的是正式資料的副本。兩者的差別見 [在 Mac 上試用](local-dev.md)。
 
 幾個約定：
 

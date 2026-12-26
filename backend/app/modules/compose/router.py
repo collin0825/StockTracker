@@ -33,6 +33,7 @@ class TimeInput(Strict):
     time:Clock
     weekdays:list[Annotated[int,Field(ge=0,le=6)]]=Field(min_length=1,max_length=7)
     trading_days_only:bool=False
+    non_trading_days_only:bool=False
     enabled:bool=True
     timezone:str=Field('Asia/Taipei',min_length=1,max_length=60)
     after_us_close:bool=False
@@ -42,6 +43,7 @@ class TimeInput(Strict):
     def known_zone(self):
         try:ZoneInfo(self.timezone)
         except Exception:raise ValueError('不支援的時區')
+        if self.trading_days_only and self.non_trading_days_only:raise ValueError('不能同時選擇「只在交易日」和「只在休市日」')
         return self
 
 

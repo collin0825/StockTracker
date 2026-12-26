@@ -99,6 +99,8 @@ jobs:
         run: docker run --rm --network none --entrypoint cat localhost/twstock-backend:0.2 /app/release/compose.yaml | cmp - compose.yaml
       - name: The web servers let nobody claim an identity or an address
         run: sh scripts/test-proxy.sh
+      - name: The copies for trying things out cannot act as the real one
+        run: sh scripts/test-local.sh
       - run: docker compose up -d web
       - name: The web page and the API behind it answer
         run: |
@@ -126,8 +128,9 @@ jobs:
   images:
     # Images are published after all checks pass, only for pushes to dev/main and
     # version tags (never for pull requests, so fork code cannot push packages).
-    #   dev  -> :dev, :sha-<short>      main -> :latest, :main, :sha-<short>
+    #   dev  -> :dev, :sha-<short>      main -> :main, :sha-<short>
     #   vX.Y.Z -> :X.Y.Z, :X.Y
+    # Never :latest. That is what the host installs, and only deploy.yml moves it, when somebody presses the button.
     if: github.event_name == 'push'
     needs: [backend, frontend, smoke]
     runs-on: ubuntu-latest
@@ -162,11 +165,11 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}/${{ matrix.name }}
+          flavor: latest=false   # it would be added to version tags otherwise
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=ref,event=branch
-            type=raw,value=latest,enable={{is_default_branch}}
             type=sha,enable=${{ github.ref_type == 'branch' }}
       - uses: docker/build-push-action@v6
         with:

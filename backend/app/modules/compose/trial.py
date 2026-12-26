@@ -98,10 +98,19 @@ def _prompt(db,step,flow):
 
 def _question(db,flow,step,layout,prompt,rows,lost,shape,cutoff,user_id):
     """The same as in a real run (workflows.py, run.py), about what is known right now."""
+    from ...holiday_digest import gather_holiday,is_holiday_flow,news_window
     from ...workflows import gather
     above=[x for x in before(shape,step.id)];handed=Handed([rows[x['id']] for x in above if x['id'] in rows],[{'role':x['name'],'why':lost[x['id']]} for x in above if x['id'] in lost])
-    if step.id=='digest':return about_digest(db,cutoff,step.name,prompt),handed
-    if step.id=='report':return about_summary(gather(db,cutoff,user_id),user_id,handed,prompt,True),handed
+    holiday=is_holiday_flow(db,flow.id)
+    if step.id=='digest':
+        since,exclude,_=news_window(db,user_id,cutoff) if holiday else (None,(),None)
+        return about_digest(db,cutoff,step.name,prompt,since=since,exclude=exclude),handed
+    if step.id=='report':
+        if holiday:
+            found=gather_holiday(db,cutoff,user_id,handed.results)
+            if not found.has_updates:raise NothingNew(step.name)
+            return about_summary(found,user_id,handed,prompt,True),handed
+        return about_summary(gather(db,cutoff,user_id),user_id,handed,prompt,True),handed
     return about_role(db,cutoff,user_id,snapshot(db.get(ResearchRole,step.id),step.name,layout),handed,prompt),handed
 
 

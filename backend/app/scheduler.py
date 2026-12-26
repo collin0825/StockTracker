@@ -93,16 +93,19 @@ def dispatch(db,schedule,stamp,manual=False,due=None,before=()):
 def signature(schedule,since):
     """Everything that decides when it runs. A change means a new plan, and nothing of a new plan was missed."""
     c=schedule.config
-    return [since,schedule.time,schedule.timezone,schedule.weekdays,schedule.trading_days_only,c.get('run_date'),c.get('after_us_close'),c.get('us_close_offset_minutes')]
+    return [since,schedule.time,schedule.timezone,schedule.weekdays,schedule.trading_days_only,bool(c.get('non_trading_days_only')),c.get('run_date'),c.get('after_us_close'),c.get('us_close_offset_minutes')]
 
 
 def planned_times(db,schedule):
-    tz=ZoneInfo(schedule.timezone);config=schedule.config
+    tz=ZoneInfo(schedule.timezone);config=schedule.config;non_trading=bool(config.get('non_trading_days_only'))
     def times(start,end):
         for day in days(start,end,tz):
             if day.weekday() not in schedule.weekdays or config.get('run_date',day.isoformat())!=day.isoformat() or day.isoformat() in config.get('skip_dates',[]):continue
             planned=at(day,post_us_close_time(day,config.get('us_close_offset_minutes',15)) if config.get('after_us_close') else schedule.time,tz)
-            if not schedule.trading_days_only or is_trading_day(db,planned.astimezone(TZ).date()):yield planned
+            d=planned.astimezone(TZ).date()
+            if schedule.trading_days_only and not is_trading_day(db,d):continue
+            if non_trading and is_trading_day(db,d):continue
+            yield planned
     return times
 
 

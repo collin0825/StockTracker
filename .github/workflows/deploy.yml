@@ -1,0 +1,37 @@
+# The button that makes a version live: it points the `latest` images at it, and the host installs
+# what `latest` is within five minutes (docs/deploy.md). Merging to main alone changes nothing there.
+name: 部署到主機
+run-name: 部署 ${{ inputs.version || 'main 最新的版本' }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本（留空 = main 最新的那一版。要換成舊版本，填它的提交編號，例如 860a3e5）
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: read     # whether the checks of this version passed
+  packages: write   # to move `latest`
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # to find older versions and compare their migrations
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check the version, then make it the one to install
+        run: python3 scripts/release.py
+        env:
+          VERSION: ${{ inputs.version }}   # never put into the command itself
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
