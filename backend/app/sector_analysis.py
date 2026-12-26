@@ -1,7 +1,7 @@
 """Market-wide industry evidence, independent of the user's watchlist."""
 from datetime import timedelta
 from zoneinfo import ZoneInfo
-from sqlalchemy import select,func
+from sqlalchemy import select,func,and_,or_
 from .db import now
 from .models import Instrument,Bar,Fact,Event
 from .data import number,parse_date,json_value
@@ -68,18 +68,20 @@ def market_industries(db,cutoff=None):
     sessions={}
     for inst in instruments:
         if inst.id in bars:sessions[inst.market]=max(sessions.get(inst.market,bars[inst.id][0]['date']),bars[inst.id][0]['date'])
-    facts=list(db.scalars(select(Fact).where(Fact.dataset.in_(['institutional_flows','stock_trading']),Fact.ingested_at<=cutoff,Fact.ingested_at>=cutoff-timedelta(days=45)).order_by(Fact.ingested_at,Fact.id)))
+    session_dates={s.isoformat() for s in sessions.values()}
+    want=[Fact.dataset=='institutional_flows']
+    if session_dates:want.append(and_(Fact.dataset=='stock_trading',or_(Fact.payload['date'].astext.in_(session_dates),Fact.payload['Date'].astext.in_(session_dates))))
     chip={};trading={};chip_dates={}
-    for fact in facts:
-        if not fact.instrument_id:continue
-        try:d=parse_date(fact.payload.get('date') or fact.payload.get('Date'))
+    for dataset,iid,source,payload in db.execute(select(Fact.dataset,Fact.instrument_id,Fact.source,Fact.payload).where(Fact.ingested_at<=cutoff,Fact.ingested_at>=cutoff-timedelta(days=45),Fact.instrument_id.is_not(None),or_(*want)).order_by(Fact.ingested_at,Fact.id)).yield_per(1000):
+        try:d=parse_date(payload.get('date') or payload.get('Date'))
         except (ValueError,TypeError,AttributeError):continue
         if d>day:continue
-        market=fact.instrument_id.split(':')[0]
-        if fact.dataset=='stock_trading':trading[(fact.instrument_id,d)]=fact
+        market=iid.split(':')[0]
+        if dataset=='stock_trading':
+            if d==sessions.get(market):trading[(iid,d)]=(source,number(payload.get('turnover_twd')))
         else:
-            chip[(fact.instrument_id,d)]=fact
             chip_dates[market]=max(chip_dates.get(market,d),d)
+            if d==sessions.get(market):chip[(iid,d)]=(source,institutional_row(payload,market))
     events=list(db.scalars(select(Event).where(Event.first_seen_at<=cutoff,Event.first_seen_at>=cutoff-timedelta(days=7),(Event.published_at<=cutoff)|Event.published_at.is_(None)).order_by(Event.first_seen_at.desc()).limit(100)))
     event_rows=[];by_sector={}
     for event in events:
@@ -94,13 +96,13 @@ def market_industries(db,cutoff=None):
         bar=rows[0];close=float(bar['close']);change=close/float(rows[1]['close'])-1 if len(rows)>1 else None
         name=industry(inst,mapping);s=sessions[inst.market]
         trading_fact=trading.get((inst.id,s));chip_fact=chip.get((inst.id,s))
-        turnover=number(trading_fact.payload.get('turnover_twd')) if trading_fact else None
-        net=institutional_row(chip_fact.payload,inst.market) if chip_fact else {}
+        turnover=trading_fact[1] if trading_fact else None
+        net=chip_fact[1] if chip_fact else {}
         total=net.get('total_net_shares');value=total*close if total is not None else None
         row={'id':inst.id,'code':inst.code,'name':inst.name,'industry':name,'date':s.isoformat(),'close':close,'change':change,'turnover_twd':turnover,'institutional_net_estimate_twd':value,'chip':net}
         stocks.append(row);sources.add(bar['source'])
-        if trading_fact:sources.add(trading_fact.source)
-        if chip_fact:sources.add(chip_fact.source)
+        if trading_fact:sources.add(trading_fact[0])
+        if chip_fact:sources.add(chip_fact[0])
         group=groups.setdefault(name,{'industry':name,'stocks':0,'changes':[],'advancers':0,'decliners':0,'unchanged':0,'turnover_twd':0,'turnover_covered':0,'chip_covered':0,'institutional_net_estimate_twd':0,'foreign_net_estimate_twd':0,'trust_net_estimate_twd':0,'dealer_net_estimate_twd':0,'dates':set()})
         group['stocks']+=1;group['dates'].add(s.isoformat())
         if change is not None:

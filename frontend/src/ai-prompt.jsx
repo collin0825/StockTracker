@@ -20,7 +20,7 @@ function Side({title,side,against}){
 /** prompt: as the API shows it. scope: a flow, or '' for all of them. reach: names of the flows that get the text when it is put to use.
     onTry: tries the text in use, where there is a way to do that. main: whether trying is what the page is for. */
 export function PromptEditor({prompt,scope='',scopeName='',reach=[],act,busy,onTry,main=false,limits}){
- const again=useContext(Again),mine=prompt.scopes.find(x=>x.scope===scope),shared=prompt.scopes.find(x=>x.scope===''),used=mine?.active||(scope?shared?.active:null),base=used?.text??prompt.text,draft=mine?.draft,start=draft?.text??base
+ const again=useContext(Again),mine=prompt.scopes.find(x=>x.scope===scope),shared=prompt.scopes.find(x=>x.scope===''),ownDefault=scope?prompt.defaults?.[scope]:null,used=mine?.active||(scope&&!ownDefault?shared?.active:null),base=used?.text??ownDefault??prompt.text,draft=mine?.draft,start=draft?.text??base
  const [text,setText]=useState(start),[note,setNote]=useState(draft?.note||''),[sample,setSample]=useState(''),[past,setPast]=useState(false),[look,setLook]=useState(null),[result,setResult]=useState(null),last=useRef(start)
  const path='/prompts/'+encodeURIComponent(prompt.id),dirty=text.trim()!==start.trim(),same=text.trim()===base.trim(),begun=!!used||!prompt.made,max=limits?.max_text
  const trial=useTrial(x=>{if(x.result?.draft)setResult(x.result);again();outlook()},x=>x.kind==='prompt_trial'&&x.prompt===prompt.id&&(x.flow_id||'')===scope)

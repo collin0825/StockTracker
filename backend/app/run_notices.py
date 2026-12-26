@@ -63,7 +63,8 @@ def about_ai(steps,jobs):
     asked=[s for s in steps if s['ai'] and s['state']!='skipped'];lost=[s for s in asked if not fine(s)];made={j.payload.get('step'):j.result for j in jobs if not j.payload.get('user_id')}
     if any(s['state'] in OPEN for s in asked):return '還沒有做完'
     wrote=lambda s:{'report':made.get('report',{}).get('status')=='ai_reviewed','digest':made.get('digest',{}).get('mode')=='llm'}.get(s['id'],True)
-    good=[s for s in asked if s['state']=='ok' and wrote(s)];off=[s for s in asked if s not in lost and (switched_off(s) or s['id']=='report' and s not in good)]
+    idle=lambda s:s['id']=='report' and bool(made.get('report',{}).get('no_news'))
+    good=[s for s in asked if s['state']=='ok' and wrote(s)];off=[s for s in asked if s not in lost and not idle(s) and (switched_off(s) or s['id']=='report' and s not in good)]
     if not good+lost+off:return '沒有用到'
     named=lambda rows:'、'.join('「'+s['name']+'」' for s in rows);without=any(s['id']=='report' for s in lost+off)
     return '，'.join(x for x in ('有使用' if good else '沒有使用',f'但{named(lost)}沒有完成' if good and lost else '',f'{named(off)}的 AI 沒有開啟' if off else '','報告改用程式整理的內容' if without else '') if x)

@@ -208,6 +208,7 @@ def test_only_a_free_model_at_home(db,home):
 
 
 def test_a_trial_waits_for_the_flows(db,home,model,monkeypatch):
+    for s in db.scalars(select(Schedule).where(Schedule.event_id!='event-preopen')):s.enabled=False
     preopen=db.scalar(select(Schedule).where(Schedule.event_id=='event-preopen'));preopen.enabled=True;preopen.weekdays=list(range(7));preopen.trading_days_only=False
     from app.models import AppSetting
     db.add(AppSetting(key='scheduler',value={'enabled':True}));local=lambda minutes:(now()+timedelta(minutes=minutes)).astimezone(trial_zone()).strftime('%H:%M')

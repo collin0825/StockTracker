@@ -250,7 +250,7 @@ def flows(db,user_id,stamp=None):
             if s.config.get('archived'):archived.append(s);continue
             at=post_us_close_time(stamp.astimezone(ZoneInfo(s.timezone)).date(),s.config.get('us_close_offset_minutes',15)) if s.config.get('after_us_close') else s.time
             coming=next_time(db,s,stamp) if s.enabled and flow.enabled else None
-            times.append({'schedule_id':s.id,'name':s.name,'enabled':s.enabled,'timezone':s.timezone,'weekdays':s.weekdays,'trading_days_only':s.trading_days_only,'after_us_close':bool(s.config.get('after_us_close')),'offset':s.config.get('us_close_offset_minutes',15),**moments(flow,at),'next_at':iso(coming)})
+            times.append({'schedule_id':s.id,'name':s.name,'enabled':s.enabled,'timezone':s.timezone,'weekdays':s.weekdays,'trading_days_only':s.trading_days_only,'non_trading_days_only':bool(s.config.get('non_trading_days_only')),'after_us_close':bool(s.config.get('after_us_close')),'offset':s.config.get('us_close_offset_minutes',15),**moments(flow,at),'next_at':iso(coming)})
         chosen=[x for x in sources if x.id in flow.source_ids];steps=[];version=L.in_use(db,flow.id);draft=L.one(db,flow.id,'draft')
         for step,layer in L.steps_in(db,flow):
             view={**{k:getattr(step,k) for k in ('id','name','kind','agent','does','reads','makes')},'layer':layer,'made':step.id not in BY_ID,'ai':bool(step.prompt),'prompt':step.prompt or None,'enabled':step.agent not in off}

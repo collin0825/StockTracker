@@ -1,5 +1,6 @@
 """An update of the tables (app/bootstrap.py): all of it with the row rules, or nothing. A failed update goes back to the
 previous release without this step, so what it leaves behind is what the program then runs on."""
+import logging
 import re
 import shutil
 from pathlib import Path
@@ -77,6 +78,19 @@ def test_missing_rules_are_seen_by_the_program_and_told(db):
     assert look()==sorted(rls.POLICIES) and [s.value for s in reported()]==[len(rls.POLICIES)]
     with owner_engine.begin() as c:rls.install(c)
     assert look()==[]
+
+
+def test_an_update_keeps_existing_loggers_enabled(fresh):
+    _,_,_,_,upgrade=fresh
+    log=logging.getLogger('app.modules.statements.pdf')
+    assert not logging.getLogger('app.bootstrap').disabled and not log.disabled
+    upgrade()
+    assert not logging.getLogger('app.bootstrap').disabled and not log.disabled
+    seen=[];handler=logging.Handler();handler.emit=lambda r:seen.append(r.getMessage())
+    root=logging.getLogger();root.addHandler(handler)
+    try:log.warning('kept-open')
+    finally:root.removeHandler(handler)
+    assert seen==['kept-open']
 
 
 def test_no_migration_ends_the_transaction_by_itself():

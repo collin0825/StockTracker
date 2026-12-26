@@ -206,7 +206,7 @@ def test_flows_with_their_times_steps_and_models(db,home,people):
     db.add(AppSetting(key='scheduler',value={'enabled':True}));db.add(Schedule(name='美股收盤後更新',event_id='event-usclose',enabled=False,time='05:15',action='event',config={'archived':True,'archived_reason':'清晨研究已經包含這些資料'}))
     db.scalar(select(Schedule).where(Schedule.event_id=='event-postclose')).enabled=False;db.commit()
     with TestClient(app) as c:data=c.get('/api/v1/research-flows').json()
-    flows={x['id']:x for x in data['flows']};pre=flows['event-preopen'];assert data['engine'] and {x['name'] for x in data['flows']}=={'盤前研究','盤後研究','美股資料更新'}
+    flows={x['id']:x for x in data['flows']};pre=flows['event-preopen'];assert data['engine'] and {x['name'] for x in data['flows']}=={'盤前研究','盤後研究','美股資料更新','休市日整理'}
     t=pre['times'][0];assert (t['start'],t['cutoff'],t['send'],t['deadline'])==('05:05','05:10','05:30','05:40') and pre['next_at'] and datetime.fromisoformat(pre['next_at']).astimezone(TPE).strftime('%H:%M')=='05:05' and pre['no_time'] is None
     assert flows['event-postclose']['next_at'] is None and flows['event-postclose']['times'] and flows['event-usclose']['no_time']=='清晨研究已經包含這些資料' and flows['event-usclose']['times']==[]
     steps={s['id']:s for s in pre['steps']};assert steps['digest']['model']['models'][0]['model']=='gemma-test' and steps['digest']['model']['models'][0]['usable'] and steps['digest']['prompt']=='digest' and not steps['quality']['ai'] and steps['tw']['does'] and [s['id'] for s in flows['event-usclose']['steps']]==['us']

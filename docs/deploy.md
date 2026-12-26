@@ -1,16 +1,98 @@
 # 自動部署
 
-> 正式環境是 Windows Server，安裝與搬家步驟見 [部署到 Windows Server](windows-server.md)。這台 Mac 已改成只監看、不自動更新（`--channel none`）。
+> 正式環境是 Windows Server，安裝與搬家步驟見 [部署到 Windows Server](windows-server.md)。正式版在那裡執行，開發用的 Mac 不執行它；Mac 上的試用網站見 [在 Mac 上試用](local-dev.md)。
 
-合併進 `main` 後，執行 Wealth OS 的主機會自己換成新版本。主機**主動去拉**映像，不需要對外開放任何連接埠，GitHub 上也沒有這台主機的任何憑證。
+## CD 怎麼運作
+
+整個開發到上線分成三個環境：**Mac 的 `feature`**、**Mac 的 `dev`**、**Windows 正式主機**。合併到 `main` 不會自動更新主機，必須等你手動按「部署到主機」。
+
+```text
+本機修改程式（feature）──PR──▶ dev ──PR──▶ main ──你按「部署到主機」──▶ Windows 正式主機
+    │                           │            │              │                  │
+    ▼                           ▼            ▼              ▼                  ▼
+Mac :8288                  GitHub CI    GitHub CI      deploy.yml         主機 systemd
+scripts/local.sh           發佈 :dev     發佈 :main     scripts/           每 5 分鐘執行
+讀 ~/.wealth-os/dev.env        │        與 :sha-…      release.py         deploy.py run
+                               ▼                       把 :latest         拉 :latest → 備份
+                           Mac launchd                 指到該版本          → 更新 → 健康檢查
+                           每 5 分鐘執行                                   （失敗自動退回）
+                           local.sh dev update
+                           Mac :8188
+                           讀 prod.env + safe.env
+```
+
+### 每個環境用哪個設定檔
+
+| 環境 | 執行位置 | 實際設定檔（不進 Git） | Git 裡的範本 | 預設網站埠（`WEB_PORT`） | 怎麼更新 |
+| --- | --- | --- | --- | --- | --- |
+| `feature` | Mac | `~/.wealth-os/dev.env` | `config/dev.env.example` | `8288` | 自己執行 `sh scripts/local.sh feature up` |
+| `dev` | Mac | `~/.wealth-os/prod.env`（再用 `~/.wealth-os/local/safe.env` 覆蓋） | `config/prod.env.example` | `8188` | 合併到 `dev` 後由 Mac 定時器每 5 分鐘自動拉 `:dev` |
+| 正式版 | Windows 主機（WSL Ubuntu） | `/root/.wealth-os/.env`（這就是主機的 `prod.env`） | `config/prod.env.example` | `8088`（未填時用預設值） | 合併到 `main` 後按「部署到主機」，主機定時器每 5 分鐘拉 `:latest` |
+
+有三個重點要特別留意：
+
+- **主機的 `/root/.wealth-os/.env` 就是主機的 `prod.env`**：對外連接埠（`WEB_PORT` 等）與 Ollama 位址（`OLLAMA_BASE_URL`）都由各自的設定檔控制；沒填連接埠時會沿用 `compose.yaml` 的預設值，主機不需為了範本更動任何設定。
+- **排程和 Telegram 的實際開關在網站（資料庫）裡**：設定檔裡的 `SCHEDULER_ENABLED`、`TELEGRAM_ENABLED` 等只是**第一次啟動空資料庫時的初始值**；系統上線後要開關排程或改 bot，請直接到網站頁面操作。
+- **Mac 的 `dev` 會用 `safe.env` 蓋掉正式設定裡的危險項目**：啟動 `dev` 時，`scripts/local.sh` 會疊上 `~/.wealth-os/local/safe.env`，強制關閉 Telegram、排程、付費雲端模型（`ALLOW_PAID_LLM=false`），並換成獨立的資料庫密碼與憑證加密金鑰、清空所有 bot token 與 API Key，避免和正式機搶 bot 或重複寄送報告。
+
+### 每一步對應的檔案
+
+| 步驟 | 對應檔案 | 負責做什麼 |
+| --- | --- | --- |
+| 設定檔範本與產生 | `config/dev.env.example`、`config/prod.env.example`、`scripts/configure.sh`、`scripts/configure.py` | 說明每個變數用途，並在首次執行時建立設定檔、補齊隨機密碼與金鑰 |
+| 服務與連接埠定義 | `compose.yaml`、`scripts/local/compose.yaml` | 定義所有容器與 `${WEB_PORT:-8088}` 等可調連接埠；Mac 試用版只開網站埠並限制記憶體 |
+| CI 檢查與發佈映像 | `.github/workflows/ci.yml` | PR 與推送 `dev`／`main` 時跑後端、前端、容器與瀏覽器測試，通過後推映像到 GHCR（`:dev`、`:main`、`:sha-…`，**不會動 `:latest`**） |
+| 點選上線版本 | `.github/workflows/deploy.yml`、`scripts/release.py` | 你按「部署到主機」時檢查版本在 `main` 上、測試全過、五個映像齊全，再把 `:latest` 指過去 |
+| 主機自動拉取與監看 | `scripts/deploy.py`（由主機 systemd 定時器執行） | 主機每 5 分鐘主動問 GHCR `:latest`；有新版就先備份再更新、驗收，失敗自動退回上一版，同時負責主機斷線告警 |
+| Mac 試用環境與自動更新 | `scripts/local.sh`、`scripts/local/clean.sql` | 啟動 `feature`／`dev`、匯入正式副本時清除所有憑證與登入紀錄，並用 Mac launchd 每 5 分鐘更新 `dev` |
+
+---
+
+上線分成三步，**合併到 `main` 不會更新主機**：
+
+1. **開 PR**，等檢查通過。
+2. **你同意並合併到 `main`**。GitHub 再檢查一次並產生這一版的映像，約 6 到 15 分鐘。
+3. **你按「部署到主機」**。主機約 5 分鐘內更新。
+
+主機**主動去拉**映像，不需要對外開放任何連接埠，GitHub 上也沒有這台主機的任何憑證。
 
 ```
-合併進 main ─▶ GitHub Actions 檢查與發佈映像 ─▶ GHCR :latest
+合併進 main ─▶ GitHub Actions 檢查與發佈映像 ─▶ GHCR :main、:sha-…
+你按「部署到主機」 ─▶ 確認這一版可以用 ─────────▶ GHCR :latest
                                                   ▲ 每 5 分鐘詢問一次
 主機定時器 ─▶ scripts/deploy.py run ───────────────┘
    發現新版本 → 等五個映像都到齊 → 下載 → 備份資料庫 → 啟動 → 健康檢查
                                                               └ 失敗 → 回復上一版
 ```
+
+## 怎麼按部署
+
+**電腦**
+
+1. 開 [部署到主機](https://github.com/collin0825/StockTracker/actions/workflows/deploy.yml)，並登入 GitHub。
+2. 按右邊的 **Run workflow**。
+3. 「Use workflow from」維持 `main`，版本**留空**。
+4. 按綠色的 **Run workflow**。
+
+**手機**：安裝 GitHub App 並登入，開這個專案 → **Actions** → **Workflows** → **部署到主機** → 執行。`main` 與版本的填法和電腦相同。
+
+等一分鐘左右，結果會出現在那次執行的頁面：
+
+| 顯示 | 意思 |
+| --- | --- |
+| 綠色「已選定 sha-…」 | 主機約 5 分鐘內會先備份再更新，更新成功或失敗都由告警 bot 通知 |
+| 「還在檢查」 | 剛合併，映像還沒做好，等檢查完成再按一次 |
+| 「檢查沒有通過」「缺少映像」 | 這一版不能用，主機不受影響 |
+
+按下後，程式會先確認這一版在 `main` 上、檢查通過、五個映像都有主機能用的版本，才會更動（`scripts/release.py`）。任何一項不符合就停下來，主機維持原樣。
+
+### 換回舊版本
+
+在「版本」填舊版的提交編號，例如 `860a3e5`，再按一次。
+
+**中間改過資料庫就不能這樣退**，按鈕會拒絕並說明原因：資料庫結構不會跟著程式退回，舊程式也認不得新的結構。這時在主機執行 `deploy.py rollback`，它會用上一版的程式搭配現在的資料庫，新增的資料都會保留。
+
+同一個版本在主機上失敗過，或是用 `rollback` 退掉，再按一次按鈕不會重裝。要重試，在主機執行 `deploy.py run --force`。
 
 ## 安裝
 
@@ -27,7 +109,7 @@ python3 scripts/deploy.py install
 
 | 選項 | 預設 | 說明 |
 | --- | --- | --- |
-| `--channel` | `latest` | `latest` 跟 `main`；`dev` 跟 `dev` 分支，適合測試機；`none` 只監看，不更新 |
+| `--channel` | `latest` | `latest` 是你按「部署到主機」選定的版本；`dev` 跟 `dev` 分支，適合測試機；`none` 只監看，不更新 |
 | `--interval` | `300` | 檢查間隔（秒） |
 | `--env-file` | 專案的 `.env` | 要複製的設定檔 |
 | `--from` | — | 接手另一台主機用 `scripts/export.sh` 打包的資料夾，首次部署時匯入 |
@@ -114,4 +196,4 @@ podman start -a twstock-research-migrate-1   # Windows 主機把 podman 換成 d
 ## 限制
 
 - 在 macOS 上，主機要開機、已登入，而且 Podman machine 在執行。Podman 沒開時會跳過，等它啟動後再部署；**不會替你啟動 Podman**。
-- 沒有驗證映像簽章，信任來自 GitHub 帳號與 `main` 的合併權限。所以要為 `main` 開啟分支保護，並為 GitHub 帳號開啟兩步驟驗證。
+- 沒有驗證映像簽章，信任來自 GitHub 帳號：能寫入這個專案的人，就能合併與按部署。所以要為 `main` 開啟[保護規則](github-actions.md#main-的保護規則)，並為 GitHub 帳號開啟兩步驟驗證。

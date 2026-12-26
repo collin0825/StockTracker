@@ -16,7 +16,7 @@ folder=$1
 [ ! -e "$folder" ] || [ -z "$(ls -A "$folder")" ] || fail "$folder 不是空的"
 database=$project-postgres-1
 "$engine" exec "$database" pg_isready -q -U twstock || fail '資料庫沒有在執行，請先啟動系統'
-"$engine" manifest inspect "$image:latest" >/dev/null 2>&1 || fail 'GitHub 還沒有發佈 latest 映像。先合併到 main 並等 GitHub Actions 完成，新主機才有版本可以執行'
+"$engine" manifest inspect "$image:latest" >/dev/null 2>&1 || fail 'GitHub 還沒有發佈 latest 映像。先在 GitHub 執行「部署到主機」選定版本，新主機才有版本可以執行'
 mkdir -p "$folder"
 # ExFAT and similar disks ignore permissions, so everybody on this computer could read the keys.
 chmod 755 "$folder"; before=$(ls -ld "$folder" | cut -c1-10); chmod 700 "$folder"

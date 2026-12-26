@@ -127,7 +127,20 @@ def entry(db,pid):
     return found
 
 
-def compose(entry,text=None):return (text or entry.text).strip()+'\n\n'+HEADER+'\n'+entry.rules
+def _holiday_defaults():
+    from ...holiday_digest import HOLIDAY_DIGEST_PROMPT,HOLIDAY_FLOW_ID,HOLIDAY_REPORT_PROMPT
+    return {('digest',HOLIDAY_FLOW_ID):HOLIDAY_DIGEST_PROMPT,('report',HOLIDAY_FLOW_ID):HOLIDAY_REPORT_PROMPT}
+
+
+def default_text(entry,scope=''):
+    return _holiday_defaults().get((entry.id,scope or ''),entry.text)
+
+
+def defaults_for(entry):
+    return {scope:text for (pid,scope),text in _holiday_defaults().items() if pid==entry.id}
+
+
+def compose(entry,text=None,scope=''):return (text or default_text(entry,scope)).strip()+'\n\n'+HEADER+'\n'+entry.rules
 
 
 def fingerprint(entry,text):

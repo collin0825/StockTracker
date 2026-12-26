@@ -13,7 +13,7 @@ def include_name(name,type_,parent_names):
 
 
 config=context.config
-if config.config_file_name:fileConfig(config.config_file_name)
+if config.config_file_name:fileConfig(config.config_file_name,disable_existing_loggers=False)
 given=config.attributes.get('connection')   # app/bootstrap.py: one transaction for the migrations and the row rules
 with nullcontext(given) if given is not None else owner_engine.connect() as connection:
     context.configure(connection=connection,target_metadata=Base.metadata,compare_type=True,include_schemas=True,include_name=include_name)

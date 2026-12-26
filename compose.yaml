@@ -24,7 +24,7 @@ services:
       POSTGRES_USER: twstock
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/configure.sh first}
       POSTGRES_DB: twstock
-    ports: ["127.0.0.1:55432:5432"]
+    ports: ["127.0.0.1:${POSTGRES_PORT:-55432}:5432"]
     volumes: ["database-vector:/var/lib/postgresql"]
     # PostgreSQL as process 1 inherits what others leave behind in the container, such as a health check that was
     # cut off on a busy machine. When such a stranger dies badly it assumes damage and restarts, dropping every connection.
@@ -44,7 +44,7 @@ services:
   api:
     <<: *backend
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-    ports: ["127.0.0.1:8008:8000"]
+    ports: ["127.0.0.1:${API_PORT:-8008}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
@@ -100,7 +100,7 @@ services:
     <<: *backend
     profiles: ["mcp-server"]
     command: ["python", "-m", "app.mcp_server"]
-    ports: ["127.0.0.1:8090:8090"]
+    ports: ["127.0.0.1:${MCP_PORT:-8090}:8090"]
     depends_on:
       api: {condition: service_healthy}
   web:
@@ -108,7 +108,7 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
-    ports: ["127.0.0.1:8088:8080"]
+    ports: ["127.0.0.1:${WEB_PORT:-8088}:8080"]
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped
@@ -120,7 +120,7 @@ services:
     build:
       context: .
       dockerfile: gateway/Dockerfile
-    ports: ["127.0.0.1:8089:8081"]
+    ports: ["127.0.0.1:${WEBHOOK_PORT:-8089}:8081"]
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped
@@ -132,7 +132,7 @@ services:
       dockerfile: monitoring/prometheus/Dockerfile
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
     volumes: ["prometheus:/prometheus"]
-    ports: ["127.0.0.1:9090:9090"]
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped
@@ -149,7 +149,7 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/wealth-os-overview.json
     volumes: ["grafana:/var/lib/grafana"]
-    ports: ["127.0.0.1:3000:3000"]
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
     depends_on: [prometheus]
     restart: unless-stopped
 volumes:
