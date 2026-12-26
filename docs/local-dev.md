@@ -5,12 +5,12 @@
 | | feature | dev | 正式版 |
 | --- | --- | --- | --- |
 | 內容 | 這個資料夾裡正在改的程式 | 已合併到 `dev` 的程式 | 你按「部署到主機」選定的版本 |
-| 網址 | `http://localhost:8288` | `http://localhost:8188` | `http://<主機>:18088` |
+| 網址（由 `WEB_PORT` 控制） | `http://localhost:8288`（預設） | `http://localhost:8188`（預設） | `http://<主機>:18088`（主機內預設 `8088`） |
 | 資料 | 24 檔編出來的股票 | 正式資料的副本 | 真的資料 |
-| 設定檔 | `~/.wealth-os/dev.env` | `~/.wealth-os/prod.env` | 主機上的 `.env` |
+| 設定檔 | `~/.wealth-os/dev.env`（範本：`config/dev.env.example`） | `~/.wealth-os/prod.env`＋`~/.wealth-os/local/safe.env`（範本：`config/prod.env.example`） | 主機的 `/root/.wealth-os/.env`（這就是主機的 `prod.env`） |
 | 帳號密碼 | `admin`，第一次的密碼在設定檔的 `INITIAL_ADMIN_PASSWORD` | 和正式版相同 | |
-| 排程、Telegram、備份 | 沒有 | 沒有 | 有 |
-| AI | 沒有 | 主機上的 Ollama；不會用付費的雲端模型 | 有 |
+| 排程、Telegram、備份 | 沒有 | 沒有（由 `safe.env` 與清理腳本強制關閉） | 有（實際開關在網站資料庫裡） |
+| AI | 預設關閉（要試再填 `OLLAMA_BASE_URL`） | 主機上的 Ollama；不會用付費的雲端模型 | 有 |
 | 更新 | 自己執行 `feature up` | 每 5 分鐘檢查一次 | 你按下按鈕之後 |
 
 兩個網址都只有這台 Mac 打得開。要同時登入兩個，其中一個把網址的 `localhost` 換成 `127.0.0.1`；用同樣的 `localhost`，登入一邊會讓另一邊登出。
@@ -31,7 +31,9 @@ sh scripts/local.sh feature down     # 停止，資料保留
 sh scripts/local.sh feature reset    # 停止，並刪掉資料
 ```
 
-第一次執行會自動建立 `dev.env`，密碼與金鑰都是隨機產生的。
+第一次執行會從 `config/dev.env.example` 自動建立 `dev.env`（內含 `WEB_PORT=8288`），密碼與金鑰都是隨機產生的。若既有設定檔少了 `WEB_PORT`，`scripts/local.sh` 會自動補上 `8288`（`dev` 則是補上 `8188`），不會動到其他設定。想改連接埠，直接改設定檔裡的 `WEB_PORT` 再重新啟動即可。
+
+完整的 CD 流程與各環境設定檔對照見 [自動部署：CD 怎麼運作](deploy.md#cd-怎麼運作)。
 
 ## 合併之後：dev
 

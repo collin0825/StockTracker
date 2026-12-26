@@ -105,6 +105,7 @@ stock-research/
 │  └─ grafana/         監控圖表
 ├─ gateway/            Apple Pay 記帳的對外入口（選用）
 ├─ browser-tests/      用真的瀏覽器操作的測試
+├─ config/             不含秘密的設定檔範本（`dev.env.example`、`prod.env.example`）
 ├─ scripts/            產生設定、測試、部署、搬家
 │  ├─ local/           在 Mac 上試用的網站
 │  └─ windows/         Windows Server 安裝
@@ -585,7 +586,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 | `monitoring/prometheus/` | 收集哪些數字、什麼情況要告警 |
 | `monitoring/grafana/build_dashboards.py` | 打包時在容器裡產生監控圖表 |
 | `browser-tests/` | 家庭共用帳本、離線記帳、每頁外觀、註冊與登入、拍照記帳、帳單匯入的瀏覽器測試 |
-| `scripts/configure.sh` | 建立 `.env` |
+| `scripts/configure.sh` | 從 `config/*.env.example` 建立設定檔並補齊隨機密碼與金鑰 |
 | `scripts/test.sh`、`scripts/test-ui.sh` | 執行後端測試、瀏覽器測試 |
 | `scripts/test-proxy.sh` | 確認沒有人能假冒 Tailscale 身分或來源位址 |
 | `scripts/test-local.sh` | 確認試用的網站拿不到正式版的密碼與金鑰，也不會寄送訊息 |

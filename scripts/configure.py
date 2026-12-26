@@ -6,6 +6,8 @@ import sys
 
 root=Path(__file__).resolve().parents[1]
 target=Path(sys.argv[1]) if len(sys.argv)>1 else root/'.env'
+kind=sys.argv[2] if len(sys.argv)>2 else ('dev' if target.name.startswith('dev.') else 'prod')
+template=root/'config'/f'{kind}.env.example'
 
 
 def age_key():
@@ -49,9 +51,10 @@ if target.exists():
         if 'INITIAL_ADMIN_PASSWORD' in added:print('首次登入：帳號 admin，密碼見 '+target.name+' 的 INITIAL_ADMIN_PASSWORD（登入後會要求變更）。')
     else:print(target.name+' 已存在，保留現有設定。')
 else:
+    if not template.is_file():raise SystemExit('找不到設定檔範本：'+str(template))
     password=secrets.token_hex(24)
-    content=(root/'.env.example').read_text().replace('replace-with-a-long-random-password',password)
+    content=template.read_text().replace('replace-with-a-long-random-password',password)
     content,_=fill(content)
     target.write_text(content)
     target.chmod(0o600)
-    print('已建立 '+target.name+' 與隨機密碼；LLM、Telegram 與自動排程均維持關閉。')
+    print('已從 '+template.name+' 建立 '+target.name+' 與隨機密碼；LLM、Telegram 與自動排程均維持關閉。')
