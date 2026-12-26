@@ -172,7 +172,7 @@ def last_sent(db,flow,user_id):
         elif kept:why=kept.why;last=next((x for x in reversed(kept.attempts) if x.get('check')),{})
         why=why or '沒有問模型'
     mine=kept is not None and kept.user_id in (None,user_id)
-    return {'at':iso(job.updated_at),'run_id':rid,'report_id':row.id if row and report_owner(db,row)==user_id else None,'ai':ai,'why':why,'rule':RULES.get(last.get('check'),''),'words':last.get('words',[]) if mine else []}
+    return {'at':iso(job.updated_at),'run_id':rid,'expected':bool(asked) and (ai or kept is not None or asked.status!='succeeded'),'report_id':row.id if row and report_owner(db,row)==user_id else None,'ai':ai,'why':why,'rule':RULES.get(last.get('check'),''),'words':last.get('words',[]) if mine else []}
 
 
 # ---------- when a role last worked ----------
@@ -250,7 +250,7 @@ def flows(db,user_id,stamp=None):
             if s.config.get('archived'):archived.append(s);continue
             at=post_us_close_time(stamp.astimezone(ZoneInfo(s.timezone)).date(),s.config.get('us_close_offset_minutes',15)) if s.config.get('after_us_close') else s.time
             coming=next_time(db,s,stamp) if s.enabled and flow.enabled else None
-            times.append({'schedule_id':s.id,'name':s.name,'enabled':s.enabled,'timezone':s.timezone,'weekdays':s.weekdays,'trading_days_only':s.trading_days_only,'after_us_close':bool(s.config.get('after_us_close')),**moments(flow,at),'next_at':iso(coming)})
+            times.append({'schedule_id':s.id,'name':s.name,'enabled':s.enabled,'timezone':s.timezone,'weekdays':s.weekdays,'trading_days_only':s.trading_days_only,'after_us_close':bool(s.config.get('after_us_close')),'offset':s.config.get('us_close_offset_minutes',15),**moments(flow,at),'next_at':iso(coming)})
         chosen=[x for x in sources if x.id in flow.source_ids];steps=[];version=L.in_use(db,flow.id);draft=L.one(db,flow.id,'draft')
         for step,layer in L.steps_in(db,flow):
             view={**{k:getattr(step,k) for k in ('id','name','kind','agent','does','reads','makes')},'layer':layer,'made':step.id not in BY_ID,'ai':bool(step.prompt),'prompt':step.prompt or None,'enabled':step.agent not in off}

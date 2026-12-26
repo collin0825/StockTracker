@@ -19,7 +19,7 @@
 
 五個套件目前都是公開的（映像內不含 `.env` 或任何金鑰），所以部署主機不用登入 GHCR。**主機只安裝 `latest`，而只有「部署到主機」會改它**，見 [自動部署](deploy.md) 與 [部署到 Windows Server](windows-server.md)。直接用 `podman compose up --build` 時仍使用本機建置的 `localhost/twstock-*` 映像。
 
-標準GitHub-hosted runner可執行批次與CI，不負責常駐網站或保存正式PostgreSQL。正式網頁、API、資料庫與每日05:30／18:30交付仍由原本Podman服務及資料庫中的排程管理。
+標準GitHub-hosted runner可執行批次與CI，不負責常駐網站或保存正式PostgreSQL。正式網頁、API、資料庫與每日05:30／18:30交付仍由原本Podman服務及資料庫中的排程。
 
 ## 分支流程
 

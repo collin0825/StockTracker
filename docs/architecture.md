@@ -121,7 +121,7 @@ stock-research/
 `podman compose up` 先啟動 `postgres`，再執行一次 `migrate`：
 
 1. `bootstrap.py` 用資料表擁有者的身分，執行 `backend/migrations/versions/` 裡還沒跑過的更新。
-2. 建立權限受限的資料庫角色 `wos_app`，並安裝列級權限（`core/rls.py`）。
+2. 建立權限受限的資料庫角色 `wos_app`，並安裝列級權限（`core/rls.py`）。它和第 1 步在同一個交易裡：更新失敗或中途被停掉，資料表和權限都維持原樣。
 3. `seed.py` 補上預設資料：A1–A11、41 個資料來源、兩個排程、三個事件。已經存在的不會覆蓋。
 
 `migrate` 成功後 api 才啟動；api 健康後，worker 和 scheduler 才啟動。
@@ -279,7 +279,7 @@ if enqueue_job and tx.status=='pending':
 
 ### 4.10 前端
 
-`main.jsx` 有一張頁面清單，依網址 `#` 後面的名稱決定顯示哪一頁，沒有用路由套件。每頁用 `useLoad('/路徑')` 讀資料，用 `act()` 執行動作並顯示結果。所有請求都經過 `api.js`，它會自動帶上目前所在的帳本。畫面會先隱藏沒有權限的按鈕，但真正的檢查在後端。
+`site.js` 是網站地圖，`main.jsx` 依網址 `#` 後面的名稱決定顯示哪一頁，沒有用路由套件。每頁用 `useLoad('/路徑')` 讀資料，用 `act()` 執行動作並顯示結果。所有請求都經過 `api.js`，它會自動帶上目前所在的帳本。畫面會先隱藏沒有權限的按鈕，但真正的檢查在後端。
 
 ## 5. 後端檔案對照
 
@@ -419,27 +419,42 @@ if enqueue_job and tx.status=='pending':
 
 ## 6. 前端檔案對照
 
-前端沒有使用路由套件。`main.jsx` 有一份頁面清單，依網址 `#` 後面的名稱決定顯示哪一頁。
+前端沒有使用路由套件。`site.js` 列出所有頁面、需要的權限與舊網址，`main.jsx` 依網址 `#` 後面的名稱決定顯示哪一頁。外觀與版面的規則見[介面設計規格](design.md)。
 
 | 檔案 | 做什麼 |
 | --- | --- |
-| `main.jsx` | 進入點：登入狀態、選單、手機底部導覽、目前在哪本帳 |
+| `main.jsx` | 進入點：登入狀態、目前在哪一頁與哪本帳 |
+| `site.js` | 網站地圖：六個入口、每頁的網址與權限、舊網址轉到哪裡 |
+| `shell.jsx` | 外框：側邊欄、手機頂列與底列、「更多」、分頁列、帳本切換 |
 | `api.js` | 呼叫後端的唯一出口，會自動帶上目前的帳本 |
-| `components.jsx` | 共用按鈕、面板、K 線圖 |
+| `components.jsx` | 共用按鈕、面板、表格、視窗與確認、K 線圖 |
 | `styles.css`、`theme.js` | 全站的顏色與版面、跟隨系統或固定淺色深色 |
-| `wealth-pages.jsx` | 總資產、記帳、待審核、對帳、AI 顧問、記帳設定 |
+| `home-page.jsx` | 總資產總覽：淨值與走勢、待辦、本月收支、台股與持股、最近交易、帳戶 |
+| `ledger-pages.jsx` | 記帳總覽、待審核、對帳、AI 顧問 |
+| `ledger-settings-page.jsx` | 記帳設定：帳戶、分類與預算、持股、記帳用的 AI、商家記憶、Apple Pay 金鑰 |
+| `money.jsx` | 金額、帳戶與預算在各頁共用的寫法與長條 |
 | `quick-entry.jsx`、`offline.js` | 數字鍵盤記帳、沒有網路時的暫存與補送 |
 | `receipt.jsx` | 記帳視窗裡的拍照按鈕，以及讀到的內容 |
 | `statement.jsx` | 帳單對帳頁：選檔、輸入密碼、逐行確認 |
 | `spending-charts.jsx` | 消費月曆與分類圓餅圖 |
 | `family-page.jsx`、`split-panel.jsx` | 家庭共享、分帳 |
-| `reminders-page.jsx` | 提醒頁，以及總覽上的「7 天內到期」 |
-| `research-pages.jsx`、`strategy-pages.jsx`、`reports-page.jsx` | 研究總覽、個股、策略與選股、回測、報告 |
+| `reminders-page.jsx` | 提醒頁；總覽的待辦也用它的「7 天內到期」 |
+| `research-pages.jsx` | 研究總覽、個股研究、選股票的選單、即時五檔 |
+| `strategy-pages.jsx` | 策略管理、條件選股、策略成績單 |
+| `practice-pages.jsx` | 不用真錢的三頁：策略回測、模擬帳戶、條件監控 |
+| `reports-page.jsx` | 研究報告 |
 | `flows-page.jsx` | 籌碼流向頁，以及個股頁的「籌碼」區 |
-| `settings-pages.jsx`、`workflow-events.jsx`、`event-schedules.jsx`、`routing-fields.jsx` | 資料來源、模型、Agent、排程 |
-| `telegram-*.jsx`、`mcp-page.jsx`、`storage-page.jsx`、`backup-panel.jsx` | Telegram、外部 MCP、容量、備份 |
+| `ai-flows-page.jsx`、`ai-times.jsx` | 流程清單、名稱與時間、新增流程 |
+| `ai-editor.jsx`、`ai-block.jsx`、`ai-layout.js` | 編排頁（打開時才下載）、方塊的設定、方塊可以放在哪裡的規則 |
+| `ai-roles-page.jsx`、`ai-role-form.jsx`、`ai-prompt.jsx` | 角色頁、新增角色、prompt 的草稿、試跑與啟用 |
+| `ai-logs-page.jsx`、`ai-settings-page.jsx`、`ai-parts.jsx` | 執行紀錄、暫停與補跑、四頁共用的小元件 |
+| `settings-pages.jsx`、`routing-fields.jsx` | 資料來源、模型、背景工作、選模型的欄位 |
+| `mcp-page.jsx`、`storage-page.jsx`、`backup-panel.jsx`、`retention-form.jsx` | 外部 MCP、資料庫大小、備份、保存期限 |
 | `account-pages.jsx`、`install-app.jsx` | 登入與使用者管理、安裝到手機 |
+| `telegram-page.jsx`、`telegram-bots-page.jsx`、`telegram-connect.jsx` | 個人的 Telegram 設定、管理員的開通與告警 bot、連接步驟 |
 | `signup-pages.jsx` | 註冊、Tailscale 登入與綁定、刪除帳號、管理員的註冊設定 |
+
+`check-names.mjs` 在建置前檢查每個檔案，用到沒有定義的名稱就停止建置；這種錯誤打包時不會出現，要打開那一頁才會壞。
 
 `public/manifest.webmanifest` 決定裝到手機後的名稱、圖示與顏色。`public/sw.js` 只把程式本身存在手機，不存任何帳務回應。
 
@@ -520,7 +535,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 
 | 帳號角色 | 可以做的事 |
 | --- | --- |
-| 系統管理員 | 全部功能，加上帳號、模型、來源與排程管理 |
+| 系統管理員 | 全部功能，加上帳號、模型、來源與研究流程 |
 | 一般使用者 | 自己的記帳、淨值、研究、AI 與 Telegram |
 | 只能查看 | 只能看，不能記帳、改自選股或使用 AI |
 
@@ -543,7 +558,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 
 ## 10. API 與外部介面
 
-後端有 212 個路徑、263 個操作，統一放在 `/api/v1`。系統執行時，完整且可試用的清單在 http://127.0.0.1:8008/docs。
+後端有 213 個路徑、264 個操作，統一放在 `/api/v1`。系統執行時，完整且可試用的清單在 http://127.0.0.1:8008/docs。
 
 | 路徑開頭 | 功能 |
 | --- | --- |
@@ -583,7 +598,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 | `gateway/nginx.conf` | 對外只開放 Apple Pay 記帳的兩個網址 |
 | `monitoring/prometheus/` | 收集哪些數字、什麼情況要告警 |
 | `monitoring/grafana/build_dashboards.py` | 打包時在容器裡產生監控圖表 |
-| `browser-tests/` | 家庭共用帳本、離線記帳、每頁外觀、註冊與登入、拍照記帳、帳單匯入的瀏覽器測試 |
+| `browser-tests/` | 家庭共用帳本、離線記帳、每頁外觀、研究頁的操作、註冊與登入、拍照記帳、帳單匯入的瀏覽器測試 |
 | `scripts/configure.sh` | 建立 `.env` |
 | `scripts/test.sh`、`scripts/test-ui.sh` | 執行後端測試、瀏覽器測試 |
 | `scripts/test-proxy.sh` | 確認沒有人能假冒 Tailscale 身分或來源位址 |
@@ -643,7 +658,7 @@ podman compose up -d
 | 研究流程的步驟或報告 | `flow_steps.py`（內建的步驟）、`agent_schedule.py`（怎麼展開）、`workflows.py`（每一步做什麼）、`seed.py`（預設值） |
 | 角色可以多讀一種資料 | `modules/compose/data.py` |
 | AI 的 prompt | 可以修改的不用改程式，見 [第 8 節](#8-ai-角色模型與-prompt)；預設文字與固定規則在 `modules/prompts/catalogue.py` |
-| 選單多一頁 | `main.jsx` 的 `pages`，再加一個頁面檔 |
+| 選單多一頁 | `site.js` 加網址與權限，`main.jsx` 的 `VIEW` 對到頁面檔 |
 | 多一個 API | 對應模組的 `router.py`，並在 `core/policy.py` 登記權限 |
 | 多一個資料來源 | `seed.py` 加來源，`connectors.py` 或 `extended_sources.py` 加格式 |
 | 籌碼計算 | `modules/flows/calc.py`；選股因子則是 `strategy_engine.py` |

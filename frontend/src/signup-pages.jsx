@@ -36,7 +36,7 @@ export function RegisterForm({permit,onDone}){
   <Field label="密碼" hint="至少 10 個字元，不可包含帳號名稱"><input name="new-password" type="password" value={form.password} onChange={e=>set('password',e.target.value)} autoComplete="new-password" maxLength={128} required/></Field>
   <Field label="再輸入一次密碼" hint={mismatch?'兩次輸入不一致':''}><input name="new-password-again" type="password" value={form.again} onChange={e=>set('again',e.target.value)} autoComplete="new-password" maxLength={128} required/></Field>
   <Check checked={form.remember} onChange={e=>set('remember',e.target.checked)}>在這台裝置保持登入 30 天</Check>
-  <Button type="submit" busy={busy} disabled={!strongEnough(form.password,form.username)||!!mismatch}><UserPlus size={15}/>建立帳號</Button></form>
+  <Button type="submit" className="yuzu" busy={busy} disabled={!strongEnough(form.password,form.username)||!!mismatch}><UserPlus size={15}/>建立帳號</Button></form>
 }
 
 /** Offered, never done by itself: whoever signed out stays signed out until the button is pressed. */
@@ -45,7 +45,7 @@ export function TailscaleSignIn({person,permit,onDone}){
  const fresh=person.state==='new'||person.state==='needs_link'&&permit.valid
  async function go(){setError('');setBusy(true);try{await post('/auth/tailscale',{remember,link:permit.link,invite:permit.invite});sessionStorage.removeItem('signup');onDone()}catch(x){setError(x.message)}finally{setBusy(false)}}
  return <section className="tailscale-in" aria-label="用 Tailscale 登入"><ErrorBox message={error}/>
-  {person.state==='ready'||fresh?<><Button busy={busy} onClick={go}><ShieldCheck size={16}/>以 {person.name} {fresh?'建立帳號並繼續':'繼續'}</Button>
+  {person.state==='ready'||fresh?<><Button className="yuzu" busy={busy} onClick={go}><ShieldCheck size={16}/>以 {person.name} {fresh?'建立帳號並繼續':'繼續'}</Button>
    <small>{fresh?<>第一次使用，會為 Tailscale 帳號 {person.login} 建立一個新帳號，不需要密碼。<strong>已經有帳號的話，請先用帳號密碼登入</strong>，再到「帳號與登入」綁定，才不會變成兩個。</>:<>Tailscale 帳號 {person.login}</>}</small>
    <Check checked={remember} onChange={e=>setRemember(e.target.checked)}>在這台裝置保持登入 30 天</Check></>
   :<small>{person.state==='blocked'?`Tailscale 帳號 ${person.login} 目前不能登入，請聯絡系統管理員。`:`Tailscale 帳號 ${person.login} 還沒有連到這裡的帳號。先用帳號密碼登入，再到「帳號與登入」綁定，下次就能直接繼續。`}</small>}
@@ -69,7 +69,7 @@ export function WaysIn({me,onChanged}){
 
 export function LeavePanel({me}){
  const [open,setOpen]=useState(false)
- return <Panel title="刪除帳號" description="刪除你的帳號與所有個人資料，不能復原。"><div className="padded"><Button secondary onClick={()=>setOpen(true)}><Trash2 size={14}/>刪除我的帳號</Button></div>{open&&<LeaveDialog me={me} onClose={()=>setOpen(false)}/>}</Panel>
+ return <Panel className="leave" title="刪除我的帳號" description="永久刪除你的帳號與所有個人資料，不能復原。" action={<Button className="danger" onClick={()=>setOpen(true)}><Trash2 size={14}/>刪除我的帳號</Button>}>{open&&<LeaveDialog me={me} onClose={()=>setOpen(false)}/>}</Panel>
 }
 
 function LeaveDialog({me,onClose}){
@@ -84,7 +84,7 @@ function LeaveDialog({me,onClose}){
    {data.households_left.length>0&&<Notice>你在「{data.households_left.map(x=>x.name).join('」「')}」記的內容會留給其他成員，上面仍有你的名字。{data.households_left.filter(x=>Number(x.balance)).map(x=><React.Fragment key={x.name}> 「{x.name}」還有 NT${fmt(Math.abs(x.balance))} 你{x.balance>0?'沒有收回':'沒有還'}。</React.Fragment>)}</Notice>}
    <Field label={`輸入你的帳號「${me.username}」以確認`}><input value={form.confirm} onChange={e=>setForm({...form,confirm:e.target.value})} autoComplete="off" autoCapitalize="none"/></Field>
    {me.has_password?<Field label="密碼"><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete="current-password" required/></Field>:<p className="muted">你的帳號沒有密碼，會用綁定的 Tailscale 確認是你；請從 Tailscale 的網址開啟這一頁。</p>}</>}
-  <div className="modal-actions"><Button type="button" secondary onClick={onClose}>取消</Button>{data&&!data.blocked.length&&<Button type="submit" busy={busy} disabled={form.confirm.trim().toLowerCase()!==me.username||me.has_password&&!form.password}><Trash2 size={14}/>永久刪除</Button>}</div></form></Modal>
+  <div className="modal-actions"><Button type="button" secondary onClick={onClose}>取消</Button>{data&&!data.blocked.length&&<Button type="submit" className="danger" busy={busy} disabled={form.confirm.trim().toLowerCase()!==me.username||me.has_password&&!form.password}><Trash2 size={14}/>永久刪除</Button>}</div></form></Modal>
 }
 
 // ---------- administrator ----------
@@ -110,16 +110,16 @@ export function SignupSettings({act,ModuleFields}){
   <p className="muted small">你現在的連線：來源 {at.ip||'不明'}{at.proxy?`（經由這台電腦上的代理）${at.tailnet?'，是 Tailscale 位址':''}`:''}{at.login?`，Tailscale 帳號 ${at.login}`:data.tailscale_login&&at.tailnet?'，沒有收到 Tailscale 帳號（加標籤的裝置沒有身分）':''}。{data.linked>0&&`已有 ${data.linked} 個帳號綁定。`}</p>
   {at.untrusted_proxy&&<Notice>前面還有一個代理（{at.untrusted_proxy}）不在信任清單，所以每個人看起來都是同一個來源：一個人猜錯太多次密碼，大家都會暫時不能登入，Tailscale 登入也不會出現。確認它是你自己的代理後，把這個位址加到 <code>.env</code> 的 <code>TRUSTED_PROXIES</code> 並重新啟動。</Notice>}
  </div></Panel>
- <div className="form-foot"><Button type="submit" disabled={!draft||turnsOn&&!sure}>保存設定</Button>{draft&&<Button type="button" secondary onClick={()=>{setDraft(null);setSure(false)}}>取消變更</Button>}</div></form>
+ <div className="form-foot"><Button type="submit" className="yuzu" disabled={!draft||turnsOn&&!sure}>保存設定</Button>{draft&&<Button type="button" secondary onClick={()=>{setDraft(null);setSure(false)}}>取消變更</Button>}</div></form>
  <Links data={data} act={act} reload={()=>api('/auth/signup').then(setData).catch(()=>{})}/></>
 }
 
 function Links({data,act,reload}){
- const [form,setForm]=useState({note:'',max_uses:5,days:7}),[made,setMade]=useState(null)
+ const [form,setForm]=useState({note:'',max_uses:5,days:7}),[made,setMade]=useState(null),revoke=x=>x.state==='open'&&<Button ghost onClick={()=>act(()=>del('/auth/signup/links/'+x.id),'已撤銷註冊連結').then(reload).catch(()=>{})}>撤銷</Button>
  return <Panel title="註冊連結" description="一個連結可以給好幾個人用，到人數上限或到期為止。撤銷後立即失效，已經註冊的帳號不受影響。"><div className="form-stack padded">
   {data.mode==='closed'&&<Notice>目前不開放註冊，連結要等你選「有註冊連結才能註冊」並保存後才能使用。</Notice>}
   <form className="form-stack" onSubmit={e=>{e.preventDefault();act(()=>post('/auth/signup/links',{note:form.note,max_uses:Number(form.max_uses),days:Number(form.days)}),'已產生註冊連結').then(x=>{setMade(x);setForm({note:'',max_uses:5,days:7});reload()}).catch(()=>{})}}>
-   <div className="form-grid three"><Field label="給誰用（備註）"><input value={form.note} onChange={e=>setForm({...form,note:e.target.value})} placeholder="例如 家人" maxLength={80}/></Field><Field label="人數上限"><input type="number" min="1" max="100" required value={form.max_uses} onChange={e=>setForm({...form,max_uses:e.target.value})}/></Field><Field label="有效天數"><input type="number" min="1" max="90" required value={form.days} onChange={e=>setForm({...form,days:e.target.value})}/></Field></div><Button type="submit"><Link2 size={15}/>產生連結</Button></form></div>
-  <DataTable rows={data.links} empty="還沒有註冊連結" columns={[{label:'備註',render:x=>x.note||'—'},{label:'狀態',render:x=><Badge status={LINK_STATE[x.state][1]}>{LINK_STATE[x.state][0]}</Badge>},{label:'已註冊',render:x=>`${x.uses}／${x.max_uses} 人`},{label:'到期',render:x=>dateTime(x.expires_at)},{label:'',render:x=>x.state==='open'&&<Button ghost onClick={()=>act(()=>del('/auth/signup/links/'+x.id),'已撤銷註冊連結').then(reload).catch(()=>{})}>撤銷</Button>}]}/>
+   <div className="form-grid three"><Field label="給誰用（備註）"><input value={form.note} onChange={e=>setForm({...form,note:e.target.value})} placeholder="例如 家人" maxLength={80}/></Field><Field label="人數上限"><input type="number" min="1" max="100" required value={form.max_uses} onChange={e=>setForm({...form,max_uses:e.target.value})}/></Field><Field label="有效天數"><input type="number" min="1" max="90" required value={form.days} onChange={e=>setForm({...form,days:e.target.value})}/></Field></div><Button type="submit" secondary><Link2 size={15}/>產生連結</Button></form></div>
+  <DataTable rows={data.links} empty="還沒有註冊連結" card={x=>({title:<>{x.note||'沒有備註'}<Badge status={LINK_STATE[x.state][1]}>{LINK_STATE[x.state][0]}</Badge></>,sub:`${x.uses}／${x.max_uses} 人 · ${dateTime(x.expires_at)} 到期`,action:revoke(x)})} columns={[{label:'備註',render:x=>x.note||'—'},{label:'狀態',render:x=><Badge status={LINK_STATE[x.state][1]}>{LINK_STATE[x.state][0]}</Badge>},{label:'已註冊',render:x=>`${x.uses}／${x.max_uses} 人`},{label:'到期',render:x=>dateTime(x.expires_at)},{at:'do',label:'',render:revoke}]}/>
   {made&&<Modal title="註冊連結" onClose={()=>setMade(null)}><div className="form-stack"><p>最多 {made.max_uses} 個人可以用，{dateTime(made.expires_at)} 到期。<strong>關閉後就看不到了</strong>，需要時再產生新的。</p><ShareLink title="Wealth OS 註冊連結" link={location.origin+'/#signup='+made.token}/></div></Modal>}</Panel>
 }

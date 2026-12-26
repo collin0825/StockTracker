@@ -1,8 +1,8 @@
 // Recording by hand: the form behind the + button, what still waits to be sent, and the start screen without a server.
 import React,{useContext,useEffect,useMemo,useRef,useState} from 'react'
-import {CloudUpload,Delete,PencilLine,Plus,Trash2,WifiOff} from 'lucide-react'
+import {Check as CheckIcon,CloudUpload,Delete,PencilLine,Plus,Trash2,WifiOff} from 'lucide-react'
 import {dateTime} from './api'
-import {Button,Check,ErrorBox,Field,Modal,Notice,Space} from './components'
+import {ask,Button,Check,ErrorBox,Field,Modal,Notice,Space} from './components'
 import {ReceiptFacts,usePhoto} from './receipt'
 import {SplitFields,newSplit,shown,splitBody,splitProblem} from './split-panel'
 import {forget,kit,lastKit,loadNames,mayBeRecorded,record,remember,useWaiting} from './offline'
@@ -63,7 +63,7 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
   const wrong=problem();if(wrong){setError(wrong);return}
   const when=form.day==='today'?new Date():form.day==='yesterday'?new Date(Date.now()-864e5):new Date(form.at)
   const body={amount:form.amount,merchant:name,direction:form.direction,occurred_at:when.toISOString(),currency:foreign||null,account_id:account||null,counter_account_id:transfer&&form.counter_account_id||null,counter_amount:exchange&&Number(form.counter_amount)?form.counter_amount:null,category_id:category?.id||(names?null:form.category_id||null),note:form.note||'',split:together?splitBody(split):null,...(form.invoice&&form.direction==='expense'?{invoice:form.invoice}:{})}
-  const same=[form.direction,form.amount,name].join('|');if(same===last.current&&!confirm(`剛剛才記過「${name} ${shown(form.amount,currency)}」，要再記一筆嗎？`))return
+  const same=[form.direction,form.amount,name].join('|');if(same===last.current&&!await ask(`剛剛才記過「${name} ${shown(form.amount,currency)}」，要再記一筆嗎？`,{yes:'再記一筆'}))return
   const text=there=>there?ledgers.length>1?`已記到「${ledger.name}」`:'已新增交易':'已存在這台裝置，連上主機後會自動送出'
   setBusy(true);setError('')
   try{
@@ -76,15 +76,16 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
  }
  const press=k=>{setSaved('');set('amount',k==='back'?form.amount.slice(0,-1):digits(form.amount+k))}
  const pick=(label,key,rows,empty)=><Field label={label}><select value={key==='account_id'?account:form[key]||''} onChange={e=>set(key,e.target.value)}><option value="">{empty}</option>{rows.map(a=><option key={a.id} value={a.id}>{a.name}{a.currency!=='TWD'?` · ${a.currency}`:''}</option>)}</select></Field>
- return <Modal title={entry?'修改還沒送出的交易':'新增交易'} onClose={onClose}><form className="entry" noValidate onSubmit={e=>{e.preventDefault();save(false)}} onFocus={e=>setTyping(e.target!==amount.current&&e.target.matches('input:not([type=checkbox]),textarea'))} onBlur={()=>setTyping(false)}>
+ return <Modal title={entry?'修改還沒送出的交易':'記一筆'} onClose={onClose}><form className="entry" noValidate onSubmit={e=>{e.preventDefault();save(false)}} onFocus={e=>setTyping(e.target!==amount.current&&e.target.matches('input:not([type=checkbox]),textarea'))} onBlur={()=>setTyping(false)}>
   <div className="entry-fields">
-   {ledgers.length>1&&<div className="entry-ledger"><Field label="記到" hint={ledger.id===me.id?'':'這本帳的成員都看得到這筆'}><select aria-label="記到哪本帳" value={ledger.id} onChange={e=>another(e.target.value)}>{ledgers.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field></div>}
-   {form.direction==='expense'&&!entry&&(receipt?<ReceiptFacts receipt={receipt} onRemove={forgetPhoto}/>:photo.buttons(phone))}
+   <div className="entry-top">{ledgers.length>1&&<div className="entry-ledger"><Field label="記到"><select aria-label="記到哪本帳" value={ledger.id} onChange={e=>another(e.target.value)}>{ledgers.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field></div>}
+   {form.direction==='expense'&&!entry&&(receipt?<ReceiptFacts receipt={receipt} onRemove={forgetPhoto}/>:photo.buttons(phone))}</div>
+   {ledger.id!==me.id&&<small className="muted">這本帳的成員都看得到這筆</small>}
    <div className="tabs entry-type" role="group" aria-label="類型">{Object.entries(TYPES).map(([k,l])=><button type="button" key={k} className={form.direction===k?'active':''} aria-pressed={form.direction===k} onClick={()=>{set('direction',k);set('category_id','')}}>{l}</button>)}</div>
    <label className="entry-amount"><span>{currency==='TWD'?'NT$':currency}</span><input ref={amount} aria-label="金額" placeholder="0" autoComplete="off" inputMode={phone?'none':'decimal'} value={form.amount} onChange={e=>{setSaved('');set('amount',digits(e.target.value))}}/></label>
-   <Field label={transfer?'說明':'商家／說明'}><input ref={store} value={form.merchant} maxLength={500} enterKeyHint="done" placeholder={category?`不填就寫「${category.name}」`:transfer?'可以不填':'選了分類就可以不填'} onChange={e=>set('merchant',e.target.value)}/></Field>
    {!transfer&&<div className="entry-categories" role="group" aria-label="常用分類"><small>{unread?'讀不到分類，可以先記，之後再補':'分類（不選就自動判斷）'}</small>{often.map(c=><button type="button" key={c.id} title={c.path} className={form.category_id===c.id?'active':''} aria-pressed={form.category_id===c.id} onClick={()=>set('category_id',form.category_id===c.id?'':c.id)}>{often.some(x=>x!==c&&x.name===c.name)?c.path:c.name}</button>)}
     <select aria-label="分類" value={form.category_id||''} onChange={e=>set('category_id',e.target.value)}><option value="">更多</option>{choices.map(c=><option key={c.id} value={c.id}>{c.path}</option>)}</select></div>}
+   <Field label={transfer?'說明':'商家／說明'}><input ref={store} value={form.merchant} maxLength={500} enterKeyHint="done" placeholder={category?`不填就寫「${category.name}」`:transfer?'可以不填':'選了分類就可以不填'} onChange={e=>set('merchant',e.target.value)}/></Field>
    <div className="form-grid">{pick(transfer?'從哪個帳戶':'帳戶','account_id',accounts,'未指定')}{transfer&&pick('到哪個帳戶','counter_account_id',accounts,'未指定')}{exchange&&<div className="whole"><Field label={`實際收到（${arrives}）`} hint="不填就用當天匯率估算"><input inputMode="decimal" autoComplete="off" value={form.counter_amount||''} onChange={e=>set('counter_amount',digits(e.target.value))}/></Field></div>}
     <div className={'field '+(transfer||form.day==='other'?'whole':'')}><span>時間</span><div className="tabs entry-day" role="group" aria-label="時間">{Object.entries(DAYS).map(([k,l])=><button type="button" key={k} className={form.day===k?'active':''} aria-pressed={form.day===k} onClick={()=>set('day',k)}>{l}</button>)}</div>{form.day==='other'&&<input type="datetime-local" aria-label="交易時間" value={form.at} onChange={e=>set('at',e.target.value)}/>}</div></div>
    {together&&<><Check checked={split.on} onChange={e=>setSplit({...split,on:e.target.checked})}>要分帳（有人先付，大家分攤）</Check>{split.on&&<SplitFields value={split} onChange={x=>{setError('');setSplit(x)}} members={ledger.members} me={me} amount={form.amount} currency={currency}/>}</>}
@@ -92,7 +93,7 @@ export function EntryForm({me,ledgers,act,onClose,entry,offline=false}){
   </div>
   <div className="entry-foot"><ErrorBox message={error}/>{saved&&!error&&<p className="entry-saved" role="status">{saved}</p>}
    {phone&&!typing&&<div className="entry-pad" role="group" aria-label="數字鍵盤">{['1','2','3','4','5','6','7','8','9','.','0','back'].map(k=><button type="button" key={k} aria-label={k==='back'?'刪除一個數字':k==='.'?'小數點':undefined} onPointerDown={e=>e.preventDefault()} onClick={()=>press(k)}>{k==='back'?<Delete size={20}/>:k}</button>)}</div>}
-   <div className="modal-actions">{!entry&&<Button type="button" secondary disabled={busy} onClick={()=>save(true)}>保存並再記一筆</Button>}<Button type="submit" busy={busy}>保存</Button></div></div>
+   <div className="modal-actions">{!entry&&<Button type="button" secondary disabled={busy} onClick={()=>save(true)}>再記一筆</Button>}<Button type="submit" className="yuzu" busy={busy}>{!entry&&<CheckIcon size={17}/>}{entry?'保存':'記下這筆'}</Button></div></div>
   {!entry&&photo.inputs}
  </form></Modal>
 }
@@ -103,7 +104,7 @@ export function Waiting({me,ledgers,act,sync,sending,offline=false,onOpen}){
  useEffect(()=>{if(!some){setShow(false);return}const t=setTimeout(()=>setShow(true),1500);return()=>clearTimeout(t)},[some])   // not for the blink every entry takes
  useEffect(()=>{onOpen?.(open||!!changing)},[open,changing])
  async function remove(x){
-  if(!confirm(mayBeRecorded(x)?`「${x.body.merchant}」可能已經送到主機，只是沒收到回覆。從這裡刪除後，請到記帳總覽確認有沒有這一筆。要刪除嗎？`:`刪除「${x.body.merchant} ${shown(x.body.amount,x.currency)}」？它還沒有送出，刪除後就沒有了。`))return
+  if(!await ask(mayBeRecorded(x)?`「${x.body.merchant}」可能已經送到主機，只是沒收到回覆。從這裡刪除後，請到記帳總覽確認有沒有這一筆。要刪除嗎？`:`刪除「${x.body.merchant} ${shown(x.body.amount,x.currency)}」？它還沒有送出，刪除後就沒有了。`,{yes:'刪除',danger:true}))return
   await act(()=>forget(x.ref),'已刪除').catch(()=>{})
  }
  if(changing)return <EntryForm me={me} ledgers={ledgers} act={act} entry={changing} offline={offline} onClose={()=>change(null)}/>
@@ -122,8 +123,8 @@ export function OfflineStart({retry}){
  useEffect(()=>{if(busy)return;const seen=()=>document.visibilityState==='visible'&&retry(),timer=setInterval(seen,15000);window.addEventListener('online',seen);document.addEventListener('visibilitychange',seen);return()=>{clearInterval(timer);window.removeEventListener('online',seen);document.removeEventListener('visibilitychange',seen)}},[busy])
  const me=names&&{id:names.user,display_name:names.name},ledgers=names?.ledgers?.length?names.ledgers:me&&[{id:me.id,name:'個人',members:[]}]
  const act=async(fn,message)=>{const r=await fn();say(typeof message==='function'?message(r):message);return r}
- return <main className="login"><div className="login-card"><WifiOff size={28}/><h1>連不上 Wealth OS</h1>
-  {names===undefined?null:names?<><p>{names.name}，你還是可以記帳。會先存在這台裝置，連上主機後自動送出。</p><Button onClick={()=>{say('');setAdding(true)}}><Plus size={17}/>記一筆</Button>{said&&<p className="entry-saved" role="status">{said}</p>}</>:<p>請確認手機有網路，而且和主機連得上（例如 Tailscale 已開啟）。恢復後會自動重試。</p>}
+ return <main className="login"><div className="login-card"><div className="login-brand"><span className="brand-mark" aria-hidden="true"><WifiOff size={18}/></span><h1>連不上 Wealth OS</h1></div>
+  {names===undefined?null:names?<><p>{names.name}，你還是可以記帳。會先存在這台裝置，連上主機後自動送出。</p><Button className="yuzu" onClick={()=>{say('');setAdding(true)}}><Plus size={17}/>記一筆</Button>{said&&<p className="entry-saved" role="status">{said}</p>}</>:<p>請確認手機有網路，而且和主機連得上（例如 Tailscale 已開啟）。恢復後會自動重試。</p>}
   {me&&<Waiting me={me} ledgers={ledgers} act={act} offline onOpen={setReading}/>}
   <Button secondary busy={trying} onClick={again}>重新連線</Button>{names&&<p className="muted small">看帳目、統計和其他功能要連上主機才能用。</p>}
   {adding&&<EntryForm me={me} ledgers={ledgers} act={act} offline onClose={()=>setAdding(false)}/>}</div></main>

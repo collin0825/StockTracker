@@ -11,6 +11,7 @@ from .models import FlowVersion
 
 BUILT_IN=('event-preopen','event-postclose','event-usclose')
 ORIGIN='原本的步驟'
+MINUTES=('collection_minutes','delivery_minutes','deadline_minutes')
 
 
 def flow_of(db,flow_id):
@@ -78,13 +79,47 @@ def activate(db,flow,version_id,user_id,confirm=False,raise_limits=False,prompts
 
 # ---------- flows ----------
 
+def _name(db,name,but=''):
+    name=typed(name)
+    if not name:raise ValueError('請輸入流程名稱')
+    if db.scalar(select(WorkflowEvent.id).where(WorkflowEvent.name==name,WorkflowEvent.id!=but).limit(1)):raise ValueError('已經有同名的流程')
+    return name
+
+
+def _begins(row,t):
+    """A schedule as the page describes it."""
+    row.time=t['time'];row.weekdays=sorted(set(t['weekdays']));row.trading_days_only=t['trading_days_only'];row.enabled=t['enabled'];row.timezone=t['timezone']
+    config={k:v for k,v in (row.config or {}).items() if k not in ('after_us_close','us_close_offset_minutes')}
+    row.config={**config,**({'after_us_close':True,'us_close_offset_minutes':t['offset']} if t['after_us_close'] else {})};return row
+
+
+def _new_time(db,flow,t):db.add(_begins(Schedule(name=flow.name,event_id=flow.id,action='event',source_ids=[],config={}),t))
+
+
+def _times(db,flow):return [x for x in db.scalars(select(Schedule).where(Schedule.event_id==flow.id).order_by(Schedule.time,Schedule.id)) if not x.config.get('archived')]
+
+
+def change(db,flow,name,description,enabled,minutes,times):
+    """All of it or nothing. A time that is gone is put away, not deleted: the records of what it did still name it. Which of
+    name, description, enabled, minutes and times are different now."""
+    _locked(db,flow.id);name=_name(db,name,flow.id);rows={x.id:x for x in _times(db,flow)};known=[x['schedule_id'] for x in times if x['schedule_id']]
+    if set(known)-set(rows) or len(set(known))!=len(known):raise HTTPException(409,'開始時間已經被別人改過，請重新整理後再試')
+    if enabled and not flow.enabled and not flow.agent_ids:raise ValueError('這個流程還沒有啟用過任何版本，請先編排並啟用')
+    look=lambda:{'name':flow.name,'description':flow.description,'enabled':flow.enabled,'minutes':{k:flow.config.get(k) for k in MINUTES},'times':[(x.id,x.time,x.weekdays,x.trading_days_only,x.enabled,x.timezone,x.config) for x in _times(db,flow)]};before=look()
+    flow.name=name;flow.description=typed(description);flow.enabled=enabled;flow.config={**flow.config,**minutes}
+    for sid,row in rows.items():
+        if sid not in known:row.enabled=False;row.config={**row.config,'archived':True}
+    for t in times:_begins(rows[t['schedule_id']],t) if t['schedule_id'] else _new_time(db,flow,t)
+    db.flush();after=look();changed=[k for k in before if before[k]!=after[k]]
+    if changed:flow.updated_at=now();db.flush()
+    return changed
+
+
 def create(db,name,description,copy_of,minutes,times,user_id):
     """A flow with a draft and its times. It does nothing before a version of it is put to use."""
-    other=flow_of(db,copy_of) if copy_of else None;name=typed(name)
-    if not name:raise ValueError('請輸入流程名稱')
-    if db.scalar(select(WorkflowEvent.id).where(WorkflowEvent.name==name).limit(1)):raise ValueError('已經有同名的流程')
+    other=flow_of(db,copy_of) if copy_of else None;name=_name(db,name)
     flow=WorkflowEvent(name=name,description=typed(description),enabled=False,agent_ids=[],source_ids=[],config={**minutes,'agent_routes':{}});db.add(flow);db.flush()
-    for t in times:db.add(Schedule(name=name,event_id=flow.id,time=t['time'],weekdays=t['weekdays'],trading_days_only=t['trading_days_only'],action='event',source_ids=[],config={}))
+    for t in times:_new_time(db,flow,t)
     layout=L.Layout.model_validate(L.current(db,other)) if other else L.Layout(summary=False,send=False)
     row,_=save_draft(db,flow,layout,'複製自「'+other.name+'」' if other else '',user_id)
     return flow,row
