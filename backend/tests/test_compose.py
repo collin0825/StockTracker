@@ -394,6 +394,28 @@ def test_a_new_flow_does_nothing_before_it_has_a_version(db,people,home,team):
     blank=c.post('/api/v1/research-flows',json={'name':'空白'}).json();assert blank['draft']['layout']=={'downloads':[],'sources':[],'layers':[],'summary':False,'send':False,'routes':{},'data':{}}
 
 
+def test_name_switch_and_times_are_saved_together(db,people):
+    c=client();row=next(x for x in c.get('/api/v1/research-flows').json()['flows'] if x['id']=='event-preopen');first=row['times'][0]
+    kept={k:first[k] for k in ('schedule_id','enabled','timezone','weekdays','trading_days_only','after_us_close','offset')};body={'name':'清早研究','description':'先看美股','enabled':True,'collection_minutes':10,'delivery_minutes':35,'deadline_minutes':45}
+    late={'time':'06:00','weekdays':[1,2,3,4,5],'trading_days_only':False,'after_us_close':True,'offset':20}
+    r=c.put(FLOW,json={**body,'times':[{**kept,'time':'06:10'},late]});assert r.status_code==200 and r.json()['changed']==['name','description','minutes','times'],r.text
+    seen=next(x for x in c.get('/api/v1/research-flows').json()['flows'] if x['id']=='event-preopen');mine=next(x for x in seen['times'] if x['schedule_id']==first['schedule_id'])
+    assert seen['name']=='清早研究' and (mine['start'],mine['cutoff'],mine['send'],mine['deadline'],mine['name'])==('06:10','06:20','06:45','06:55',first['name']) and [x['offset'] for x in seen['times'] if x['after_us_close']]==[20]
+    assert c.put(FLOW,json={**body,'times':[{**kept,'time':'06:10'},{**late,'schedule_id':next(x['schedule_id'] for x in seen['times'] if x['after_us_close'])}]}).json()['changed']==[]
+    # Nothing of it is kept when a part is wrong: the order of the times, a name that is taken, a time of another flow.
+    for wrong,code in (({'delivery_minutes':50},422),({'name':'盤後研究'},422),({'times':[{**kept,'schedule_id':'x','time':'07:00'}]},409),({'times':[{**kept,'time':'07:00','timezone':'Mars/Base'}]},422)):
+        assert c.put(FLOW,json={**body,'name':'別的名字','times':[{**kept,'time':'06:30'}],**wrong}).status_code==code,wrong
+    assert next(x for x in c.get('/api/v1/research-flows').json()['flows'] if x['id']=='event-preopen')['name']=='清早研究'
+    # A time that is taken away is only put away, and the flow says that it has none.
+    assert c.put(FLOW,json={**body,'times':[]}).json()['changed']==['times'];db.expire_all();old=db.get(Schedule,first['schedule_id']);assert old.config['archived'] and not old.enabled
+    assert next(x for x in c.get('/api/v1/research-flows').json()['flows'] if x['id']=='event-preopen')['no_time'].startswith('還沒有設定開始時間') and first['schedule_id'] in [x['id'] for x in c.get('/api/v1/schedules?include_archived=true').json()]
+
+
+def test_a_flow_without_a_version_cannot_be_switched_on(db,people):
+    c=client();fid=c.post('/api/v1/research-flows',json={'name':'空白'}).json()['id'];r=c.put('/api/v1/research-flows/'+fid,json={'name':'空白','enabled':True,'times':[]});assert r.status_code==422 and '還沒有啟用過任何版本' in r.text
+    assert c.put('/api/v1/research-flows/'+fid,json={'name':'空白 2','enabled':False,'times':[{'time':'09:30','weekdays':[0],'trading_days_only':True}]}).json()['changed']==['name','times']
+
+
 def test_a_role_in_use_cannot_be_deleted_only_put_away(db,people,home,team):
     c=client();r=c.delete(ROLES+'/'+team.chips);assert r.status_code==409 and r.json()['detail']['flows']==['盤前研究'] and next(x for x in c.get(ROLES).json()['roles'] if x['id']==team.chips)['flows']==[{'id':'event-preopen','name':'盤前研究','in_use':True,'in_draft':False,'arranged':True,'steps':[{'id':team.chips,'name':'籌碼分析師','kind':'ai','own':{'prompt':False,'data':False,'route':False},'route':None,'data':['news'],'model':{'mode':'local_only','models':[{'id':home.id,'name':'home','model':'gemma4-test','local':True,'enabled':True,'usable':True}],'why_none':'','think':False}}]}]
     assert c.post(f'{ROLES}/{team.chips}/archive',json={'archived':True}).json()['enabled'] is False;jobs=start(db);work(db);row=db.get(Report,by_step(jobs)['report'].result['report_id'])
@@ -447,7 +469,7 @@ def test_a_trial_gives_way_to_a_flow(db,people,home,team):
 def test_only_administrators_arrange_flows_and_make_roles(db):
     make_user(db,'nina');make_user(db,'vic','viewer')
     calls=[('get',ROLES,None),('post',ROLES,{}),('get',ROLES+'/x',None),('put',ROLES+'/x',{}),('post',ROLES+'/x/archive',{'archived':True}),('delete',ROLES+'/x',None),('get',FLOW+'/editor',None),('post',FLOW+'/check',{}),('put',FLOW+'/draft',{}),('delete',FLOW+'/draft',None),
-        ('post',FLOW+'/versions/x/activate',{}),('post',FLOW+'/trial',{}),('post',FLOW+'/trial/outlook',{}),('post','/api/v1/research-flows',{'name':'x'}),('delete',FLOW,None),('get','/api/v1/research-trials/current',None),('get','/api/v1/research-trials/x',None),('post','/api/v1/research-trials/x/cancel',None)]
+        ('post',FLOW+'/versions/x/activate',{}),('post',FLOW+'/trial',{}),('post',FLOW+'/trial/outlook',{}),('post','/api/v1/research-flows',{'name':'x'}),('put',FLOW,{}),('delete',FLOW,None),('get','/api/v1/research-trials/current',None),('get','/api/v1/research-trials/x',None),('post','/api/v1/research-trials/x/cancel',None)]
     for name in ('nina','vic'):
         c=login(name)
         for method,path,body in calls:assert c.request(method,path,json=body,headers=H).status_code==403,(name,path)

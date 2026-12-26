@@ -19,7 +19,7 @@
 
 五個套件目前都是公開的（映像內不含 `.env` 或任何金鑰），所以部署主機不用登入 GHCR。**主機只安裝 `latest`，而只有「部署到主機」會改它**，見 [自動部署](deploy.md) 與 [部署到 Windows Server](windows-server.md)。直接用 `podman compose up --build` 時仍使用本機建置的 `localhost/twstock-*` 映像。
 
-標準GitHub-hosted runner可執行批次與CI，不負責常駐網站或保存正式PostgreSQL。正式網頁、API、資料庫與每日05:30／18:30交付仍由原本Podman服務及資料庫中的排程管理。
+標準GitHub-hosted runner可執行批次與CI，不負責常駐網站或保存正式PostgreSQL。正式網頁、API、資料庫與每日05:30／18:30交付仍由原本Podman服務及資料庫中的排程。
 
 ## 分支流程
 
@@ -29,6 +29,7 @@ feature/*  ──PR──▶  dev  ──PR──▶  main  ──tag vX.Y.Z─�
 ```
 
 - 新功能從 `dev` 切 `feature/<名稱>`，完成後開 PR 到 `dev`；CI 通過再合併。
+- 開發時在 Mac 的 `localhost:8288` 試用；合併到 `dev` 後，`localhost:8188` 會自動更新，見 [在 Mac 上試用](local-dev.md)。
 - `dev` 累積到可上線時開 PR `dev → main`；需要固定版本時在 `main` 打 `vX.Y.Z` tag。
 - **合併進 `main` 不等於上線**，要另外按「部署到主機」。不直接推送 `main` 或 `dev`。
 - PR 的 concurrency 會取消舊的執行；branch／tag push 不會被中斷，以免映像推送只做一半。

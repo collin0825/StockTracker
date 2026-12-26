@@ -11,7 +11,7 @@ from ...llm import TRIAL_CALLS
 from ...models import Agent,WorkflowEvent
 from ..compose.models import ResearchRole
 from . import service,trial
-from .catalogue import ENTRIES,MADE,MAX_TEXT,entry as entry_of,of_role
+from .catalogue import ENTRIES,MADE,MAX_TEXT,defaults_for,entry as entry_of,of_role
 from .models import PromptVersion
 
 router=APIRouter(prefix='/api/v1/prompts',tags=['prompts'])
@@ -61,7 +61,7 @@ def viewed(db,entries,names,versions=False):
     for x in db.scalars(select(PromptVersion).where(PromptVersion.prompt.in_([e.id for e in entries])).order_by(PromptVersion.version)):rows.setdefault(x.prompt,{}).setdefault(x.scope,[]).append(x)
     def view(e):
         found=rows.get(e.id,{});one=lambda scope,status:next((x for x in found.get(scope,[]) if x.status==status),None)
-        return {'id':e.id,'name':e.name,'agent':e.agent,'used':e.used,'output':e.output,'editable':not e.locked,'made':e.id.startswith(MADE),'locked':e.locked,'text':e.source() if e.source else e.text,'rules':e.rules,'per_flow':e.flows,'sample':e.sample,
+        return {'id':e.id,'name':e.name,'agent':e.agent,'used':e.used,'output':e.output,'editable':not e.locked,'made':e.id.startswith(MADE),'locked':e.locked,'text':e.source() if e.source else e.text,'defaults':defaults_for(e),'rules':e.rules,'per_flow':e.flows,'sample':e.sample,
             'scopes':[{'scope':scope,'name':flows.get(scope,'已刪除的流程') if scope else '全部流程','active':shown(db,one(scope,'active'),names),'draft':shown(db,one(scope,'draft'),names),'versions':[shown(db,x,names) for x in reversed(found.get(scope,[]))] if versions else len(found.get(scope,[]))} for scope in sorted({'',*found})]}
     return {e.id:view(e) for e in entries}
 

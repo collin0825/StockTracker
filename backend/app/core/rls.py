@@ -14,6 +14,7 @@ It only knows *which space*. Roles and hidden accounts stay in the program.
 
 `install` runs on every start (bootstrap.py) and is not a migration: a restored backup and a new host
 get the role and the policies of the release that runs. DB_RLS=off signs in as the owner instead.
+`unprotected` is asked with every reading of the metrics; a table without its rules is a system alert.
 """
 from contextlib import contextmanager
 from sqlalchemy import event,text
@@ -138,6 +139,14 @@ def install(connection):
         f'GRANT USAGE ON SCHEMA {schemas} TO {ROLE}',f'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA {schemas} TO {ROLE}',f'GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA {schemas} TO {ROLE}',
         *[x for table,policies in POLICIES.items() for x in (f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY',
             *[f'CREATE POLICY {name} ON {table} FOR {command}'+(f' USING ({using})' if using else '')+(f' WITH CHECK ({check})' if check else '') for name,command,using,check in policies])])
+
+
+def unprotected(connection):
+    """Tables that exist and lack their rules. Any role may ask. Nothing here puts them back: the program has no right to,
+    and must not have it; the next start of `migrate` does."""
+    on={f'{s}.{t}':enabled for s,t,enabled in connection.execute(text("SELECT n.nspname,c.relname,c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='r' AND n.nspname=ANY(:s)"),{'s':list(SCHEMAS)})}
+    have={(f'{s}.{t}',name) for s,t,name in connection.execute(text('SELECT schemaname,tablename,policyname FROM pg_policies'))}
+    return sorted(table for table,policies in POLICIES.items() if table in on and not (on[table] and all((table,p[0]) in have for p in policies)))
 
 
 def create_role(connection,password):

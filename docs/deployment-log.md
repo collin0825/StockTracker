@@ -120,6 +120,20 @@ New-NetFirewallRule -DisplayName 'Wealth OS (home network and Tailscale)' -Direc
 - **網站看不到真正的來源位址**。登入紀錄裡每個裝置都是 `172.18.0.1`（主機自己）。因此：
   - 15 分鐘內全部裝置加起來輸入錯 20 次密碼，所有人都要等一下才能再登入；已經登入的人不受影響。同一個帳號錯 5 次鎖定 15 分鐘，照常有效。
   - 請求裡自己填的 `X-Forwarded-For` 會被採信，所以登入紀錄的位址不能當作證據，上面那個 20 次的限制也擋不住有心人。真正的保護是帳號鎖定和夠長的密碼。
+
+12/26 依使用者要求以相同方式開放 Grafana（外部 **13000** 轉到 `127.0.0.1:3000`，同樣只允許家裡區網與 Tailscale，未登入無法讀取資料）：
+
+```powershell
+netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=13000 connectaddress=127.0.0.1 connectport=3000
+New-NetFirewallRule -DisplayName 'Wealth OS Grafana (home network and Tailscale)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 13000 -RemoteAddress LocalSubnet,100.64.0.0/10 -Profile Any
+```
+
+要取消開放時執行：
+
+```powershell
+netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=13000
+Remove-NetFirewallRule -DisplayName 'Wealth OS Grafana (home network and Tailscale)'
+```
   - 之後改用 `tailscale serve` 就會有正確的位址，也能安裝成 App 和離線記帳。
 
 取消：

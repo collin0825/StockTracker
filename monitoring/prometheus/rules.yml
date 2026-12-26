@@ -19,6 +19,12 @@ groups:
         for: 1m
         labels: {severity: critical}
         annotations: {summary: "資料庫無法連線，所有功能都會受影響"}
+      - alert: RowRulesMissing
+        # Taken away and put back in one transaction (backend/app/bootstrap.py): seen from outside they are always there.
+        expr: database_tables_without_row_rules > 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "資料庫有 {{ $value }} 張帳本資料表少了隔離規則，目前只剩程式自己的權限檢查；請在主機重新執行一次 migrate（docs/deploy.md）"}
       - alert: TargetDown
         expr: up == 0
         for: 3m

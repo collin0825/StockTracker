@@ -99,6 +99,8 @@ jobs:
         run: docker run --rm --network none --entrypoint cat localhost/twstock-backend:0.2 /app/release/compose.yaml | cmp - compose.yaml
       - name: The web servers let nobody claim an identity or an address
         run: sh scripts/test-proxy.sh
+      - name: The copies for trying things out cannot act as the real one
+        run: sh scripts/test-local.sh
       - run: docker compose up -d web
       - name: The web page and the API behind it answer
         run: |
@@ -114,7 +116,7 @@ jobs:
         run: sh scripts/test.sh -q tests/test_backup.py
       - name: A shared ledger, a phone without a network, every page and registering, in a browser
         run: sh scripts/test-ui.sh
-        timeout-minutes: 12
+        timeout-minutes: 20
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

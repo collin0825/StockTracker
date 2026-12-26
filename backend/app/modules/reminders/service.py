@@ -87,7 +87,7 @@ def set_due(r,due,anchor=None):
 
 def make(db,user_id,stamp,*,name,due=None,anchor=None,kind='other',account_id=None,amount=None,currency=fx.BASE,repeat='none',remind_at=None,days=None,status='active',source='web',client_ref=None,detail=None,follows_card=False):
     r=Reminder(user_id=user_id,name=name.strip()[:100],kind=kind,account_id=account_id,amount=None if amount is None else Decimal(amount),currency=currency,repeat=repeat,remind_at=remind_at or DEFAULT_TIME,
-        days_before=sorted(set(DEFAULT_DAYS if days is None else days),reverse=True),status=status,source=source,client_ref=client_ref,detail=detail or {},follows_card=follows_card)
+        days_before=sorted(set(DEFAULT_DAYS if days is None else days),reverse=True),status=status,source=source,client_ref=client_ref,detail=detail or {},follows_card=follows_card,updated_at=stamp)
     if due:set_due(r,due,anchor)
     db.add(r);schedule(r,stamp) if due else None;db.flush();return r
 

@@ -1,5 +1,6 @@
-from sqlalchemy import select,func
-from .models import Instrument,Fact,AppSetting,Job
+import re
+from sqlalchemy import select,func,or_
+from .models import Instrument,Event,Fact,AppSetting,Job
 from .data import public,research,json_value
 
 
@@ -35,16 +36,21 @@ def with_watch(item,ids):
 
 
 def industry_map(db,cutoff=None):
-    q=select(Fact).where(Fact.dataset.in_(['monthly_revenue','company_profile']))
+    name=func.coalesce(func.nullif(Fact.payload['industry_name'].astext,''),func.nullif(Fact.payload['產業別'].astext,''),func.nullif(Fact.payload['Industry'].astext,''),func.nullif(Fact.payload['IndustryName'].astext,''))
+    q=select(Fact.instrument_id,name).where(Fact.dataset.in_(['monthly_revenue','company_profile']),Fact.instrument_id.is_not(None),name.is_not(None))
     if cutoff:q=q.where(Fact.ingested_at<=cutoff)
-    result={}
-    for row in db.scalars(q.order_by(Fact.ingested_at,Fact.id)):
-        name=row.payload.get('industry_name') or row.payload.get('產業別') or row.payload.get('Industry') or row.payload.get('IndustryName')
-        if row.instrument_id and name:result[row.instrument_id]=str(name)
-    return result
+    return {iid:str(val) for iid,val in db.execute(q.distinct(Fact.instrument_id).order_by(Fact.instrument_id,Fact.ingested_at.desc(),Fact.id.desc()))}
 
 
 def industry(inst,mapping):return 'ETF／指數型基金' if inst.kind=='etf' else mapping.get(inst.id,'產業未分類')
+
+
+def stock_news(db,inst,limit=6):
+    """The newest messages about one stock: tagged with it, or with its name or its code (as a number of its own) in the title. Newest first."""
+    when=func.coalesce(Event.published_at,Event.first_seen_at)
+    about=[Event.tags.contains([inst['id']]),Event.title.regexp_match('(^|[^0-9])'+re.escape(inst['code'])+'([^0-9]|$)')]
+    if len(inst['name'])>1:about.append(Event.title.contains(inst['name'],autoescape=True))
+    return [{'id':x.id,'title':x.title,'source':x.source,'url':x.url,'at':x.published_at or x.first_seen_at} for x in db.scalars(select(Event).where(or_(*about)).order_by(when.desc()).limit(limit))]
 
 
 def overview_context(db,user_id):

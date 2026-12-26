@@ -3,9 +3,10 @@ import hmac
 import json
 from typing import Literal
 from contextlib import asynccontextmanager
-from datetime import datetime,timezone
+from datetime import date,datetime,timedelta,timezone
 from decimal import Decimal,InvalidOperation
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 from fastapi import FastAPI,Depends,HTTPException,Header,Query,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse,Response
@@ -32,14 +33,14 @@ from .modules.compose.layout import in_use as arranged
 from .modules.compose.models import ResearchRole
 from .modules.compose.router import router as compose_router
 from .manual_refresh import start_refresh,status as refresh_status
-from .research_context import overview_context,ordered_watchlist,set_watch,watch_ids,with_watch
+from .research_context import overview_context,ordered_watchlist,set_watch,stock_news,watch_ids,with_watch
 from .core.auth import auth,current_user,require_admin,token_principal,resolve as resolve_principal
 from .core.auth_router import router as auth_router
 from .core.signup_router import router as signup_router
 from .core.spaces_router import router as spaces_router
 from .core import backup,policy,quota
 from .core.process import keep_to_itself
-from .history import plan_instrument,settings_state as history_settings
+from .history import months_waiting,plan_instrument,settings_state as history_settings
 from .credentials import save_secret
 from .telegram import configuration as telegram_configuration,public_configuration
 from .retention import state as retention_state
@@ -65,6 +66,7 @@ from .modules.reminders.router import router as reminder_router
 from .modules.flows.router import router as flows_router
 from .modules.scan.router import router as scan_router
 from .modules.statements.router import router as statement_router
+from .modules.wealth.queries import last_close
 from .modules.wealth.router import router as wealth_router,market_router as rag_router
 from .modules.prompts.router import router as prompt_router
 from .research_api import router as research_router
@@ -191,6 +193,13 @@ def dashboard(user=Depends(current_user),db=Depends(get_db)):
         'reports':[public(x) for x in db.scalars(select(Report).where(owned_by(db,Report,user.id)).order_by(Report.created_at.desc()).limit(2))],'candidates':screener(db,instrument_ids=watch_ids(db,user.id))})
 
 
+@app.get('/api/v1/market/index')
+def market_index(db=Depends(get_db)):
+    """The last close of the TAIEX and its change, for a page that only names the market; the dashboard has the whole chart."""
+    last=last_close(db,'TWSE:TAIEX');before=last and last_close(db,'TWSE:TAIEX',date.fromisoformat(last['date'])-timedelta(days=1))
+    return last and {'date':last['date'],'close':last['close'],'change':last['close']/before['close']-1 if before else None}
+
+
 def visible_jobs(user):
     """Admins see the whole queue (other people's content removed by job_view); members only jobs they
     started; tokens only modules they may read."""
@@ -274,7 +283,7 @@ def watch_order(data:dict,user=Depends(current_user),db=Depends(get_db)):
 @app.get('/api/v1/instruments/{iid}/research')
 def instrument_research(iid:str,timeframe:Literal['day','week','month','year']='day',user=Depends(current_user),db=Depends(get_db)):
     data=research(db,iid,timeframe=timeframe)
-    return json_value({**data,'instrument':with_watch(data['instrument'],watch_ids(db,user.id))})
+    return json_value({**data,'instrument':with_watch(data['instrument'],watch_ids(db,user.id)),'events':stock_news(db,data['instrument']),'filling':months_waiting(db,iid)})
 
 
 @app.post('/api/v1/instruments/{iid}/history',status_code=202)
@@ -379,7 +388,7 @@ def agents(db=Depends(get_db)):
 def patch_agent(aid:str,data:AgentPatch,db=Depends(get_db)):
     agent=db.get(Agent,aid)
     if not agent:raise HTTPException(404,'找不到 Agent')
-    if db.get(ResearchRole,aid):raise HTTPException(409,'自訂的角色請在「自動研究流程」的角色設定修改')
+    if db.get(ResearchRole,aid):raise HTTPException(409,'自訂的角色請在「AI 與流程 → 角色」修改')
     updates=data.model_dump(exclude_unset=True)
     if any(v is None for k,v in updates.items() if k!='provider_id'):raise ValueError('設定值不可為 null')
     if updates.get('llm_enabled') and aid not in LLM_AGENTS:raise ValueError('此角色使用程式，不支援 LLM 綁定')
@@ -459,7 +468,6 @@ def source_update(sid:str,data:SourceInput,db=Depends(get_db)):
 @app.get('/api/v1/schedules')
 def schedules(include_archived:bool=False,db=Depends(get_db)):
     from .market_clock import post_us_close_time
-    from zoneinfo import ZoneInfo
     rows=[]
     for x in db.scalars(select(Schedule).order_by(Schedule.time)):
         if x.config.get('archived') and not include_archived:continue
@@ -592,7 +600,9 @@ def update_provider(pid:str,data:ProviderInput,db=Depends(get_db)):
 
 @app.get('/api/v1/usage')
 def usage(db=Depends(get_db)):
-    return json_value({'budget':public(db.get(Budget,'global')),'requests':[public(x) for x in db.scalars(select(Usage).order_by(Usage.created_at.desc()).limit(100))],'llm_enabled':settings().llm_enabled,'allow_paid_llm':settings().allow_paid_llm})
+    began=now().astimezone(ZoneInfo('Asia/Taipei')).replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+    calls,usd=db.execute(select(func.count(),func.coalesce(func.sum(func.coalesce(Usage.actual_cost,Usage.reserved_cost)),0)).where(Usage.created_at>=began)).one()
+    return json_value({'budget':public(db.get(Budget,'global')),'month':{'calls':calls,'usd':usd},'requests':[public(x) for x in db.scalars(select(Usage).order_by(Usage.created_at.desc()).limit(100))],'llm_enabled':settings().llm_enabled,'allow_paid_llm':settings().allow_paid_llm})
 
 
 class BudgetInput(BaseModel):

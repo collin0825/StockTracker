@@ -1,6 +1,52 @@
 # 自動部署
 
-> 正式環境是 Windows Server，安裝與搬家步驟見 [部署到 Windows Server](windows-server.md)。正式版在那裡執行，開發用的 Mac 不執行它。
+> 正式環境是 Windows Server，安裝與搬家步驟見 [部署到 Windows Server](windows-server.md)。正式版在那裡執行，開發用的 Mac 不執行它；Mac 上的試用網站見 [在 Mac 上試用](local-dev.md)。
+
+## CD 怎麼運作
+
+整個開發到上線分成三個環境：**Mac 的 `feature`**、**Mac 的 `dev`**、**Windows 正式主機**。合併到 `main` 不會自動更新主機，必須等你手動按「部署到主機」。
+
+```text
+本機修改程式（feature）──PR──▶ dev ──PR──▶ main ──你按「部署到主機」──▶ Windows 正式主機
+    │                           │            │              │                  │
+    ▼                           ▼            ▼              ▼                  ▼
+Mac :8288                  GitHub CI    GitHub CI      deploy.yml         主機 systemd
+scripts/local.sh           發佈 :dev     發佈 :main     scripts/           每 5 分鐘執行
+讀 ~/.wealth-os/dev.env        │        與 :sha-…      release.py         deploy.py run
+                               ▼                       把 :latest         拉 :latest → 備份
+                           Mac launchd                 指到該版本          → 更新 → 健康檢查
+                           每 5 分鐘執行                                   （失敗自動退回）
+                           local.sh dev update
+                           Mac :8188
+                           讀 prod.env + safe.env
+```
+
+### 每個環境用哪個設定檔
+
+| 環境 | 執行位置 | 實際設定檔（不進 Git） | Git 裡的範本 | 預設網站埠（`WEB_PORT`） | 怎麼更新 |
+| --- | --- | --- | --- | --- | --- |
+| `feature` | Mac | `~/.wealth-os/dev.env` | `config/dev.env.example` | `8288` | 自己執行 `sh scripts/local.sh feature up` |
+| `dev` | Mac | `~/.wealth-os/prod.env`（再用 `~/.wealth-os/local/safe.env` 覆蓋） | `config/prod.env.example` | `8188` | 合併到 `dev` 後由 Mac 定時器每 5 分鐘自動拉 `:dev` |
+| 正式版 | Windows 主機（WSL Ubuntu） | `/root/.wealth-os/.env`（這就是主機的 `prod.env`） | `config/prod.env.example` | `8088`（未填時用預設值） | 合併到 `main` 後按「部署到主機」，主機定時器每 5 分鐘拉 `:latest` |
+
+有三個重點要特別留意：
+
+- **主機的 `/root/.wealth-os/.env` 就是主機的 `prod.env`**：對外連接埠（`WEB_PORT` 等）與 Ollama 位址（`OLLAMA_BASE_URL`）都由各自的設定檔控制；沒填連接埠時會沿用 `compose.yaml` 的預設值，主機不需為了範本更動任何設定。
+- **排程和 Telegram 的實際開關在網站（資料庫）裡**：設定檔裡的 `SCHEDULER_ENABLED`、`TELEGRAM_ENABLED` 等只是**第一次啟動空資料庫時的初始值**；系統上線後要開關排程或改 bot，請直接到網站頁面操作。
+- **Mac 的 `dev` 會用 `safe.env` 蓋掉正式設定裡的危險項目**：啟動 `dev` 時，`scripts/local.sh` 會疊上 `~/.wealth-os/local/safe.env`，強制關閉 Telegram、排程、付費雲端模型（`ALLOW_PAID_LLM=false`），並換成獨立的資料庫密碼與憑證加密金鑰、清空所有 bot token 與 API Key，避免和正式機搶 bot 或重複寄送報告。
+
+### 每一步對應的檔案
+
+| 步驟 | 對應檔案 | 負責做什麼 |
+| --- | --- | --- |
+| 設定檔範本與產生 | `config/dev.env.example`、`config/prod.env.example`、`scripts/configure.sh`、`scripts/configure.py` | 說明每個變數用途，並在首次執行時建立設定檔、補齊隨機密碼與金鑰 |
+| 服務與連接埠定義 | `compose.yaml`、`scripts/local/compose.yaml` | 定義所有容器與 `${WEB_PORT:-8088}` 等可調連接埠；Mac 試用版只開網站埠並限制記憶體 |
+| CI 檢查與發佈映像 | `.github/workflows/ci.yml` | PR 與推送 `dev`／`main` 時跑後端、前端、容器與瀏覽器測試，通過後推映像到 GHCR（`:dev`、`:main`、`:sha-…`，**不會動 `:latest`**） |
+| 點選上線版本 | `.github/workflows/deploy.yml`、`scripts/release.py` | 你按「部署到主機」時檢查版本在 `main` 上、測試全過、五個映像齊全，再把 `:latest` 指過去 |
+| 主機自動拉取與監看 | `scripts/deploy.py`（由主機 systemd 定時器執行） | 主機每 5 分鐘主動問 GHCR `:latest`；有新版就先備份再更新、驗收，失敗自動退回上一版，同時負責主機斷線告警 |
+| Mac 試用環境與自動更新 | `scripts/local.sh`、`scripts/local/clean.sql` | 啟動 `feature`／`dev`、匯入正式副本時清除所有憑證與登入紀錄，並用 Mac launchd 每 5 分鐘更新 `dev` |
+
+---
 
 上線分成三步，**合併到 `main` 不會更新主機**：
 
@@ -116,6 +162,17 @@ xargs podman start < /tmp/wos-services
 - 同一版只能**新增**：可為空的欄位、有預設值的欄位、新資料表、新索引。
 - 刪除、改名、改型別或加上 `NOT NULL` 要拆成兩版：先讓程式不再使用，下一版再刪。
 - 在 `ledger` 或 `wealth` 新增資料表時，同時在 `core/rls.py` 決定它屬於哪個空間，否則測試會失敗。政策會在遷移前自動移除、遷移後重建，遷移裡不用處理。
+- 不要在遷移裡自行提交交易，例如 `autocommit_block` 或 `CREATE INDEX CONCURRENTLY`。移除政策、遷移與重建政策是同一個交易，失敗時才能全部退回；中途提交會讓資料表停在沒有政策的狀態。
+
+## 補回資料列的隔離規則
+
+收到「帳本資料表少了隔離規則」的告警時，在主機上重新執行一次 `migrate`，其他服務不用停：
+
+```bash
+podman start -a twstock-research-migrate-1   # Windows 主機把 podman 換成 docker
+```
+
+它會重建資料庫角色與所有規則，不會更動資料。約 1 分鐘後會收到告警解除。正常的更新不會讓規則消失，更新失敗也不會；出現這個告警，通常是有人直接用擁有者的身分改過資料庫。
 
 ## 實際演練（2026-12-24）
 

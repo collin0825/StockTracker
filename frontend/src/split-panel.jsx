@@ -1,7 +1,7 @@
 import React,{useContext,useState} from 'react'
 import {ArrowRight,HandCoins,Trash2,Users} from 'lucide-react'
 import {post,put,del,fmt} from './api'
-import {Button,DataTable,Empty,ErrorBox,Field,Modal,Notice,Panel,Rights,Space,useLoad} from './components'
+import {ask,Button,DataTable,Empty,ErrorBox,Field,Modal,Notice,Panel,Rights,Space,useLoad} from './components'
 
 const money=v=>v==null?'—':'NT$'+fmt(v)
 export const shown=(v,code)=>!code||code==='TWD'?money(v):code+' '+fmt(v,2)
@@ -85,7 +85,7 @@ export function Balances({month,refresh,act,me}){
   {!!data?.suggestions?.length&&<div className="suggestions"><strong className="small">建議這樣還</strong>{data.suggestions.map((x,i)=><div key={i} className="split-row"><span className="split-value">{name(x.from_user)}<ArrowRight size={13} aria-label="還給"/>{name(x.to_user)}<b>{money(x.amount)}</b></span>{can('add')&&mine(x)&&<Button ghost onClick={()=>setForm({...x})}>已經還了</Button>}</div>)}</div>}
   {!!data?.waiting&&<small className="block muted">另有 {data.waiting} 筆外幣等待匯率，未計入。</small>}{!!data?.unseen&&<small className="block muted">其中 {data.unseen} 筆來自沒有對你公開的帳戶。</small>}
   {used&&<details><summary>{Number(month.slice(5))} 月各自分攤的支出</summary><DataTable rows={members.filter(m=>m.month)} columns={[{label:'成員',render:m=>name(m.user_id)},{label:'分攤',render:m=>money(m.month)}]}/></details>}
-  {!!paid?.length&&<details><summary>還款紀錄（{paid.length}）</summary><DataTable rows={paid} columns={[{label:'日期',key:'settled_on'},{label:'誰還給誰',render:x=>name(x.from_user)+' → '+name(x.to_user)},{label:'金額',render:x=>money(x.amount)},{label:'備註',render:x=>x.note||'—'},{label:'',render:x=>x.editable&&<button className="icon-button" aria-label="刪除還款" onClick={()=>confirm('刪除這筆還款？餘額會跟著改變。')&&act(()=>del('/ledger/settlements/'+x.id),'已刪除').catch(()=>{})}><Trash2 size={14}/></button>}]}/></details>}</div>
+  {!!paid?.length&&<details><summary>還款紀錄（{paid.length}）</summary><DataTable rows={paid} columns={[{label:'日期',key:'settled_on'},{label:'誰還給誰',render:x=>name(x.from_user)+' → '+name(x.to_user)},{label:'金額',render:x=>money(x.amount)},{label:'備註',render:x=>x.note||'—'},{label:'',render:x=>x.editable&&<button className="icon-button" aria-label="刪除還款" onClick={async()=>await ask('刪除這筆還款？餘額會跟著改變。',{yes:'刪除',danger:true})&&act(()=>del('/ledger/settlements/'+x.id),'已刪除').catch(()=>{})}><Trash2 size={14}/></button>}]}/></details>}</div>
   {form&&<Repay initial={form} members={members} me={me} act={act} any={can('own')} onClose={()=>setForm(null)}/>}</Panel>
 }
 

@@ -1,5 +1,5 @@
 import React from 'react'
-import {Field,Notice} from './components'
+import {Field} from './components'
 export function RoutingFields({form,set,providers=[]}){
  const config=form.config||{},local=providers.filter(x=>x.kind==='ollama'),cloud=providers.filter(x=>x.kind!=='ollama')
  const legacy=providers.find(x=>x.id===config.provider_id)

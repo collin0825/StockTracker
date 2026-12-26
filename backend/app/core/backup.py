@@ -254,8 +254,8 @@ def restore(path):
     For a container of its own while every service is stopped: a service that loses its database restarts, and
     would take a restore running inside it along."""
     current=OWNER_URL.database;fresh=current+'_restored';aside=f'{current}_before_{now().astimezone(TZ):%Y%m%d_%H%M%S}'
-    for _ in range(20):   # a service that was stopped this moment is listed a little longer
-        with server().connect() as db:others=db.scalar(text('select count(*) from pg_stat_activity where datname=:d'),{'d':current})
+    for _ in range(20):   # a service that was stopped this moment is listed a little longer; PostgreSQL ends its own cleaning by itself
+        with server().connect() as db:others=db.scalar(text("select count(*) from pg_stat_activity where datname=:d and backend_type='client backend'"),{'d':current})
         if not others:break
         time.sleep(.1)
     if others:raise ValueError(f'還有 {others} 個連線在使用資料庫，請先停止其他服務；資料沒有更動')

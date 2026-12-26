@@ -2,7 +2,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Camera,FileUp,LoaderCircle,Pencil,Plus,Upload} from 'lucide-react'
 import {api,post,put} from './api'
-import {Badge,Button,Check,ErrorBox,Field,Panel} from './components'
+import {Button,Check,ErrorBox,Field,Panel} from './components'
 import {smaller} from './receipt'
 import {shown} from './split-panel'
 
@@ -88,7 +88,7 @@ export function Unlock({locked,onUnlock,onStop}){
 function Line({x,result,currency,onChange}){
  const [open,setOpen]=useState(!complete(x)),set=(k,v)=>onChange({...x,[k]:v})
  return <li className={x.on?'':'off'}><div className="statement-line">
-  <input type="checkbox" checked={x.on} aria-label={`匯入 ${x.description||'這一行'}`} onChange={e=>set('on',e.target.checked)}/>
+  <label><input type="checkbox" checked={x.on} aria-label={`匯入 ${x.description||'這一行'}`} onChange={e=>set('on',e.target.checked)}/></label>
   <div><strong>{x.description||'（沒有說明）'}</strong><small>{x.date?x.date.slice(5).replace('-','/'):'沒有日期'}{result&&x.on&&<> · {STATUS[result.status]}{result.known_as&&result.known_as!==x.description?`「${result.known_as}」`:''}</>}{x.on&&!complete(x)&&<> · 請補齊</>}</small></div>
   <b>{complete(x)?signed(x.amount,currency):x.amount||'—'}</b>
   <button type="button" className="icon-button" aria-label={`修改 ${x.description||'這一行'}`} aria-expanded={open} onClick={()=>setOpen(!open)}><Pencil size={15}/></button></div>

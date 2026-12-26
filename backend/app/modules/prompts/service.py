@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import func,select,text as sql
 from ...db import now
 from ...models import WorkflowEvent
-from .catalogue import MADE,MAX_TEXT,compose,entry as entry_of,fingerprint
+from .catalogue import MADE,MAX_TEXT,compose,default_text,entry as entry_of,fingerprint
 from .models import PromptVersion
 
 MIN_TEXT=10
@@ -26,19 +26,22 @@ class Prompt(str):
         self=super().__new__(cls,text);self.ref=ref;return self
 
 
-def built(entry,row=None):
-    return Prompt(compose(entry,row.text if row else None),{'id':entry.id,'version':row.version if row else 0,'scope':row.scope if row else ''})
+def built(entry,row=None,scope=''):
+    return Prompt(compose(entry,row.text if row else None,scope=scope),{'id':entry.id,'version':row.version if row else 0,'scope':row.scope if row else scope})
 
 
 def in_use(db,pid,flow=None):
     """The version that applies, or None for the default."""
     rows={x.scope:x for x in db.scalars(select(PromptVersion).where(PromptVersion.prompt==pid,PromptVersion.status=='active',PromptVersion.scope.in_({'',flow or ''})))}
-    return rows.get(flow or '') or rows.get('')
+    if flow and rows.get(flow):return rows[flow]
+    if flow and default_text(entry_of(db,pid),flow)!=entry_of(db,pid).text:return None
+    return rows.get('')
 
 
 def pending(db,pid,flow):
     """The draft that would change what this flow asks, or None. One for all flows changes nothing where a flow has its own."""
-    return one(db,pid,flow,'draft') or (None if one(db,pid,flow,'active') else one(db,pid,'','draft'))
+    has_own=bool(flow and (one(db,pid,flow,'active') or default_text(entry_of(db,pid),flow)!=entry_of(db,pid).text))
+    return one(db,pid,flow,'draft') or (None if has_own else one(db,pid,'','draft'))
 
 
 def begun(db,pid,flow=''):
@@ -46,13 +49,19 @@ def begun(db,pid,flow=''):
     return not pid.startswith(MADE) or in_use(db,pid,flow) is not None
 
 
-def chosen(db,pid,flow=None):return built(entry_of(db,pid),in_use(db,pid,flow))
+def chosen(db,pid,flow=None):
+    e=entry_of(db,pid);row=in_use(db,pid,flow)
+    scope=flow if (not row and flow and default_text(e,flow)!=e.text) else ''
+    return built(e,row,scope=scope)
 
 
 def at_start(db,pid,payload):
     """For a step of a run: the version that was in use when the run began, if the run says which."""
     if 'prompt_version' not in payload:return chosen(db,pid,payload.get('event_id'))
-    return built(entry_of(db,pid),db.get(PromptVersion,payload['prompt_version']) if payload['prompt_version'] else None)
+    e=entry_of(db,pid);row=db.get(PromptVersion,payload['prompt_version']) if payload['prompt_version'] else None
+    flow=payload.get('event_id') or ''
+    scope=flow if (not row and flow and default_text(e,flow)!=e.text) else ''
+    return built(e,row,scope=scope)
 
 
 def with_rules(prompt,rules):
@@ -98,7 +107,7 @@ def save_draft(db,pid,scope,text,note,user_id):
     """(the draft, whether it is a new one)"""
     entry=editable(db,pid);check_scope(db,entry,scope);text=cleaned(text);_locked(db,pid,scope)
     used=in_use(db,pid,scope)
-    if (used or not pid.startswith(MADE)) and text==cleaned(used.text if used else entry.text):raise ValueError('文字和使用中的相同，沒有需要儲存的草稿')
+    if (used or not pid.startswith(MADE)) and text==cleaned(used.text if used else default_text(entry,scope)):raise ValueError('文字和使用中的相同，沒有需要儲存的草稿')
     row=one(db,pid,scope,'draft');new=not row
     if new:
         last=db.scalar(select(func.max(PromptVersion.version)).where(PromptVersion.prompt==pid,PromptVersion.scope==scope))

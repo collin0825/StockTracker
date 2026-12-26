@@ -26,7 +26,7 @@ try{
   card=await phone.api('/ledger/accounts','POST',{name:'國泰 5678',kind:'credit_card'});await phone.api('/ledger/transactions','POST',{amount:'2360',merchant:'全聯 晚餐食材',occurred_at:ago(15)+'T19:00:00+08:00',account_id:card.id});await phone.reload()
 
   // ---------- a PDF with a password, on the phone ----------
-  await phone.open('imports');await phone.sees(['選擇檔案','拍帳單','讀完就丟'],'phone: a file or the camera');await looks(phone,'the page before anything is chosen')
+  await phone.open('ledger/imports');await phone.sees(['選擇檔案','拍帳單','讀完就丟'],'phone: a file or the camera');await looks(phone,'the page before anything is chosen')
   await pick(phone,'statement-locked.pdf');await phone.sees('「statement-locked.pdf」有密碼','asks for the password');check(await phone.page.$eval('input[name=statement-password]',e=>e.type==='password'&&e.autocomplete==='off'),'which cannot be seen');await looks(phone,'the question for the password')
   await phone.fill('input[name=statement-password]','wrong');await phone.press('打開','main');await phone.sees('密碼不對','a wrong one is said to be wrong')
   let sent='';phone.page.on('request',r=>{if(r.url().includes('/password'))sent=r.url()});await phone.fill('input[name=statement-password]','A123456789');await phone.press('打開','main')
@@ -39,11 +39,11 @@ try{
   check((await phone.api('/reminders')).items.some(r=>r.account_id===card.id&&Number(r.amount)===4000),'the reminder has the day and the amount');check((await phone.api('/ledger/accounts')).find(a=>a.id===card.id).statement_password===true,'the password is kept')
 
   // ---------- the same one on a desktop ----------
-  await admin.reload();await admin.open('imports');check(!(await admin.text()).includes('拍帳單'),'desktop: no camera');await pick(admin,'statement-locked.pdf');await admin.sees('略過之前匯入過的 4 筆','desktop: opens by itself, and knows every line');await looks(admin,'a statement to be confirmed');await admin.page.screenshot({path:`${SHOTS}/statement-desktop.png`,fullPage:true})
+  await admin.reload();await admin.open('ledger/imports');check(!(await admin.text()).includes('拍帳單'),'desktop: no camera');await pick(admin,'statement-locked.pdf');await admin.sees('略過之前匯入過的 4 筆','desktop: opens by itself, and knows every line');await looks(admin,'a statement to be confirmed');await admin.page.screenshot({path:`${SHOTS}/statement-desktop.png`,fullPage:true})
   await admin.press('取消','main');await admin.sees('選擇檔案','cancelled');check((await booked(admin)).length===4,'and nothing happened')
 
   // ---------- a photographed page ----------
-  await admin.api('/agents/A11','PATCH',{llm_enabled:false});admin.expected=phone.expected=true;await phone.reload();await phone.open('imports');await pick(phone,'statement-page.jpg','拍帳單');await phone.sees('還沒有設定看圖的模型','without a model: says what can be done');phone.expected=admin.expected=false
+  await admin.api('/agents/A11','PATCH',{llm_enabled:false});admin.expected=phone.expected=true;await phone.reload();await phone.open('ledger/imports');await pick(phone,'statement-page.jpg','拍帳單');await phone.sees('還沒有設定看圖的模型','without a model: says what can be done');phone.expected=admin.expected=false
   const provider=await admin.api('/llm/providers','POST',{name:'home',kind:'ollama',base_url:`http://${hostname()}:8098`,model:'gemma-test',enabled:true,is_free:true,daily_calls:100});await admin.api('/agents/A11','PATCH',{provider_id:provider.id,llm_enabled:true})
   await pick(phone,'statement-page.jpg','拍帳單');await phone.sees('由家裡的模型讀取','phone: says who reads it');await phone.sees(['差 1,000 元','有 1 行沒有讀清楚','糊掉的店 1,000','請核對每一行的日期和金額'],'what is missing is said')
   check(asked.length===1&&asked[0].messages.some(m=>m.images?.length===1),'one picture went to the model at home');check((await row(phone,'高鐵')).includes('已匯入過'),'spelled differently, still the same line')
@@ -55,7 +55,7 @@ try{
   await pick(phone,'statement.csv');await phone.sees('statement.csv','a CSV file asks for the account');await phone.fill('main select',card.id);await phone.press('匯入並對帳','main');await phone.sees('結果：對到 0、新增 1、略過 1','what came from the PDF is not taken again')
 
   // ---------- the password of a card ----------
-  await admin.open('ledger-settings');await admin.sees('國泰 5678','the card');await admin.page.evaluate(()=>[...document.querySelectorAll('main tr')].find(x=>x.innerText.includes('國泰 5678')).querySelector('button[aria-label*="編輯"],button').click());await admin.page.waitForSelector('dialog input[name=statement-password]')
+  await admin.open('settings/ledger');await admin.sees('國泰 5678','the card');await admin.page.evaluate(()=>[...document.querySelectorAll('main tr')].find(x=>x.innerText.includes('國泰 5678')).querySelector('button[aria-label*="編輯"],button').click());await admin.page.waitForSelector('dialog input[name=statement-password]')
   check(await admin.page.$eval('dialog input[name=statement-password]',e=>e.value===''&&e.placeholder.includes('已儲存')),'says that there is one, not what it is');await looks(admin,'the account');await admin.press('移除','dialog');await admin.press('保存','dialog');await admin.until(async()=>!(await admin.page.$('dialog')));check((await admin.api('/ledger/accounts')).find(a=>a.id===card.id).statement_password===false,'and it can be removed')
 }catch(e){problems.push(e.message)}
 await finish()
