@@ -188,11 +188,12 @@ def test_unlimited_output_is_local_only():
 
 def test_default_two_daily_event_delivery_targets(db):
  rows=list(db.scalars(select(Schedule).where(Schedule.action=='event')))
- assert len(rows)==2
+ assert len(rows)==3
  times={x.event_id:x.time for x in rows}
- assert times=={'event-preopen':'05:05','event-postclose':'17:50'}
+ assert times=={'event-preopen':'05:05','event-postclose':'17:50','event-holiday':'08:00'}
  assert db.get(WorkflowEvent,'event-preopen').config['delivery_minutes']==25
  assert db.get(WorkflowEvent,'event-postclose').config['delivery_minutes']==40
+ assert db.get(WorkflowEvent,'event-holiday').config['delivery_minutes']==25
 
 
 def test_market_industries_filters_trading_to_session_handles_roc_chips_and_latest_industry(db):

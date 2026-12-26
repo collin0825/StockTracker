@@ -39,8 +39,8 @@ class NothingNew(ValueError):
 def missed(handed):return [x for row in handed.results for x in row.output['missing']]
 
 
-def about_digest(db,cutoff,name,prompt):
-    items=data.news(db,cutoff)
+def about_digest(db,cutoff,name,prompt,since=None,exclude=()):
+    items=data.news(db,cutoff,since=since,exclude=exclude)
     if not items:raise NothingNew(name)
     return Question({'today':data.occasion(db,cutoff),'items':items},ResearchOutput,prompt,lambda out:from_research(name,out))
 

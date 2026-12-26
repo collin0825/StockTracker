@@ -5,8 +5,9 @@ import {del,post,put} from './api'
 import {Button,Check,ErrorBox,Field,Modal,ask} from './components'
 import {WEEK,between,days,later} from './ai-parts'
 
-const NEW={time:'08:00',weekdays:[0,1,2,3,4],trading_days_only:true,enabled:true,timezone:'Asia/Taipei',after_us_close:false,offset:15}
+const NEW={time:'08:00',weekdays:[0,1,2,3,4],trading_days_only:true,non_trading_days_only:false,enabled:true,timezone:'Asia/Taipei',after_us_close:false,offset:15}
 const FIXED=[['collection_minutes','資料截止','到這時還沒下載完的資料就不等了'],['delivery_minutes','寄出','到這時不管 AI 完成沒有都會寄'],['deadline_minutes','最後期限','這時還沒做完的步驟會停掉']]
+const dayMode=t=>t.non_trading_days_only?'non_trading':t.trading_days_only?'trading':'all'
 /** What is wrong with the minutes, in clock times, or nothing. */
 export const order=m=>m.collection_minutes<m.delivery_minutes&&m.delivery_minutes<m.deadline_minutes?'':'時間順序要是：開始 → 資料截止 → 寄出 → 最後期限'
 const tooLong=m=>FIXED.some(([k])=>m[k]>180)?'每個時間都要在開始後 3 小時內':''
@@ -16,7 +17,8 @@ function Start({t,set,remove,n}){
   <Field label="方式"><select value={t.after_us_close?'us':'fixed'} onChange={e=>set({after_us_close:e.target.value==='us'})}><option value="fixed">固定時間</option><option value="us">美股收盤後（自動換算夏令、冬令時間）</option></select></Field>
   {t.after_us_close?<Field label="收盤後幾分鐘" hint={`目前是 ${t.shown||'依當天換算'} 開始`}><input type="number" min="5" max="120" required value={t.offset} onChange={e=>set({offset:Number(e.target.value)})}/></Field>:<Field label="幾點開始"><input type="time" required value={t.time} onChange={e=>set({time:e.target.value})}/></Field>}
   <div className="weekdays" role="group" aria-label="星期">{WEEK.map((x,i)=><Check key={i} checked={t.weekdays.includes(i)} onChange={e=>set({weekdays:e.target.checked?[...t.weekdays,i].sort():t.weekdays.filter(d=>d!==i)})}>{x}</Check>)}</div>
-  <div className="row-actions"><Check checked={t.trading_days_only} onChange={e=>set({trading_days_only:e.target.checked})}>只在台股交易日</Check><Check checked={t.enabled} onChange={e=>set({enabled:e.target.checked})}>使用這個時間</Check>{remove&&<Button type="button" ghost onClick={remove}><Trash2 size={14}/>移除</Button>}</div>
+  <Field label="日期"><select value={dayMode(t)} onChange={e=>set({trading_days_only:e.target.value==='trading',non_trading_days_only:e.target.value==='non_trading'})}><option value="all">每天</option><option value="trading">只在交易日</option><option value="non_trading">只在休市日</option></select></Field>
+  <div className="row-actions"><Check checked={t.enabled} onChange={e=>set({enabled:e.target.checked})}>使用這個時間</Check>{remove&&<Button type="button" ghost onClick={remove}><Trash2 size={14}/>移除</Button>}</div>
   {t.timezone!=='Asia/Taipei'&&<Field label="時區"><input value={t.timezone} onChange={e=>set({timezone:e.target.value})}/></Field>}</fieldset>
 }
 
@@ -31,13 +33,13 @@ function Times({times,setTimes,minutes,setMinutes}){
   {times.length>1&&<ul className="small muted plain-list">{times.slice(1).map(t=>{const at=t.after_us_close?t.shown||t.time:t.time;return <li key={t.key}>{at} 開始的那一次：{later(at,minutes.collection_minutes)} 截止、{later(at,minutes.delivery_minutes)} 寄出、{later(at,minutes.deadline_minutes)} 最後期限</li>})}</ul>}
   <ErrorBox message={order(minutes)||tooLong(minutes)||(times.some(t=>!t.weekdays.length)?'每個開始時間至少要選一天':'')}/></>
 }
-const sent=t=>({time:t.after_us_close?t.shown||t.time:t.time,weekdays:t.weekdays,trading_days_only:t.trading_days_only,enabled:t.enabled,timezone:t.timezone,after_us_close:t.after_us_close,offset:t.offset})
+const sent=t=>({time:t.after_us_close?t.shown||t.time:t.time,weekdays:t.weekdays,trading_days_only:!!t.trading_days_only,non_trading_days_only:!!t.non_trading_days_only,enabled:t.enabled,timezone:t.timezone,after_us_close:t.after_us_close,offset:t.offset})
 const fine=(m,times)=>!order(m)&&!tooLong(m)&&times.every(t=>t.weekdays.length)
 
 /** Name, description, switch and times of a flow that is there already. */
 export function FlowSettings({flow,act,busy,onClose,onGone}){
  const [form,setForm]=useState({name:flow.name,description:flow.description||'',enabled:flow.enabled}),[times,setTimes]=useState(flow.times.map(t=>({...t,key:t.schedule_id,time:t.start,shown:t.start}))),[minutes,setMinutes]=useState(flow.minutes),[error,setError]=useState('')
- const own=!flow.id.startsWith('event-')
+ const own=!['event-preopen','event-postclose','event-usclose'].includes(flow.id)
  async function save(e){e.preventDefault();setError('');try{await act(()=>put('/research-flows/'+flow.id,{...form,...minutes,times:times.map(t=>({...sent(t),...(t.schedule_id?{schedule_id:t.schedule_id}:{})}))}),'已儲存，下一次執行就照新的時間');onClose()}catch(e){setError(e.message)}}
  async function remove(){
   if(!await ask(`「${flow.name}」的編排、時間和專用的 prompt 都會刪除，過去的執行紀錄和報告會留著。`,{title:'刪除流程',yes:'刪除',danger:true}))return
