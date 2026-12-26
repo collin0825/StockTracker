@@ -213,6 +213,7 @@ def test_a_question_is_asked_and_other_messages_still_work(db,phone,clock):
     assert '早上還是下午' in phone.send('提醒我明天3點開會');phone.press('下午');assert rows(db)[1].remind_at=='15:00' and rows(db)[1].status=='active'
     assert '2026/12/01 已經過了' in phone.send('提醒我 2026/12/1 繳水費');phone.press('取消');assert len(rows(db))==2
     phone.send('提醒我繳瓦斯費');clock.to(2026,12,25,11,31);assert '看不懂' in phone.send('五號') and rows(db)[2].status=='draft'   # half an hour later it is a new message
+    rows(db)[2].updated_at=clock.now;db.commit()
     clock.to(2026,12,28,9);service.tidy(db,clock.now);db.commit();assert len(rows(db))==2
     # Several lines: each is what it is.
     phone.send('晚餐 300\n每週五提醒我倒垃圾\n每天提醒我吃藥\n飲料 50');assert [t.merchant_raw for t in booked(db)]==['午餐','晚餐','飲料'] and rows(db)[-1].name=='倒垃圾' and '每兩個月或每年' in str(phone.messages)

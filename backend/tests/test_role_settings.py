@@ -50,7 +50,7 @@ def test_every_role_has_the_same_shape(db,home,team):
     by={x['id']:x for x in seen};assert {k:by[k]['kind'] for k in ('A1','A3','A4','A6','A7','A10')}=={'A1':'download','A3':'analysis','A4':'program','A6':'summary','A7':'send','A10':'assistant'} and by[team.objection]['kind']=='objection'
     assert [[p['id'] for p in by[k]['prompts']] for k in ('A1','A3','A6','A9','A10','A11',team.chips)]==[[],['digest'],['report','strategy'],['classify'],['answer','filings','plan'],['bill','sentence','receipt','statement'],['role:'+team.chips]]
     assert by['A4']['can']==['enabled'] and 'prompts' not in by['A11']['can'] and 'data' in by['A6']['fixed'] and set(by[team.chips]['fixed'])=={'ai'} and all(x['reads'] and x['makes'] for x in seen)
-    assert [(f['id'],f['in_use'],f['arranged'],[s['id'] for s in f['steps']]) for f in by['A3']['flows']]==[('event-preopen',True,True,['news','digest']),('event-postclose',True,False,['news','digest'])]
+    assert [(f['id'],f['in_use'],f['arranged'],[s['id'] for s in f['steps']]) for f in by['A3']['flows']]==[('event-holiday',True,False,['news','digest']),('event-preopen',True,True,['news','digest']),('event-postclose',True,False,['news','digest'])]
     full=one('A3');assert full['prompts'][0]['scopes'][0]['versions']==[] and tuple(full)==tuple(by['A3'])
 
 
@@ -108,11 +108,11 @@ def test_a_flow_follows_the_shared_settings_until_it_has_its_own(db,people,home,
 
 
 def test_the_model_of_a_built_in_role_goes_along_in_the_flows_that_follow_it(db,people,home):
-    second=other_model(db);routes=lambda f:(db.expire_all(),db.get(WorkflowEvent,f).config['agent_routes'])[1];put('A6',route=route(home.id));put('A3',route=route(home.id));assert set(one('A3')['shared_by']['route'])=={'event-preopen','event-postclose'}
-    put('A3',flow_settings=[{'flow':'event-postclose','step':'digest','route':route(second)}]);assert one('A3')['shared_by']['route']==['event-preopen'] and routes('event-postclose')['A3']['local_provider_id']==second
+    second=other_model(db);routes=lambda f:(db.expire_all(),db.get(WorkflowEvent,f).config['agent_routes'])[1];put('A6',route=route(home.id));put('A3',route=route(home.id));assert set(one('A3')['shared_by']['route'])=={'event-holiday','event-preopen','event-postclose'}
+    put('A3',flow_settings=[{'flow':'event-postclose','step':'digest','route':route(second)}]);assert set(one('A3')['shared_by']['route'])=={'event-holiday','event-preopen'} and routes('event-postclose')['A3']['local_provider_id']==second
     put('A3',route=route(home.id,think=True));assert routes('event-preopen')['A3']==route(home.id,think=True) and routes('event-postclose')['A3']['local_provider_id']==second   # what the previous release reads
     arrange([['digest']],home,routes={'digest':route(home.id),'report':route(home.id)});assert L.current(db,db.get(WorkflowEvent,'event-preopen'))['routes']=={};put('A6',route=route(second));assert routes('event-preopen')['A6']['local_provider_id']==second and by_step(start(db))['report'].payload['route']['local_provider_id']==second
-    put('A3',flow_settings=[{'flow':'event-postclose','step':'digest','route':None}]);assert routes('event-postclose')['A3']==route(home.id,think=True) and one('A3')['shared_by']['route']==['event-preopen','event-postclose']
+    put('A3',flow_settings=[{'flow':'event-postclose','step':'digest','route':None}]);assert routes('event-postclose')['A3']==route(home.id,think=True) and set(one('A3')['shared_by']['route'])=={'event-holiday','event-preopen','event-postclose'}
 
 
 # ---------- new texts and a flow ----------
