@@ -24,7 +24,7 @@
 | 停止整套系統 | `Stop-ScheduledTask 'Wealth OS'; wsl --terminate wealth-os` |
 | 再啟動整套系統 | `Start-ScheduledTask 'Wealth OS'` |
 
-平常更新不用做任何事：合併到 `main`、檢查通過後，主機每 5 分鐘詢問一次，自己備份、更新，失敗就退回。
+平常更新：合併到 `main`、等檢查通過，再到 GitHub [按「部署到主機」](deploy.md#怎麼按部署)。主機每 5 分鐘詢問一次，自己備份、更新，失敗就退回。**合併本身不會更新主機。**
 
 重新啟動 Ollama（停掉工作不會連帶停掉它開的程式，所以要多一行）：
 
@@ -83,8 +83,20 @@ Start-ScheduledTask 'Ollama at startup'
 - 結果：開機後沒有人登入，Ollama 自己啟動，並使用顯示卡。
 - 工作的優先權預設是 7（低於一般），改成 4（一般），免得忙的時候排在最後。「Wealth OS」也一起改了，並寫進 `setup.ps1`。
 - 速度：gemma4 載入後每秒約 66～74 字，和改之前的 71～80 差不多。重開機後第一次使用要先載入約 48 秒（從硬碟讀 17 GB），改優先權沒有變快。
+- **閒置 30 分鐘就卸載模型（22:00 加上，使用者同意）**：主機原本的系統變數是 `OLLAMA_KEEP_ALIVE=-1`，模型載入後永遠不卸載，gemma4 一直占用約 17 GB 記憶體。開機工作的指令加了 `set "OLLAMA_KEEP_ALIVE=30m"`，只影響這個工作，系統變數沒有動。代價是閒置後第一次使用要等約 50 秒。
+- 工作管理員裡的 `llama-server` 是 Ollama 自己的程式，每載入一個模型就有一個，不是另外安裝的。
 
-要還原：
+要改回「永遠不卸載」：
+
+```powershell
+$t = Get-ScheduledTask 'Ollama at startup'
+$a = $t.Actions[0]
+Set-ScheduledTask 'Ollama at startup' -Action (New-ScheduledTaskAction -Execute $a.Execute -Argument $a.Arguments.Replace('OLLAMA_KEEP_ALIVE=30m', 'OLLAMA_KEEP_ALIVE=-1'))
+```
+
+再照上面的「重新啟動 Ollama」執行一次。
+
+要把 Ollama 的啟動方式整個還原：
 
 ```powershell
 Unregister-ScheduledTask 'Ollama at startup'

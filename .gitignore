@@ -10,8 +10,9 @@ dist/
 ._*
 
 .env.*
-!.env.example
+*.env
 *.sql
+!scripts/local/*.sql
 
 # Generated while the Grafana image is built
 monitoring/grafana/dashboards/
