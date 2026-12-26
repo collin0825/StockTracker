@@ -193,3 +193,20 @@ def test_default_two_daily_event_delivery_targets(db):
  assert times=={'event-preopen':'05:05','event-postclose':'17:50'}
  assert db.get(WorkflowEvent,'event-preopen').config['delivery_minutes']==25
  assert db.get(WorkflowEvent,'event-postclose').config['delivery_minutes']==40
+
+
+def test_market_industries_filters_trading_to_session_handles_roc_chips_and_latest_industry(db):
+ from app.research_context import industry_map
+ day=now().date();older=day-timedelta(days=5);iid=upsert_instrument(db,'2330','台積電','TWSE')
+ for offset,price in [(1,100),(0,110)]:save_bar(db,iid,day-timedelta(days=offset),price,price+1,price-1,price,10000,'fixture')
+ save_fact(db,'fixture','company_profile',{'industry_name':'半導體業'},iid)
+ save_fact(db,'fixture','monthly_revenue',{'industry_name':''},iid)   # blank must not erase known industry
+ save_fact(db,'fixture','stock_trading',{'date':str(older),'turnover_twd':99_000_000},iid)
+ save_fact(db,'fixture','stock_trading',{'date':str(day),'turnover_twd':2_000_000},iid)
+ roc=f'{day.year-1911}{day:%m%d}'
+ save_fact(db,'fixture','institutional_flows',{'date':roc,'外陸資買賣超股數(不含外資自營商)':'50','外資自營商買賣超股數':'0','投信買賣超股數':'10','自營商買賣超股數':'0','三大法人買賣超股數':'60'},iid)
+ db.commit()
+ assert industry_map(db)=={iid:'半導體業'}
+ r=market_industries(db);row=r['industries'][0]
+ assert row['industry']=='半導體業' and row['turnover_twd']==2_000_000
+ assert row['institutional_net_estimate_twd']==6600 and r['chip_sessions']['TWSE']==str(day)
