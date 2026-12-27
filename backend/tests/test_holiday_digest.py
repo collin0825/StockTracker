@@ -276,6 +276,51 @@ def test_holiday_news_filters_lottery_and_trivia_and_prioritizes_finance(db):
     assert ids.index('ev-geo')==3
 
 
+def test_holiday_news_reserves_world_tech_slots_and_uses_english_word_boundaries(db):
+    from app.modules.compose.data import HOLIDAY_RELEVANT,news
+    # English short tokens must respect word boundaries (no substring false positives like aid/federal/metal).
+    for false_pos in ('humanitarian aid arrives','federal park opens','heavy metal concert','weather detail report','g70 highway'):
+        assert not HOLIDAY_RELEVANT.search(false_pos),false_pos
+    for true_pos in ('AI伺服器需求','Fed releases statement','Meta財報優於預期','台積電ETF買超','5G基地台建設','G7領袖會議'):
+        assert HOLIDAY_RELEVANT.search(true_pos),true_pos
+
+    sun_cut=datetime(2026,12,27,8,5,tzinfo=TPE)
+    since=datetime(2026,12,26,8,5,tzinfo=TPE)
+    at=datetime(2026,12,27,7,0,tzinfo=TPE)
+    # 18 primary cna_finance + 8 relevant world/tech + 2 false-positive English world news
+    for i in range(18):
+        _event(db,f'fin-{i}',f'財經快訊第{i}則：台股企業動態',at-timedelta(minutes=i),source='cna_finance')
+    for i in range(4):
+        _event(db,f'world-{i}',f'國際焦點{i}：中東局勢升溫影響原油供應',at-timedelta(minutes=i),source='cna_world')
+        _event(db,f'tech-{i}',f'科技焦點{i}：晶片出口管制衝擊半導體供應鏈',at-timedelta(minutes=i),source='cna_technology')
+    _event(db,'fp-aid','Humanitarian aid group visits park',at,source='cna_world')
+    _event(db,'fp-metal','Heavy metal band tours Europe',at,source='cna_world')
+
+    # Model gets 20 items: 14 primary + 6 relevant world/tech (false positives excluded)
+    picked=news(db,sun_cut,limit=20,since=since,holiday=True)
+    assert len(picked)==20
+    pri=[x for x in picked if x['source']=='cna_finance']
+    sec=[x for x in picked if x['source'] in ('cna_world','cna_technology')]
+    assert len(pri)==14 and len(sec)==6
+    assert not any(x['id'] in ('fp-aid','fp-metal') for x in picked)
+
+    # Rules report lists 8 headlines: 6 primary + 2 relevant world/tech
+    r=build_report(db,'hol-ratio',cutoff=sun_cut,force_rules=True,label='休市日整理',payload={'event_id':HOLIDAY_FLOW_ID})
+    section=r.content.split('【新聞重點】')[1].split('【自選股新聞與公告】')[0]
+    headlines=[line for line in section.splitlines() if line.startswith('▸ ')]
+    assert len(headlines)==8
+    assert sum('財經快訊' in h for h in headlines)==6
+    assert sum(('國際焦點' in h or '科技焦點' in h) for h in headlines)==2
+
+    # When there are no relevant world/tech news, all 20 model slots and all 8 rule slots go to primary
+    db.query(Event).filter(Event.source.in_(['cna_world','cna_technology'])).delete(synchronize_session=False);db.commit()
+    picked_only_pri=news(db,sun_cut,limit=20,since=since,holiday=True)
+    assert len(picked_only_pri)==18 and all(x['source']=='cna_finance' for x in picked_only_pri)
+    r2=build_report(db,'hol-ratio-pri',cutoff=sun_cut,force_rules=True,label='休市日整理',payload={'event_id':HOLIDAY_FLOW_ID})
+    headlines2=[line for line in r2.content.split('【新聞重點】')[1].split('【自選股新聞與公告】')[0].splitlines() if line.startswith('▸ ')]
+    assert len(headlines2)==8 and all('財經快訊' in h for h in headlines2)
+
+
 def test_manual_holiday_rerun_keeps_morning_news_and_next_day_dedupes(db):
     # Previous day (Fri 12/25) sent report
     _event(db,'ev-fri','週五舊聞：央行利率決議',datetime(2026,12,25,6,0,tzinfo=TPE))
