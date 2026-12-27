@@ -50,9 +50,17 @@ def _cuts(bands,height):
 def parts(data):
     """The page as one or more JPEG, from top to bottom."""
     with pictures.one_at_a_time:
-        page=pictures.opened(data,SIDE).convert('L');ink=_ink(page);angle=_angle(ink)
-        if angle:page=page.rotate(angle,resample=Image.Resampling.BICUBIC,expand=True,fillcolor=255);ink=_ink(page)
-        edges=[0,*_cuts(_bands(_profile(ink)),ink.height),1];out=[]
-        for a,b in zip(edges,edges[1:]):
-            picture=io.BytesIO();page.crop((0,round(a*page.height),page.width,round(b*page.height))).save(picture,'JPEG',quality=90);out.append(picture.getvalue())
-        return out
+        page=pictures.opened(data,SIDE,mode='L')
+        try:
+            ink=_ink(page);angle=_angle(ink)
+            if angle:
+                rotated=page.rotate(angle,resample=Image.Resampling.BICUBIC,expand=True,fillcolor=255)
+                page.close();page=rotated;ink=_ink(page)
+            edges=[0,*_cuts(_bands(_profile(ink)),ink.height),1];out=[]
+            for a,b in zip(edges,edges[1:]):
+                picture=io.BytesIO();crop=page.crop((0,round(a*page.height),page.width,round(b*page.height)))
+                try:crop.save(picture,'JPEG',quality=90)
+                finally:crop.close()
+                out.append(picture.getvalue())
+            return out
+        finally:page.close()
