@@ -50,12 +50,53 @@ def fine(step):
     return step['state'] in ('ok','skipped') or switched_off(step) or step['kind']=='download' and step['state']=='partial' and not any(step['jobs'].get(x) for x in LOST)
 
 
+def _claim_detail(attempt):
+    ranks=attempt.get('claim_ranks') or []
+    has_num=bool(attempt.get('claim_numbers'))
+    parts=[]
+    if has_num:parts.append('自己寫了數字')
+    if ranks:parts.append('用了排名詞'+'、'.join('「'+w+'」' for w in ranks[:6]))
+    return '、'.join(parts)
+
+
+def _failure_kind(step):
+    """Classify why an AI step did not produce an adopted answer."""
+    attempts=step.get('attempts') or []
+    if any(x.get('check') for x in attempts):return 'rejected'
+    err=next((x.get('error') for x in reversed(attempts) if x.get('error')),'')
+    if err in ('timeout','late'):return 'timeout'
+    if err in ('connection_error','http_error'):return 'unreachable'
+    why=' '.join(n.get('why','') for n in step.get('notes',[]))
+    if '逾時' in why or '時間到了' in why:return 'timeout'
+    if '連線' in why or '連不上' in why or 'HTTP ' in why:return 'unreachable'
+    return 'other'
+
+
 def reason(step):
-    """In one sentence. What a model wrote is never quoted: it is about stocks."""
-    refused=next((x for x in reversed(step.get('attempts',[])) if x.get('check')),None) if step['state']=='fallback' else None
-    if refused:return f'「{step["name"]}」寫的內容沒有通過檢查（{RULES[refused["check"]]}）'
+    """In one sentence. What a model wrote is never quoted: it is about stocks. Fixed ranking words (e.g. 「最高」) are safe."""
+    refused=next((x for x in reversed(step.get('attempts',[])) if x.get('check')),None) if step['state'] in ('fallback','failed') else None
+    if refused:
+        if refused['check']=='invalid_claims':
+            detail=_claim_detail(refused)
+            return f'「{step["name"]}」寫的內容沒有通過檢查（{detail or RULES["invalid_claims"]}）'
+        return f'「{step["name"]}」寫的內容沒有通過檢查（{RULES[refused["check"]]}）'
+    kind=_failure_kind(step) if step.get('ai') else 'other'
+    if kind=='timeout':return f'「{step["name"]}」模型回應逾時'
+    if kind=='unreachable':return f'「{step["name"]}」連不上模型'
     why=next((x['why'] for x in step['notes'] if x['why']),'')
     return f'「{step["name"]}」{why or "沒有完成"}'[:200]
+
+
+def _good_note(good):
+    """Brief annotation on the AI line when an adopted step needed a second try or partial trimming."""
+    notes=[]
+    for s in good:
+        retried=len(s.get('attempts') or [])>1 or bool(s.get('again'))
+        trimmed=bool(s.get('trimmed'))
+        if retried and trimmed:notes.append(f'「{s["name"]}」第二次拿掉部分內容後採用')
+        elif trimmed:notes.append(f'「{s["name"]}」拿掉部分內容後採用')
+        elif retried:notes.append(f'「{s["name"]}」第二次通過')
+    return '（'+'；'.join(notes)+'）' if notes else ''
 
 
 def about_ai(steps,jobs):
@@ -63,11 +104,38 @@ def about_ai(steps,jobs):
     asked=[s for s in steps if s['ai'] and s['state']!='skipped'];lost=[s for s in asked if not fine(s)];made={j.payload.get('step'):j.result for j in jobs if not j.payload.get('user_id')}
     if any(s['state'] in OPEN for s in asked):return '還沒有做完'
     wrote=lambda s:{'report':made.get('report',{}).get('status')=='ai_reviewed','digest':made.get('digest',{}).get('mode')=='llm'}.get(s['id'],True)
-    idle=lambda s:s['id']=='report' and bool(made.get('report',{}).get('no_news'))
+    idle=lambda s:s['id']=='report' and bool(made.get('report',{}).get('no_news')) or s['id']=='digest' and made.get('digest',{}).get('mode')=='none'
     good=[s for s in asked if s['state']=='ok' and wrote(s)];off=[s for s in asked if s not in lost and not idle(s) and (switched_off(s) or s['id']=='report' and s not in good)]
     if not good+lost+off:return '沒有用到'
-    named=lambda rows:'、'.join('「'+s['name']+'」' for s in rows);without=any(s['id']=='report' for s in lost+off)
-    return '，'.join(x for x in ('有使用' if good else '沒有使用',f'但{named(lost)}沒有完成' if good and lost else '',f'{named(off)}的 AI 沒有開啟' if off else '','報告改用程式整理的內容' if without else '') if x)
+    named_sep=lambda rows:'、'.join('「'+s['name']+'」' for s in rows)
+    named_tight=lambda rows:''.join('「'+s['name']+'」' for s in rows)
+    without=any(s['id']=='report' for s in lost+off)
+    if not lost:
+        if good:
+            head='有使用'+_good_note(good)
+            return '，'.join(x for x in (head,f'{named_sep(off)}的 AI 沒有開啟' if off else '','報告改用程式整理的內容' if without else '') if x)
+        return '，'.join(x for x in ('沒有使用',f'{named_sep(off)}的 AI 沒有開啟' if off else '','報告改用程式整理的內容' if without else '') if x)
+    rejected=[s for s in lost if _failure_kind(s)=='rejected']
+    timed_out=[s for s in lost if _failure_kind(s)=='timeout']
+    unreach=[s for s in lost if _failure_kind(s)=='unreachable']
+    other=[s for s in lost if _failure_kind(s)=='other']
+    issues=[]
+    if rejected:issues.append(f'{named_tight(rejected)}寫的內容沒有通過檢查，沒有採用')
+    if timed_out:issues.append(f'{named_tight(timed_out)}逾時')
+    if unreach:issues.append(f'{named_tight(unreach)}連不上模型')
+    if other:issues.append(f'{named_tight(other)}沒有完成')
+    if good:
+        head='有使用'+_good_note(good)+'，但'+'，'.join(issues)
+    elif rejected:
+        head='有執行，但'+'，'.join(issues)
+    elif timed_out or unreach:
+        head='，'.join(issues)
+    else:
+        head='沒有使用，'+'，'.join(issues)
+    tail=[]
+    if off:tail.append(f'{named_sep(off)}的 AI 沒有開啟')
+    if without:tail.append('報告改用程式整理的內容')
+    return head+('；'+'，'.join(tail) if tail else '')
 
 
 def about_sources(jobs,names):
@@ -100,10 +168,20 @@ def result_of(view,jobs,names,stuck=False):
     steps=view['steps'];good,bad=messages(jobs);unsent=bad and not good
     state='failed' if stuck or unsent or view['state']=='failed' else 'cancelled' if view['state']=='cancelled' else 'ok' if all(fine(s) for s in steps) else 'gaps'
     late=view['trigger']=='caught_up';begun=datetime.fromisoformat(view['started_at']);ended=view['ended_at'] and datetime.fromisoformat(view['ended_at'])
-    trouble=sorted((s for s in steps if not fine(s) and s['kind']!='download'),key=lambda s:{'send':0,'report':1}.get(s['id'],2));at=next((s['name'] for s in steps if s['state'] in OPEN),'')
-    why=f'過了最後期限還沒有做完，停在「{at}」' if stuck else reason(trouble[0]) if trouble else ''
+    work_ended=max((datetime.fromisoformat(s['ended_at']) for s in steps if s['kind']!='send' and s.get('ended_at')),default=None)
+    send_step=next((s for s in steps if s['kind']=='send'),None)
+    sent_at=datetime.fromisoformat(send_step['ended_at']) if send_step and send_step.get('ended_at') and good else None
+    waited_to_send=bool(work_ended and sent_at and (sent_at-work_ended).total_seconds()>=60)
+    if waited_to_send:
+        timing=f'{work_ended.astimezone(TZ):%H:%M} 整理完成（花了 {took((work_ended-begun).total_seconds())}），{sent_at.astimezone(TZ):%H:%M} 依設定的時間寄出'
+    elif work_ended or ended:
+        timing=f'花了 {took(((work_ended or ended)-begun).total_seconds())}'
+    else:
+        timing=''
+    trouble=[s for s in steps if not fine(s) and s['kind']!='download'];at=next((s['name'] for s in steps if s['state'] in OPEN),'')
+    why=f'過了最後期限還沒有做完，停在「{at}」' if stuck else '；'.join(reason(s) for s in trouble) if trouble else ''
     sources=about_sources(jobs,names)
-    lines=[f'【排程{"補跑" if late else ""}{TITLE[state]}】{view["name"]}',f'預定 {moment(datetime.fromisoformat(view["planned_at"]))}，{begun.astimezone(TZ):%H:%M} {"補跑" if late else "開始"}'+(f'，花了 {took((ended-begun).total_seconds())}' if ended else ''),
+    lines=[f'【排程{"補跑" if late else ""}{TITLE[state]}】{view["name"]}',f'預定 {moment(datetime.fromisoformat(view["planned_at"]))}，{begun.astimezone(TZ):%H:%M} {"補跑" if late else "開始"}'+(f'，{timing}' if timing else ''),
         'AI：'+about_ai(steps,jobs),*(['資料來源：'+sources] if sources else []),'報告：'+about_message(steps,jobs),*(['原因：'+why] if why else [])]
     level='failed' if state in ('failed','cancelled') else 'gaps' if late else state
     return level,level=='failed' or any(j.kind in ('report','send_report') and j.status=='failed' for j in jobs),'\n'.join(lines)

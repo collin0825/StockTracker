@@ -61,8 +61,48 @@ def test_by_hand_or_without_a_report_nothing_is_told(db,home,phone):
 
 def test_without_ai_it_says_why_but_not_what_the_model_wrote(db,home,phone):
     home.report={**NEWS,'summary':'台積電是第一名，上漲 25%'};scheduled(db);finish(db);text,=phone.after()
-    assert text.startswith('【排程完成，但有缺】盤前研究') and 'AI：有使用，但「綜合研判」沒有完成，報告改用程式整理的內容' in text and '報告：已送出給 2 人' in text and '原因：「綜合研判」寫的內容沒有通過檢查（數字與排名' in text
-    assert not any(x in text for x in ('台積電','第一名','25%','晶圓','Second'))
+    assert text.startswith('【排程完成，但有缺】盤前研究') and 'AI：有使用，但「綜合研判」寫的內容沒有通過檢查，沒有採用；報告改用程式整理的內容' in text and '報告：已送出給 2 人' in text
+    assert '原因：「綜合研判」寫的內容沒有通過檢查（自己寫了數字、用了排名詞「第一名」）' in text
+    assert not any(x in text for x in ('台積電','25%','晶圓','Second'))
+
+
+def test_all_rejected_timeout_unreachable_retry_trim_and_send_wait_notices(db,home,phone):
+    import httpx
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from app.research_runs import jobs_of,run_view,source_names
+    TZ=ZoneInfo('Asia/Taipei')
+    # 1) Both AI steps answered but rejected -> says 有執行 + lists BOTH steps + ranking word 「最高」
+    home.digest={**NEWS,'summary':'外資買超最高'};home.report={**NEWS,'summary':'台積電上漲 3.5%'}
+    jobs=scheduled(db);finish(db);text,=phone.after()
+    assert 'AI：有執行，但「事件整理」「綜合研判」寫的內容沒有通過檢查，沒有採用；報告改用程式整理的內容' in text
+    assert '「事件整理」寫的內容沒有通過檢查（用了排名詞「最高」）' in text
+    assert '「綜合研判」寫的內容沒有通過檢查（自己寫了數字）' in text
+    assert '3.5%' not in text and '台積電' not in text and '沒有使用' not in text
+    # 2) Wait time before scheduled delivery is separated from work duration
+    rid=jobs[0].payload['run_id'];run_jobs=jobs_of(db,rid)[rid]
+    view=run_view(db,rid,run_jobs,'',now(),source_names(db))
+    t0=datetime(2026,12,27,8,0,tzinfo=TZ);t1=datetime(2026,12,27,8,7,tzinfo=TZ);t2=datetime(2026,12,27,8,25,tzinfo=TZ)
+    view['planned_at']=t0.isoformat();view['started_at']=t0.isoformat();view['ended_at']=t2.isoformat()
+    for s in view['steps']:
+        if s['kind']=='send':s['ended_at']=t2.isoformat()
+        elif s.get('ended_at'):s['ended_at']=t1.isoformat()
+    _,_,timed_text=N.result_of(view,run_jobs,source_names(db))
+    assert '08:07 整理完成（花了 7 分鐘），08:25 依設定的時間寄出' in timed_text and '25 分鐘' not in timed_text and '26 分鐘' not in timed_text
+    # 3) Timeout and connection error say 逾時 / 連不上模型 (not 沒有使用)
+    home.digest=httpx.ReadTimeout('slow');home.report=httpx.ConnectError('down')
+    scheduled(db,flow='event-postclose');finish(db);t_err,=phone.after()
+    assert 'AI：「事件整理」逾時，「綜合研判」連不上模型；報告改用程式整理的內容' in t_err and '沒有使用' not in t_err
+    assert '「事件整理」模型回應逾時' in t_err and '「綜合研判」連不上模型' in t_err
+    # 4) Second-try pass and trimmed pass count as success with a brief note on the AI line
+    step_view={'name':'休市日整理','trigger':'schedule','planned_at':t0.isoformat(),'started_at':t0.isoformat(),'ended_at':t1.isoformat(),'state':'ok','steps':[
+        {'id':'digest','name':'事件整理','kind':'ai','ai':True,'state':'ok','notes':[],'ended_at':t1.isoformat(),'attempts':[{'status':'failed','check':'invalid_claims'},{'status':'ok'}],'again':'自己寫了數字或排名：「最高」'},
+        {'id':'report','name':'綜合研判','kind':'ai','ai':True,'state':'ok','notes':[],'ended_at':t1.isoformat(),'attempts':[{'status':'failed','check':'invalid_claims'},{'status':'ok','trimmed':['總結 1 句']}],'again':'自己寫了數字或排名：「3.5%」','trimmed':['總結 1 句']},
+        {'id':'send','name':'寄出','kind':'send','ai':False,'state':'ok','notes':[],'ended_at':t2.isoformat()},
+    ]}
+    fake_jobs=[Job(kind='event_digest',status='succeeded',payload={'step':'digest'},result={'mode':'llm'}),Job(kind='report',status='succeeded',payload={'step':'report'},result={'status':'ai_reviewed'}),Job(kind='send_report',status='succeeded',payload={'step':'send'},result={'status':'sent'})]
+    lvl,_,ok_text=N.result_of(step_view,fake_jobs,{})
+    assert lvl=='ok' and ok_text.startswith('【排程成功】休市日整理') and '「事件整理」第二次通過' in ok_text and '「綜合研判」第二次拿掉部分內容後採用' in ok_text
 
 
 def test_ai_that_is_off_is_no_trouble_and_no_claim(db,home,phone):

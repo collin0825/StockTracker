@@ -231,7 +231,7 @@ def job_view(row,user):
 
 @app.post('/api/v1/research/refresh',status_code=202)
 def research_refresh(data:RefreshInput|None=None,db=Depends(get_db)):
-    result=start_refresh(db,data.flow_id if data else None)
+    result=start_refresh(db,data.flow_id if data else None,deliver=bool(data and data.deliver))
     db.commit()
     return result
 
@@ -533,9 +533,11 @@ def event_update(eid:str,data:WorkflowEventInput,db=Depends(get_db)):
 
 @app.post('/api/v1/workflow-events/{eid}/run',status_code=202)
 def event_run(eid:str,deliver:bool=False,db=Depends(get_db)):
-    event=db.get(WorkflowEvent,eid)
+    event=db.scalar(select(WorkflowEvent).where(WorkflowEvent.id==eid).with_for_update())
     if not event:raise HTTPException(404,'事件不存在')
     if not event.enabled:raise HTTPException(409,'事件已停用')
+    active=db.scalar(select(Job).where(Job.kind.in_(('report','send_report')),Job.status.in_(('pending','running')),Job.payload['event_id'].astext==eid,Job.payload['run']['trigger'].astext=='manual').limit(1))
+    if active:return {'job_ids':[],'already_running':True,'run_id':active.payload.get('run_id'),'telegram_sent_automatically':False}
     from .agent_schedule import dispatch_event
     from types import SimpleNamespace
     row=SimpleNamespace(id='manual:'+str(uuid4()),event_id=eid,timezone='Asia/Taipei',time=now().strftime('%H:%M'))
