@@ -2,9 +2,11 @@
 
 | 服務 | 位址 | 帳號 |
 | --- | --- | --- |
-| Grafana | [http://127.0.0.1:3000](http://127.0.0.1:3000) | `admin`／`.env` 的 `GRAFANA_ADMIN_PASSWORD` |
+| Grafana | 正式主機家裡網路／Tailscale：`http://<主機區網 IP 或 Tailscale IP>:13000`；主機本機或從零安裝：[http://127.0.0.1:3000](http://127.0.0.1:3000) | `admin`／各環境設定檔的 `GRAFANA_ADMIN_PASSWORD`（正式主機 `/root/.wealth-os/.env`、從零安裝 `.env`） |
 | Prometheus | [http://127.0.0.1:9090](http://127.0.0.1:9090) | 無（僅本機） |
 | API 指標 | `http://127.0.0.1:8008/metrics` | 免 token，只綁本機 |
+
+（Mac 試用環境 `scripts/local.sh` 預設不啟動 Grafana 與 Prometheus。）
 
 Prometheus 每 15 秒抓 `api:8000/metrics`、各 `worker-*:9100` 與 `scheduler:9100`，保存 30 天，資料放在 `prometheus` volume。
 
@@ -41,20 +43,20 @@ podman compose up -d --build prometheus grafana
 告警由專用的告警 bot 送出，和個人的報告、記帳分開。到「系統管理 → Telegram 機器人」建立並連接，步驟見 [Telegram](telegram.md)；還沒連接的管理員，仍由個人 bot 收到。每個告警在發生與解除時各送一則；送不出去會每 2 分鐘重試。
 
 ```
-Prometheus 規則 ──► scheduler 裡的告警執行緒 ──► 告警 bot
-Podman／網站停止 ──► 這台主機的 launchd 監看程式 ──► 告警 bot
+Prometheus 規則 ──────► scheduler 裡的告警執行緒 ──────────► 告警 bot
+Docker／Podman 或網站停止 ─► 主機的 systemd／launchd 監看程式 ─► 告警 bot
 ```
 
 - **容器內**（`backend/app/core/alerts.py`）：每 30 秒讀一次 Prometheus 的告警，**直接**送出，不經過工作佇列，並把收件人記在記憶體，所以資料庫、API 或 worker 壞掉時照樣送得出去。Prometheus 自己沒有回應也會通知。
-- **主機上**（`scripts/deploy.py`）：同一個 5 分鐘計時器檢查 Podman、主要容器與網頁，連續兩次失敗才通知，恢復時再通知一次；部署成功、失敗也會通知。它需要先執行過 `python3 scripts/deploy.py install`，並在系統正常時每 15 分鐘把收件人存到 `~/.wealth-os/alerts.json`（權限 0600，內含 bot token，和同目錄的 `.env` 一樣要保護）。
-- 計劃性停機前可以先靜音：`python3 ~/.wealth-os/deploy.py mute 8`（小時），`mute 0` 立刻恢復。
-- **這台 Mac 關機、睡眠或斷網時，兩者都送不出來。** 要涵蓋這種情況，需要外部服務定期確認這台機器還活著。
+- **主機上**（`scripts/deploy.py`）：同一個 5 分鐘計時器檢查 Docker／Podman、主要容器與網頁，連續兩次失敗才通知，恢復時再通知一次；部署成功、失敗也會通知。它會在系統正常時每 15 分鐘把收件人存到 `/root/.wealth-os/alerts.json`（其他主機在 `~/.wealth-os/alerts.json`，權限 0600，內含 bot token，和同目錄的 `.env` 一樣要保護）。
+- 計劃性停機前可以先靜音：Windows 正式主機在 PowerShell 執行 `wsl -d wealth-os -u root -- python3 /root/.wealth-os/deploy.py mute 8`（小時；`mute 0` 立刻恢復），其他主機執行 `python3 ~/.wealth-os/deploy.py mute 8`。
+- **整台主機關機、睡眠或斷網時，兩者都送不出來。** 要涵蓋這種情況，需要外部服務定期確認這台機器還活著。
 
 「Telegram 機器人」頁下方會顯示目前的告警、上次檢查與上次發送時間，也能發送測試告警。訊息只含服務、佇列與資料來源名稱，不含個人或財務資料。
 
 ### 排程結果
 
-會寄送或產生報告的流程（盤前、盤後，以及自己建立的），每次由排程啟動後送**一則**結果。手動執行、每 10 分鐘的背景整理、備份與清理都不送。
+會寄送或產生報告的流程（盤前、盤後、休市日整理，以及自己建立的），每次由排程啟動後送**一則**結果。手動執行、每 10 分鐘的背景整理、備份與清理都不送。AI 欄位各種狀態的意思與處理方式見 [使用手冊：看懂排程通知裡的 AI 狀態](../README.md#看懂排程通知裡的-ai-狀態)。
 
 | 標題 | 什麼時候 |
 | --- | --- |
@@ -73,7 +75,7 @@ AI：有使用，但「綜合研判」沒有完成，報告改用程式整理的
 原因：「綜合研判」模型請求逾時，已使用規則摘要
 ```
 
-- 休市日不會執行，也不會通知。暫停全部排程、停用流程或改時間之後，之前的時間不算錯過。
+- 不符合日期條件時不會執行，也不會通知（盤前／盤後在休市日、休市日整理在交易日）。暫停全部排程、停用流程或改時間之後，之前的時間不算錯過。
 - 電腦剛睡醒時會先等補跑，補跑結束才通知，不會先說「沒有執行」。
 - 要稍後才能再下載的來源（對方限制次數）不算失敗，只寫出數量。
 - 訊息只有流程、角色與資料來源的名稱、數量和程式寫的原因。模型寫的內容、股票、金額與收件人都不會出現。

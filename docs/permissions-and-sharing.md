@@ -262,7 +262,7 @@ ledger.settlements         space_id, from_user, to_user, amount, settled_on, not
 
 **少了政策會告警**：API 每次被抓取指標時，都會檢查受保護的資料表有沒有少掉政策，啟動後約 1 分鐘就會用告警 bot 通知管理員（`RowRulesMissing`）。程式不會自己補回，因為它的資料庫角色沒有這個權限，也不應該有；補回的方法見 [自動部署](deploy.md#補回資料列的隔離規則)。
 
-**單獨關閉**：在 `.env` 加上 `DB_RLS=off` 再執行 `podman compose up -d`，程式就改回用原本的角色，其他檢查不變。回復到沒有 RLS 的舊版也不用做任何事，舊版本來就用原本的角色。
+**單獨關閉**：在各環境設定檔（正式主機 `/root/.wealth-os/.env`、Mac 試用 `~/.wealth-os/{feature,dev}.env`、從零安裝為專案根目錄 `.env`）加上 `DB_RLS=off` 後重建容器（各環境生效方式見 [使用手冊：平常操作與改完設定檔怎麼生效](../README.md#平常操作與改完設定檔怎麼生效)；從零安裝執行 `podman compose up -d --force-recreate`），程式就改回用原本的角色，其他檢查不變。回復到沒有 RLS 的舊版也不用做任何事，舊版本來就用原本的角色。
 
 3 萬筆交易實測，每個請求多 0～2 毫秒。
 

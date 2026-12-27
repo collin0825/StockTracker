@@ -76,7 +76,7 @@ JSON 日線範例：
 }
 ```
 
-需要 key 的來源，可在來源編輯視窗輸入金鑰，使用 Fernet 加密存入 PostgreSQL，或放於後端 `.env` 的 `CUSTOM_API_KEY`，來源的 key reference 設為 `CUSTOM_API_KEY`；可透過進階設定指定 `api_key_param`，或 `auth_header` 搭配 `auth_scheme`。金鑰不進入前端或來源 URL。
+需要 key 的來源，可在來源編輯視窗輸入金鑰，使用 Fernet 加密存入 PostgreSQL，或放於各環境設定檔（正式主機 `/root/.wealth-os/.env`、Mac 試用 `~/.wealth-os/{feature,dev}.env`、從零安裝時為專案根目錄 `.env`）的 `CUSTOM_API_KEY`，來源的 key reference 設為 `CUSTOM_API_KEY`；可透過進階設定指定 `api_key_param`，或 `auth_header` 搭配 `auth_scheme`。金鑰不進入前端或來源 URL。
 
 FinMind 預設取得自選股原始日線。複製該來源後，可在設定指定免費資料集，例如：
 

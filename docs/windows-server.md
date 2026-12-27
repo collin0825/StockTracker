@@ -22,7 +22,7 @@ Windows 不用安裝 Python 或 Docker。
 | Windows | Server 2022 或 2025（[官方支援 WSL2](https://learn.microsoft.com/windows/wsl/install-on-server)）。2019 請用下方的 Hyper-V |
 | 虛擬化 | BIOS 已開啟。如果伺服器本身是虛擬機，要開巢狀虛擬化 |
 | 記憶體 | 留給這套系統至少 4 GB。WSL 預設最多使用一半的實體記憶體 |
-| 網路 | 連得到 `ghcr.io`、`api.telegram.org`，以及 `.env` 裡的 Ollama |
+| 網路 | 連得到 `ghcr.io`、`api.telegram.org`，以及設定檔（`/root/.wealth-os/.env`）裡的 Ollama |
 
 ## 步驟
 
@@ -103,7 +103,7 @@ wsl -d wealth-os -u root -- python3 /root/.wealth-os/deploy.py rollback
 wsl -d wealth-os -u root -- tail -f /root/.wealth-os/deploy.log
 ```
 
-設定檔是 `/root/.wealth-os/.env`。部署前的備份在 `/root/.wealth-os/backups/`，每天的自動備份在底下的 `daily/`。兩者都和資料庫在同一台機器上，而且在 WSL 的虛擬硬碟裡；建議把每天的備份改放到另一顆硬碟，例如在設定檔加上 `BACKUP_DIR=/mnt/d/WealthOS-Backups`，並另外保管兩把金鑰。自動備份預設每天一次，可以在「資料庫與保存」改成每週或關閉（見 [備份與還原](backup.md)）。其他行為見 [自動部署](deploy.md)。
+設定檔是 `/root/.wealth-os/.env`（範本 `config/prod.env.example`）；改完要立刻生效須依目前版本重建容器（`deploy.py run` 在沒有新版本時不會重建，完整指令見 [使用手冊：平常操作與改完設定檔怎麼生效](../README.md#平常操作與改完設定檔怎麼生效)）。部署前的備份在 `/root/.wealth-os/backups/`，每天的自動備份在底下的 `daily/`。兩者都和資料庫在同一台機器上，而且在 WSL 的虛擬硬碟裡；建議把每天的備份改放到另一顆硬碟，例如在設定檔加上 `BACKUP_DIR=/mnt/d/WealthOS-Backups`，並另外保管兩把金鑰。自動備份預設每天一次，可以在「資料庫與保存」改成每週或關閉（見 [備份與還原](backup.md)）。其他行為見 [自動部署](deploy.md)。
 
 ## `setup.ps1` 對 Windows 做了什麼
 

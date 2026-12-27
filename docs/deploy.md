@@ -67,12 +67,16 @@ scripts/local.sh           發佈 :dev     發佈 :main     scripts/           �
 
 ## 怎麼按部署
 
-**電腦**
+**電腦**（「Run workflow」要按兩次）
 
 1. 開 [部署到主機](https://github.com/collin0825/StockTracker/actions/workflows/deploy.yml)，並登入 GitHub。
-2. 按右邊的 **Run workflow**。
+2. 按右邊的 **Run workflow** 展開選單。
 3. 「Use workflow from」維持 `main`，版本**留空**。
-4. 按綠色的 **Run workflow**。
+4. 按選單裡綠色的 **Run workflow**。
+
+> **不要對舊的部署紀錄按「Re-run all jobs」**：那會重跑當時那一版的程式碼，不會部署剛合併的新版。每次上線都要從 Workflows 清單進入「部署到主機」重新按兩次 **Run workflow**。
+>
+> 若是 PR 的自動檢查因暫時性問題失敗，才點進該次檢查頁面按右上角的 **Re-run failed jobs**。完整上線與確認流程見 [使用手冊：更新到新版](../README.md#12-更新到新版)。
 
 **手機**：安裝 GitHub App 並登入，開這個專案 → **Actions** → **Workflows** → **部署到主機** → 執行。`main` 與版本的填法和電腦相同。
 
@@ -96,39 +100,44 @@ scripts/local.sh           發佈 :dev     發佈 :main     scripts/           �
 
 ## 安裝
 
+> Windows 正式主機是由 `scripts/windows/setup.ps1` 透過 `--from` 自動安裝（見 [部署到 Windows Server](windows-server.md)），主機上沒有專案資料夾，設定檔就是 `/root/.wealth-os/.env`。下面這段指令適用於**在有專案目錄的 Linux／macOS 主機**手動安裝自動部署。
+
 ```bash
 python3 scripts/deploy.py install
 ```
 
 這會：
 
-- 建立 `~/.wealth-os/`（只有你的帳號能讀），放設定、`.env` 的副本、備份與紀錄。
+- 建立 `~/.wealth-os/`（只有你的帳號能讀；Windows 正式主機的 WSL 裡以 root 執行，所以是 `/root/.wealth-os/`），放設定、`.env` 的副本、備份與紀錄。
 - 建立每 5 分鐘執行一次的定時器：macOS 用 launchd；Linux 用 systemd，以 root 安裝時是系統服務，不需要登入，否則是使用者服務。
 
-不直接讀專案裡的 `.env` 與腳本，是因為 macOS 的背景工作不一定有權限讀外接磁碟，而且磁碟可能沒掛載。**改了專案的 `.env` 之後要執行 `sync-env`**，下次部署才會生效。
+不直接讀專案裡的 `.env` 與腳本，是因為 macOS 的背景工作不一定有權限讀外接磁碟，而且磁碟可能沒掛載。只有在「用專案目錄管理、且安裝時以 `--env-file` 指定外部來源檔」的主機，改完來源檔後才要執行 `sync-env` 把設定同步到 `~/.wealth-os/.env`。**透過 `--from` 搬家的 Windows 正式主機沒有專案來源檔，直接編輯 `/root/.wealth-os/.env` 即可，不要執行 `sync-env`**（它只會把記錄的來源檔覆蓋過來，且不會重建容器）。
 
 | 選項 | 預設 | 說明 |
 | --- | --- | --- |
 | `--channel` | `latest` | `latest` 是你按「部署到主機」選定的版本；`dev` 跟 `dev` 分支，適合測試機；`none` 只監看，不更新 |
 | `--interval` | `300` | 檢查間隔（秒） |
-| `--env-file` | 專案的 `.env` | 要複製的設定檔 |
-| `--from` | — | 接手另一台主機用 `scripts/export.sh` 打包的資料夾，首次部署時匯入 |
+| `--env-file` | 專案根目錄的 `.env` | 要複製的來源設定檔（改完來源檔後才需 `sync-env`） |
+| `--from` | — | 接手另一台主機用 `scripts/export.sh` 打包的資料夾，首次部署時匯入；會直接把設定寫入 `~/.wealth-os/.env` |
 
 重新執行 `install` 時，沒有指定的選項沿用原本的設定。
 
 ## 日常操作
 
+Windows 正式主機在 PowerShell 執行時，請在前面加上 `wsl -d wealth-os -u root --`，並把 `scripts/deploy.py` 換成 `/root/.wealth-os/deploy.py`（見 [部署到 Windows Server](windows-server.md#日常操作在伺服器上)）：
+
 ```bash
 python3 scripts/deploy.py status      # 目前版本、上一版、失敗紀錄
-python3 scripts/deploy.py run         # 立刻檢查一次
-python3 scripts/deploy.py run --force # 連先前失敗或手動退掉的版本也重試
+python3 scripts/deploy.py run         # 立刻檢查一次（有新版本才會更新；沒有新版本時不會重建容器）
+python3 scripts/deploy.py run --force # 連先前失敗或手動退掉的版本也重試（相同版本仍不會重建）
 python3 scripts/deploy.py rollback    # 回到上一版
-python3 scripts/deploy.py sync-env    # 重新複製 .env
+python3 scripts/deploy.py sync-env    # 僅限有外部來源檔的主機：從安裝時記下的 env_file 覆蓋到 ~/.wealth-os/.env（不重建容器）
 python3 scripts/deploy.py mute 8      # 計劃性停機：8 小時內不送主機監看訊息，0 = 恢復
 python3 scripts/deploy.py uninstall   # 停止自動部署，服務與資料不受影響
 tail -f ~/.wealth-os/deploy.log
 ```
 
+- **改完主機設定檔怎麼生效**：沒有新版本時，`deploy.py run`（含 `--force`）發現版本沒變就會直接結束，**不會重建容器**。改完 `/root/.wealth-os/.env` 要立刻套用，請用目前版本的 `compose-<tag>.yaml` 手動重建容器，完整指令見 [使用手冊：平常操作與改完設定檔怎麼生效](../README.md#平常操作與改完設定檔怎麼生效)；否則會等到下一次發佈新版本時才一起套用。
 - `rollback` 之後，被退掉的版本不會再自動裝回來，有更新的版本時才會繼續。
 - 改了 `scripts/deploy.py` 本身，要再執行一次 `install` 才會更新主機上的副本。
 - 自動部署啟用後，在專案目錄執行 `podman compose up --build` 會換回本機建置的映像，直到下一個新版本發佈。
@@ -138,7 +147,7 @@ tail -f ~/.wealth-os/deploy.log
 - **下載或備份失敗**：什麼都不動，下次再試。
 - **啟動或健康檢查失敗**：保存容器紀錄到 `~/.wealth-os/last-failure.log`，再用上一版的映像啟動。同一個壞版本不會自動重試。
 - **資料庫不會自動還原**：退回程式時，資料庫維持在新版結構，部署期間新增的資料也都保留。
-- 每次部署前的備份在 `~/.wealth-os/backups/`，保留最近 5 份，並確認過可以讀取。需要還原時手動執行：
+- 每次部署前的備份在 `~/.wealth-os/backups/`（Windows 正式主機在 `/root/.wealth-os/backups/`），保留最近 5 份，並確認過可以讀取。需要還原時手動執行（Windows 主機在 WSL 裡把 `podman` 換成 `docker`、`~/.wealth-os` 換成 `/root/.wealth-os`）：
 
 ```bash
 # 會丟掉備份之後的所有資料。先停止其他服務，重建資料庫，再還原與啟動。
@@ -191,7 +200,7 @@ podman start -a twstock-research-migrate-1   # Windows 主機把 podman 換成 d
 
 ## 主機監看
 
-同一個計時器也負責容器自己無法回報的狀況：Podman 沒有執行、主要容器停止或網頁打不開時，用系統告警 bot 通知系統管理員的手機；部署成功與失敗也會通知。細節與限制見 [監控](observability.md#送到手機的系統告警)。
+同一個計時器也負責容器自己無法回報的狀況：Docker／Podman 沒有執行、主要容器停止或網頁打不開時，用系統告警 bot 通知系統管理員的手機；部署成功與失敗也會通知。細節與限制見 [監控](observability.md#送到手機的系統告警)。
 
 ## 限制
 
