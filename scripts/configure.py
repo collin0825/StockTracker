@@ -6,7 +6,11 @@ import sys
 
 root=Path(__file__).resolve().parents[1]
 target=Path(sys.argv[1]) if len(sys.argv)>1 else root/'.env'
-kind=sys.argv[2] if len(sys.argv)>2 else ('dev' if target.name.startswith('dev.') else 'prod')
+if len(sys.argv)>2:kind=sys.argv[2]
+elif target.name.startswith('feature.'):kind='feature'
+elif target.name.startswith('dev.'):kind='dev'
+else:kind='prod'
+if kind not in ('feature','dev','prod'):raise SystemExit('設定檔類型僅支援 feature、dev 或 prod：'+kind)
 template=root/'config'/f'{kind}.env.example'
 
 

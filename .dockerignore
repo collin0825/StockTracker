@@ -5,6 +5,7 @@
 frontend/dist
 .env
 .env.*
+config/*.env
 **/._*
 .git
 backups

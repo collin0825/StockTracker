@@ -9,7 +9,7 @@ from .core.auth import system_owner
 from .data import digest,json_value,latest_bars,number
 from .db import now
 from .models import Event,Fact,Instrument,Outbox,Report,Source,TradingDay,WorkflowEvent
-from .modules.compose.data import NEWS_DAYS,TAIPEI,brief,last_close,news,occasion
+from .modules.compose.data import HOLIDAY_RULE_LIMIT,HOLIDAY_RULE_SECONDARY_MAX,NEWS_DAYS,TAIPEI,brief,is_primary_holiday_source,last_close,news,occasion
 from .research_context import ordered_watchlist
 
 HOLIDAY_FLOW_ID='event-holiday'
@@ -235,7 +235,9 @@ def gather_holiday(db,cutoff,user_id,handed=(),manual=False,flow_id=None):
     else:
         lines+=['','【新聞重點】']
         if fresh_news:
-            for ev in fresh_news[:8]:lines+=['▸ '+ev['title'],ev['url']]
+            sec=[ev for ev in fresh_news if not is_primary_holiday_source(ev.get('source'))][:HOLIDAY_RULE_SECONDARY_MAX]
+            pri=[ev for ev in fresh_news if is_primary_holiday_source(ev.get('source'))][:max(0,HOLIDAY_RULE_LIMIT-len(sec))]
+            for ev in pri+sec:lines+=['▸ '+ev['title'],ev['url']]
         else:lines.append('沒有新的重要消息。')
     lines+=['','【自選股新聞與公告】']
     if not watched:lines.append('尚未加入自選股。')

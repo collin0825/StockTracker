@@ -40,6 +40,7 @@ HELP='''直接傳一行就能記帳：
 一次傳多行，會記成多筆。最後面可以加上帳戶或卡片名稱。
 
 也可以傳發票或收據的照片，說明寫「記帳」。
+確認收據時有錯可以直接打字更正（例如：最後一項是雞胸肉、第 3 項 89 元、刪掉第 2 項、還有 雞蛋 65），或按「改品項」用按鈕修改；記帳後回覆那則訊息或按「改品項」也能再修正品項。
 信用卡帳單直接傳 PDF，或傳明細的照片，說明寫「匯入帳單」。
 
 設定提醒：
@@ -153,6 +154,9 @@ class Chat:
             from .modules.scan.bot import Receipts
             if Receipts(self).pointed():return
         if Flow(self).answered(text):return
+        from .modules.scan.bot import Receipts
+        if Receipts(self).typed(text):return
+        if Flow(self).typed(text):return
         lines=[x.strip() for x in text.splitlines() if x.strip()]
         if len(lines)>MAX_LINES:raise Refused(f'一次最多 {MAX_LINES} 筆，請分開傳。')
         sent=self.sent()
@@ -229,7 +233,10 @@ class Chat:
         with transaction() as db:
             rls.allow(db,home.space_id);tx=db.get(LedgerTransaction,tx_id,with_for_update=True)
             if not tx:return
-            tx.raw_payload={**(tx.raw_payload or {}),'telegram_message':number}
+            raw=dict(tx.raw_payload or {})
+            mids=list(raw.get('telegram_messages') or [])
+            if number not in mids:mids.append(number)
+            tx.raw_payload={**raw,'telegram_message':number,'telegram_messages':mids[-10:]}
             if tx.status=='pending':
                 from .workflows import enqueue
                 enqueue(db,'ledger_classify',{'transaction_id':tx.id,'user_id':self.user_id},queue='ledger',priority=10)
@@ -355,12 +362,18 @@ def confirmation(db,tx,who):
     lines=[f'已記{"收入" if tx.direction=="income" else "支出"} {amount_text(tx.amount,tx.currency)}',f'{tx.merchant_raw}｜{category}',local.strftime('%m/%d %H:%M')+(f'｜{account.name}' if account else '')]
     if tx.currency!=fx.BASE and tx.amount_twd is not None:lines[0]+=f'（約 {amount_text(tx.amount_twd)}）'
     if not space.personal:lines[0]+=f' → {space.name}'
+    has_receipt=isinstance((tx.raw_payload or {}).get('receipt'),dict)
+    if has_receipt and tx.note:lines.append(tx.note)
     view=access.view(db,space);together,sharing=togetherness(db,tx,space,who);lines+=together+budget_line(db,tx,view)
     same=recorded_elsewhere(db,tx,view)
     if same:lines+=['',f'可能重複：{same.occurred_at.astimezone(TZ):%m/%d %H:%M} 的{SOURCES[same.source]}「{same.merchant_raw[:40]}」也是 {amount_text(same.amount,same.currency)}。如果是同一筆，請按「復原」。']
     key=short(tx.id);keyboard=[]
     if suggested in names:keyboard.append([button('是「'+names[suggested]['name']+'」',f's:{key}:{short(suggested)}')])
-    return '\n'.join(lines),keyboard+[[button('選分類' if not tx.category_id else '改分類','c:'+key),button('復原','u:'+key)]]+sharing
+    main=[button('選分類' if not tx.category_id else '改分類','c:'+key)]
+    if has_receipt:main.append(button('改品項',f'etp:{key}:0'))
+    main.append(button('復原','u:'+key))
+    undo_row=[[button('復原上一步','etu:'+key)]] if has_receipt and (tx.raw_payload or {}).get('receipt_undo') else []
+    return '\n'.join(lines),keyboard+[main]+undo_row+sharing
 
 
 def togetherness(db,tx,space,who):
@@ -475,6 +488,14 @@ def waiting(db,space_id,ref,lock=True):
     return item if item and now()-datetime.fromisoformat(item['at'])<timedelta(hours=ASK_HOURS) else None
 
 
+def waiting_all(db,space_id,lock=False):
+    """All non-expired waiting items for this user."""
+    row=db.get(AppSetting,_asked(space_id),with_for_update=lock or None)
+    if not row or not row.value:return {}
+    limit=(now()-timedelta(hours=ASK_HOURS)).isoformat()
+    return {k:v for k,v in row.value.items() if v.get('at','')>limit}
+
+
 def put(db,space_id,ref,new=False,**more):
     """Change what is kept for a question; None takes something out."""
     if new:keep(db,space_id,ref,'',now())
@@ -495,6 +516,13 @@ def edit(token,chat_id,number,text,keyboard=None):
     try:call(token,'editMessageText',{'chat_id':chat_id,'message_id':number,'text':text,'link_preview_options':{'is_disabled':True},'reply_markup':{'inline_keyboard':keyboard or []}})
     except TelegramError as exc:
         if exc.code!=400:raise   # 400: nothing changed, or the message was deleted
+
+
+def clear_buttons(token,chat_id,number):
+    if not number:return
+    try:call(token,'editMessageReplyMarkup',{'chat_id':chat_id,'message_id':number,'reply_markup':{'inline_keyboard':[]}})
+    except TelegramError as exc:
+        if exc.code!=400:raise
 
 
 def classified(tx_id):
