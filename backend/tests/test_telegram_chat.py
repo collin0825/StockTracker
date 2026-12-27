@@ -27,6 +27,9 @@ class Phone:
         if self.down:raise self.down.pop(0)
         if method=='sendMessage':self.number+=1;self.messages[self.number]=(payload['text'],payload.get('reply_markup'));self.to=payload['chat_id'];return {'message_id':self.number}
         if method=='editMessageText':self.messages[payload['message_id']]=(payload['text'],payload['reply_markup'])
+        if method=='editMessageReplyMarkup':
+            mid=payload['message_id']
+            if mid in self.messages:self.messages[mid]=(self.messages[mid][0],payload.get('reply_markup'))
         return True
     def update(self,text,sender=None,kind='private',**extra):
         self.number+=1;who=sender or self.me

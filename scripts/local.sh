@@ -2,8 +2,8 @@
 # Two copies of Wealth OS on the Mac to try things out. The real one runs on the Windows host (docs/local-dev.md).
 # They have their own database, ports and settings, no schedules and no Telegram, and never share anything with it.
 #
-#   sh scripts/local.sh feature up        this checkout, with a few made-up stocks      (WEB_PORT in dev.env, default 8288)
-#   sh scripts/local.sh dev up            what was merged into dev, with a copy of the real data   (WEB_PORT in prod.env, default 8188)
+#   sh scripts/local.sh feature up        this checkout, with a few made-up stocks      (WEB_PORT in feature.env, default 8288)
+#   sh scripts/local.sh dev up            what was merged into dev, with a copy of the real data   (WEB_PORT in dev.env, default 8188)
 #   sh scripts/local.sh dev load < DUMP   replace that copy; every secret in it is removed first
 #   sh scripts/local.sh dev install       take over new versions of dev by itself, every five minutes; `uninstall` stops that
 #   sh scripts/local.sh feature|dev status | logs [SERVICE] | down | reset      `reset` also throws the data away
@@ -23,13 +23,73 @@ project=wealth-os-$which; folder=$home/local/$which
 mkdir -p "$folder"; chmod 700 "$home" "$home/local"
 
 random() { head -c 32 /dev/urandom | base64 | tr '+/' '-_'; }
+sync_installed_copy() {
+  [ "$here" != "$home/local" ] && [ -f "$home/local/local.sh" ] || return 0
+  [ -f "$here/local/compose.yaml" ] && [ -f "$here/local/clean.sql" ] || return 0
+  mkdir -p "$home/local/local"
+  cp "$here/local/compose.yaml" "$home/local/local/compose.yaml.new" && mv "$home/local/local/compose.yaml.new" "$home/local/local/compose.yaml"
+  cp "$here/local/clean.sql" "$home/local/local/clean.sql.new" && mv "$home/local/local/clean.sql.new" "$home/local/local/clean.sql"
+  cp "$here/local.sh" "$home/local/local.sh.new" && mv "$home/local/local.sh.new" "$home/local/local.sh"
+}
+migrate_env() {
+  # Legacy layout on Mac: dev.env was feature, prod.env was dev.
+  # Sync the installed launchd copy first so a timer tick during migration runs the new script and waits on the lock.
+  sync_installed_copy
+  [ -f "$home/prod.env" ] || return 0
+  # Only migrate when prod.env exists and feature.env is not there yet (or resume step 2 when prod.env exists without dev.env).
+  # Never overwrite any existing file; keep exact contents and 0600 permissions.
+  lock=$home/local/.migrate.lock
+  n=0
+  while ! mkdir "$lock" 2>/dev/null; do
+    n=$((n + 1)); [ "$n" -le 30 ] || fail '設定檔搬移鎖定逾時，請稍後再試'
+    sleep 0.2
+  done
+  # If a previous timer run is actively updating dev, wait briefly for it to finish before moving prod.env.
+  b=0
+  while [ -d "$home/local/dev/busy" ] && [ -z "$(find "$home/local/dev/busy" -mmin +5 2>/dev/null)" ] && [ "$b" -lt 30 ]; do
+    b=$((b + 1)); sleep 0.5
+  done
+  if [ -f "$home/prod.env" ] && [ ! -e "$home/feature.env" ] && [ -f "$home/dev.env" ]; then
+    mv -n "$home/dev.env" "$home/feature.env"
+    [ ! -e "$home/dev.env" ] && [ -f "$home/feature.env" ] || { rmdir "$lock" 2>/dev/null || true; fail '搬移 dev.env 到 feature.env 失敗'; }
+    chmod 600 "$home/feature.env"
+  fi
+  if [ -f "$home/prod.env" ] && [ ! -e "$home/dev.env" ]; then
+    mv -n "$home/prod.env" "$home/dev.env"
+    [ ! -e "$home/prod.env" ] && [ -f "$home/dev.env" ] || { rmdir "$lock" 2>/dev/null || true; fail '搬移 prod.env 到 dev.env 失敗'; }
+    chmod 600 "$home/dev.env"
+  fi
+  if [ -f "$home/prod.env" ]; then
+    rmdir "$lock" 2>/dev/null || true
+    fail "${home} 同時存在 feature.env、dev.env 與 prod.env，為避免讀錯設定已停止，請人工確認後移除不需要的檔案"
+  fi
+  rmdir "$lock" 2>/dev/null || true
+}
+ensure_links() {
+  cfg=${WOS_CONFIG_DIR:-}
+  if [ -z "$cfg" ]; then
+    [ "$here" != "$home/local" ] && [ -d "$here/../config" ] || return 0
+    cfg=$(cd "$here/../config" && pwd)
+  fi
+  [ -d "$cfg" ] || return 0
+  for name in feature.env dev.env; do
+    target=$home/$name; link=$cfg/$name
+    [ -f "$target" ] || continue
+    if [ -L "$link" ]; then
+      [ "$(readlink "$link")" = "$target" ] || ln -sfn "$target" "$link"
+    elif [ ! -e "$link" ]; then
+      ln -s "$target" "$link"
+    fi
+  done
+}
+migrate_env
 case $which in
   feature)
     root=$(cd "$here/.." && pwd); default_port=8288; tag=feature; prefix=localhost/twstock-; file=$root/compose.yaml
-    settings=$home/dev.env; safe=$settings ;;
+    settings=$home/feature.env; safe=$settings ;;
   dev)
     default_port=8188; tag=dev; prefix=${IMAGES:-ghcr.io/collin0825/stocktracker/}; file=$folder/compose.yaml
-    settings=$home/prod.env; safe=$home/local/safe.env ;;
+    settings=$home/dev.env; safe=$home/local/safe.env ;;
   *) usage ;;
 esac
 
@@ -53,7 +113,7 @@ ensure_port() {
 
 prepare() {
   if [ $which = feature ]; then
-    [ -f "$settings" ] || sh "$root/scripts/configure.sh" "$settings" dev
+    [ -f "$settings" ] || sh "$root/scripts/configure.sh" "$settings" feature
   else
     [ -f "$settings" ] || fail "找不到 ${settings}。把正式版的設定檔複製成這個檔名，並限制成只有自己能讀（chmod 600）"
     # The settings of the real one, except what would let this copy act as the real one.
@@ -61,6 +121,7 @@ prepare() {
       for x in TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY APP_TOKEN MCP_TOKEN MARKET_INGEST_TOKEN BACKUP_ENCRYPTION_KEY BACKUP_DIR; do echo "$x="; done; } > "$safe")
   fi
   ensure_port
+  ensure_links
 }
 compose() {
   IMAGE_PREFIX=$prefix IMAGE_TAG=$tag SETTINGS=$settings SAFE=$safe \
@@ -129,7 +190,8 @@ update() {
 install() {
   [ "$(uname)" = Darwin ] || fail '計時器只支援 macOS'
   [ ! -f "$settings" ] || ensure_port
-  [ "$here" = "$home/local" ] || { mkdir -p "$home/local/local"; cp "$here/local.sh" "$home/local/"; cp "$here/local/compose.yaml" "$here/local/clean.sql" "$home/local/local/"; }
+  ensure_links
+  [ "$here" = "$home/local" ] || { mkdir -p "$home/local/local"; cp "$here/local.sh" "$home/local/local.sh.new" && mv "$home/local/local.sh.new" "$home/local/local.sh"; cp "$here/local/compose.yaml" "$home/local/local/compose.yaml.new" && mv "$home/local/local/compose.yaml.new" "$home/local/local/compose.yaml"; cp "$here/local/clean.sql" "$home/local/local/clean.sql.new" && mv "$home/local/local/clean.sql.new" "$home/local/local/clean.sql"; }
   mkdir -p "$(dirname "$plist")"
   cat > "$plist" <<X
 <?xml version="1.0" encoding="UTF-8"?>

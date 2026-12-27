@@ -1,7 +1,7 @@
 #!/bin/sh
 # Creates .env, or fills in generated secrets that are still empty (scripts/configure.py), in a
 # container: this computer needs no Python.
-#   sh scripts/configure.sh [FILE [dev|prod]]   default: .env from config/prod.env.example; dev.* uses config/dev.env.example
+#   sh scripts/configure.sh [FILE [feature|dev|prod]]   default: .env from config/prod.env.example; feature.* / dev.* match their own template
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 target=${1:-$root/.env}; kind=${2:-}

@@ -148,6 +148,23 @@ def summary(r):
     return (text if len(text)<=300 else text[:299]+'…')+(f'（另有 {r["more"]} 項）' if r['more'] else '')
 
 
+def sync_note(current_note,old_receipt,new_receipt,limit=500):
+    """Sync a transaction's note when its receipt items change, without overwriting user-written text.
+    - Note equals old summary -> replace with new summary.
+    - Note contains old summary (user added text before/after) -> replace only that span if it fits within `limit`;
+      otherwise keep `current_note` untouched so user text is never truncated.
+    - Anything else -> keep `current_note` untouched.
+    """
+    note=current_note or ''
+    old_sum=summary(old_receipt)[:limit]
+    new_sum=summary(new_receipt)[:limit]
+    if note==old_sum:return new_sum
+    if old_sum and (old_receipt.get('items') or old_receipt.get('number')) and old_sum in note:
+        updated=note.replace(old_sum,new_sum,1)
+        return updated if len(updated)<=limit else note
+    return note
+
+
 def shown(tx):return {'id':tx.id,'merchant':tx.merchant_raw[:80],'at':tx.occurred_at.isoformat(),'amount':plain(tx.amount),'currency':tx.currency,'source':tx.source}
 
 

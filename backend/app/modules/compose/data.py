@@ -21,19 +21,23 @@ NO_NEWS='沒有新的新聞'
 MARKET={'TWSE':'上市','TPEX':'上櫃'}
 ANNOUNCEMENTS='%_announcements'
 HOLIDAY_PRIMARY={'cna_finance','fed_rss'}
-HOLIDAY_BACKFILL=8
+HOLIDAY_SECONDARY_MAX=6
+HOLIDAY_RULE_LIMIT=8
+HOLIDAY_RULE_SECONDARY_MAX=2
 LOTTERY_NEWS=re.compile(
     r'今彩\s*539|大樂透|威力彩|雙贏彩|大福彩|樂合彩|[34]星彩|BINGO\s*BINGO|賓果賓果'
     r'|統一發票.{0,12}(?:開獎|中獎|獎號)|(?:彩券|台彩|樂透).{0,12}(?:開獎|槓龜|頭獎|中獎)|頭獎.{0,8}槓龜|槓龜.{0,8}頭獎',
     re.I,
 )
 HOLIDAY_RELEVANT=re.compile(
-    r'台股|美股|股市|指數|上市|上櫃|收盤|開盤|盤前|盤後|漲跌|外資|投信|自營商|法人|ETF|ADR|期貨|債市|殖利率|公債|匯率|美元|台幣|新台幣|日圓|人民幣|黃金|原油|油價'
-    r'|聯準會|Fed|央行|利率|降息|升息|通膨|CPI|PCE|GDP|PMI|非農|就業|失業率|經濟|景氣|財經|財政|預算|債務|關稅|貿易|出口|進口|制裁|管制|供應鏈'
-    r'|半導體|晶片|晶圓|封測|先進封裝|CoWoS|AI|人工智慧|伺服器|資料中心|GPU|記憶體|DRAM|HBM|PCB|面板|電動車|車用|機器人|雲端|電信|通訊|5G|衛星|生技|製藥|航運|貨櫃|航空|能源|綠能|重電|電力|金融|銀行|保險|證券'
-    r'|台積電|鴻海|聯發科|輝達|Nvidia|蘋果|Apple|微軟|Microsoft|谷歌|Google|亞馬遜|Amazon|Meta|特斯拉|Tesla|超微|AMD|英特爾|Intel|博通|Broadcom|高通|Qualcomm|艾司摩爾|ASML|三星'
-    r'|營收|財報|獲利|EPS|股利|配息|資本支出|法說|董事會|併購|收購|投資|設廠|擴產|訂單|出貨|缺貨|漲價|庫存|裁員|IPO|掛牌|重訊|公告'
-    r'|地緣|戰爭|衝突|停火|軍事|戒備|警戒|飛彈|襲擊|伊朗|伊拉克|中東|以巴|以色列|烏克蘭|俄烏|美中|中美|台海|紅海|運河|OPEC|G7|IMF|OECD',
+    r'台股|美股|股市|指數|上市|上櫃|收盤|開盤|盤前|盤後|漲跌|外資|投信|自營商|法人|期貨|債市|殖利率|公債|匯率|美元|台幣|新台幣|日圓|人民幣|黃金|原油|油價'
+    r'|聯準會|央行|利率|降息|升息|通膨|非農|就業|失業率|經濟|景氣|財經|財政|預算|債務|關稅|貿易|出口|進口|制裁|管制|供應鏈'
+    r'|半導體|晶片|晶圓|封測|先進封裝|人工智慧|伺服器|資料中心|記憶體|面板|電動車|車用|機器人|雲端|電信|通訊|衛星|生技|製藥|航運|貨櫃|航空|能源|綠能|重電|電力|金融|銀行|保險|證券'
+    r'|台積電|鴻海|聯發科|輝達|蘋果|微軟|谷歌|亞馬遜|特斯拉|超微|英特爾|博通|高通|艾司摩爾|三星'
+    r'|營收|財報|獲利|股利|配息|資本支出|法說|董事會|併購|收購|投資|設廠|擴產|訂單|出貨|缺貨|漲價|庫存|裁員|掛牌|重訊|公告'
+    r'|地緣|戰爭|衝突|停火|軍事|戒備|警戒|飛彈|襲擊|伊朗|伊拉克|中東|以巴|以色列|烏克蘭|俄烏|美中|中美|台海|紅海|運河'
+    r'|(?<![A-Za-z])(?:ETF|ADR|Fed|CPI|PCE|GDP|PMI|CoWoS|AI|GPU|DRAM|HBM|PCB|Nvidia|Apple|Microsoft|Google|Amazon|Meta|Tesla|AMD|Intel|Broadcom|Qualcomm|ASML|EPS|IPO|OPEC|IMF|OECD)(?![A-Za-z])'
+    r'|(?<![A-Za-z0-9])(?:5G|G7)(?![A-Za-z0-9])',
     re.I,
 )
 FIGURES={'income_statement':{'eps':('基本每股盈餘（元）','基本每股盈餘(元)','基本每股盈餘','EPS','eps'),'net_income':('本期淨利（淨損）','本期淨利(淨損)')}}
@@ -115,8 +119,8 @@ def occasion(db,cutoff):
     day=cutoff.astimezone(TAIPEI);return {'date':day.date().isoformat(),'weekday':'星期'+'一二三四五六日'[day.weekday()],'last_close':f'{last_close(db,cutoff):%Y-%m-%d %H:%M}'}
 
 
-def _is_primary_holiday(event):
-    return event.source.endswith('_announcements') or event.source in HOLIDAY_PRIMARY
+def is_primary_holiday_source(source):
+    return (source or '').endswith('_announcements') or source in HOLIDAY_PRIMARY
 
 
 def _round_robin(rows):
@@ -138,8 +142,8 @@ def news(db,cutoff,limit=20,length=300,since=None,exclude=(),holiday=False):
     every source in turn (all announcements are one), the newest first. The time is that of the news itself; when the source
     does not say, it is when we first saw it. So old news does not become new because it was downloaded late.
     When `since` is set (holiday digest), events first seen strictly after `since` (within NEWS_DAYS and not in `exclude`) are returned.
-    When `holiday` is True, lottery results are excluded, announcements/finance/Fed are prioritized, and other categories only
-    backfill up to HOLIDAY_BACKFILL when market/macro/industry relevant (never padding with trivia)."""
+    When `holiday` is True, lottery results are excluded, announcements/finance/Fed are prioritized, and up to HOLIDAY_SECONDARY_MAX
+    slots are reserved for market/macro/geopolitics-relevant international/tech news (unused slots go back to primary sources)."""
     at=func.coalesce(Event.published_at,Event.first_seen_at);mark=since or last_close(db,cutoff);fresh=case((at>=mark,1),else_=0)
     cond=[Event.first_seen_at<=cutoff,at<=cutoff,at>=cutoff-timedelta(days=NEWS_DAYS)]
     if since is not None:cond.append(Event.first_seen_at>since)
@@ -150,12 +154,11 @@ def news(db,cutoff,limit=20,length=300,since=None,exclude=(),holiday=False):
         for row in raw:
             ev=row[0];title=ev.title or ''
             if LOTTERY_NEWS.search(title):continue
-            if _is_primary_holiday(ev):primary.append(row)
+            if is_primary_holiday_source(ev.source):primary.append(row)
             elif HOLIDAY_RELEVANT.search(title+' '+brief(ev,200)):secondary.append(row)
-        picked=_round_robin(primary)[:limit]
-        if len(picked)<min(limit,HOLIDAY_BACKFILL):
-            need=min(limit,HOLIDAY_BACKFILL)-len(picked)
-            picked+=_round_robin(secondary)[:need]
+        sec_picked=_round_robin(secondary)[:min(HOLIDAY_SECONDARY_MAX,limit)]
+        pri_picked=_round_robin(primary)[:max(0,limit-len(sec_picked))]
+        picked=pri_picked+sec_picked
         return [{'id':x.id,'type':'news','title':x.title,'summary':brief(x,length),'source':x.source,'url':x.url,'published_at' if x.published_at else 'received_at':when.astimezone(TAIPEI).isoformat(timespec='minutes'),'after_last_close':bool(new)} for x,when,new in picked]
     source=case((Event.source.like(ANNOUNCEMENTS),'announcements'),else_=Event.source)
     known=select(Event.id,at.label('at'),fresh.label('fresh'),func.row_number().over(partition_by=(fresh,source),order_by=(at.desc(),Event.id)).label('turn')).where(*cond).subquery()

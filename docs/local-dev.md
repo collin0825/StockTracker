@@ -7,7 +7,7 @@
 | 內容 | 這個資料夾裡正在改的程式 | 已合併到 `dev` 的程式 | 你按「部署到主機」選定的版本 |
 | 網址（由 `WEB_PORT` 控制） | `http://localhost:8288`（預設） | `http://localhost:8188`（預設） | `http://<主機>:18088`（主機內預設 `8088`） |
 | 資料 | 24 檔編出來的股票 | 正式資料的副本 | 真的資料 |
-| 設定檔 | `~/.wealth-os/dev.env`（範本：`config/dev.env.example`） | `~/.wealth-os/prod.env`＋`~/.wealth-os/local/safe.env`（範本：`config/prod.env.example`） | 主機的 `/root/.wealth-os/.env`（這就是主機的 `prod.env`） |
+| 設定檔 | `~/.wealth-os/feature.env`（範本：`config/feature.env.example`；捷徑：`config/feature.env`） | `~/.wealth-os/dev.env`＋`~/.wealth-os/local/safe.env`（範本：`config/dev.env.example`；捷徑：`config/dev.env`） | 主機的 `/root/.wealth-os/.env`（範本：`config/prod.env.example`） |
 | 帳號密碼 | `admin`，第一次的密碼在設定檔的 `INITIAL_ADMIN_PASSWORD` | 和正式版相同 | |
 | 排程、Telegram、備份 | 沒有 | 沒有（由 `safe.env` 與清理腳本強制關閉） | 有（實際開關在網站資料庫裡） |
 | AI | 預設關閉（要試再填 `OLLAMA_BASE_URL`） | 主機上的 Ollama；不會用付費的雲端模型 | 有 |
@@ -20,7 +20,12 @@ feature ──PR──▶ dev ──PR──▶ main ──你按「部署到主
 （Mac 8288）    （Mac 8188）
 ```
 
-**不要在 Mac 上用舊的 `.env` 執行 `podman compose up`。** 那會啟動另一套正式版：兩邊搶同一個 Telegram bot，報告也會寄兩次。
+**不要在 Mac 上直接執行整套 `podman compose up`。** 那會啟動另一套正式版：兩邊搶同一個 Telegram bot，報告也會寄兩次。
+
+### 舊檔名自動搬移與專案內捷徑
+
+- **從舊檔名升級**：如果 `~/.wealth-os/` 還是舊的 `dev.env`（feature）與 `prod.env`（dev），`scripts/local.sh` 執行時會自動按順序把 `dev.env → feature.env`、`prod.env → dev.env`（保留原始內容與 600 權限、不覆蓋既有檔案），並同步更新定時器使用的 `~/.wealth-os/local/local.sh`。
+- **專案內捷徑**：`scripts/local.sh` 會在 `config/` 建立 `config/feature.env` 與 `config/dev.env` 捷徑，連到 `~/.wealth-os/` 的對應檔（若已是真實檔案則不覆蓋）。這兩個檔已由 `.gitignore` 與 `.dockerignore` 排除，不會進 Git 也不會進映像。
 
 ## 開發時：feature
 
@@ -31,7 +36,7 @@ sh scripts/local.sh feature down     # 停止，資料保留
 sh scripts/local.sh feature reset    # 停止，並刪掉資料
 ```
 
-第一次執行會從 `config/dev.env.example` 自動建立 `dev.env`（內含 `WEB_PORT=8288`），密碼與金鑰都是隨機產生的。若既有設定檔少了 `WEB_PORT`，`scripts/local.sh` 會自動補上 `8288`（`dev` 則是補上 `8188`），不會動到其他設定。想改連接埠，直接改設定檔裡的 `WEB_PORT` 再重新啟動即可。
+第一次執行會從 `config/feature.env.example` 自動建立 `feature.env`（內含 `WEB_PORT=8288`），密碼與金鑰都是隨機產生的。若既有設定檔少了 `WEB_PORT`，`scripts/local.sh` 會自動補上 `8288`（`dev` 則是補上 `8188`），不會動到其他設定。想改連接埠，直接改設定檔裡的 `WEB_PORT` 再重新啟動即可。
 
 完整的 CD 流程與各環境設定檔對照見 [自動部署：CD 怎麼運作](deploy.md#cd-怎麼運作)。
 
