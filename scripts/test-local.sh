@@ -53,7 +53,7 @@ out=$(WOS_LOCAL_HOME="$wos_home" WOS_CONFIG_DIR="$cfg_dir" ENGINE=true sh script
   && ok 'local.sh appends WEB_PORT=8288 to feature.env quietly without altering other lines' || bad 'local.sh feature.env WEB_PORT autofill failed'
 
 # --- migration & symlink tests (fresh, legacy both, half-migrated, already migrated, conflict, symlinks)
-perm() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"; }
+perm() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 
 # 1. Fresh install: no files -> feature creates feature.env (600) + symlink; dev fails cleanly without creating wrong file
 m_fresh=$folder/m-fresh; c_fresh=$folder/c-fresh; mkdir -p "$m_fresh" "$c_fresh"

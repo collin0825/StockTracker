@@ -68,7 +68,7 @@ function EditTransaction({tx,place,categories,accounts,act,onClose}){
    let note=f.note
    if(note===autoNote)note=nextAuto
    else if(autoNote&&(f.items?.length||tx.receipt_number)&&note.includes(autoNote)){
-    const replaced=note.replace(autoNote,nextAuto)
+    const replaced=note.replace(autoNote,()=>nextAuto)
     if(replaced.length<=500)note=replaced
    }
    return {...f,items:nextItems,note}
