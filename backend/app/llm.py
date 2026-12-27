@@ -200,79 +200,208 @@ def only_these(schema,ids):
     return {k:{**v,'items':{'type':'string','enum':ids}} if k=='evidence_ids' and isinstance(v,dict) and 'items' in v else only_these(v,ids) for k,v in schema.items()}
 
 
-URL_SPLIT=re.compile(r'(https?://[^\s）)\]】」』"\'<>]+)')
-_ID_LIST=r'["\']?\s*e\d+\s*["\']?(?:\s*[,，、;；/和與及]\s*["\']?\s*e\d+\s*["\']?)*'
-_ID_LIST_TRUNC=r'["\']?\s*e\d+\s*["\']?(?:\s*[,，、;；/和與及]\s*["\']?\s*e?\d*\s*["\']?)*\s*[,，、;；"\'\s]*'
-_PREFIX=r'(?:(?:證據|依據|來源|參考|見|編號|evidence(?:_ids?)?|ids?|ref\.?|source)\s*[:：=]?\s*)?'
-MENTIONS=re.compile(r'\s*[（(\[【]\s*'+_PREFIX+_ID_LIST+r'\s*[）)\]】]',re.I)
-TRUNC_MENTIONS=re.compile(r'\s*[（(\[【]\s*'+_PREFIX+_ID_LIST_TRUNC+r'$',re.I)
-_EVID_KEY=r'(?<![/\w.-])["\']?evidence_ids?["\']?'
-_EVID_KEY_TRUNC=r'(?<![/\w.-])["\']?evidence_(?:ids?|i)?["\']?'
-_EVID_CLOSED=(
-    r'\s*[:：=]\s*(?:'
-    r'[\[【（(]\s*(?:["\']?\s*[a-zA-Z0-9_.:-]+\s*["\']?(?:\s*[,，、;；/\s和與及]\s*["\']?\s*[a-zA-Z0-9_.:-]+\s*["\']?)*)?\s*[\]】）)]'
-    r'|["\']?e\d+["\']?(?:\s*[,，、;；/和與及]\s*["\']?e\d+["\']?)*'
-    r')'
-)
-_EVID_TRUNC=(
-    r'\s*[:：=]?\s*(?:'
-    r'[\[【（(]\s*(?:["\']?\s*[a-zA-Z0-9_.:-]*\s*["\']?(?:\s*[,，、;；/\s和與及]\s*["\']?\s*[a-zA-Z0-9_.:-]*\s*["\']?)*)?\s*[,，、;；"\'\s]*'
-    r'|["\']?\s*e?\d*\s*["\']?(?:\s*[,，、;；/和與及]\s*["\']?\s*e?\d*\s*["\']?)*\s*[,，、;；"\'\s]*'
-    r')?$'
-)
-EVID_WRAPPED=re.compile(r'\s*[（(\[【]\s*(?:'+_EVID_KEY+r'(?:'+_EVID_CLOSED+r'\s*[）)\]】]|\s*[:：=]\s*[）)\]】])|'+_EVID_KEY_TRUNC+_EVID_TRUNC+r')',re.I)
-EVID_INLINE=re.compile(
-    r'(?:["\']\s*,\s*|\s*[,，、;；]\s*(?=["\']?evidence_)|\s*)(?:'
-    +_EVID_KEY+_EVID_CLOSED
-    +r'|'+_EVID_KEY_TRUNC+_EVID_TRUNC
-    +r'|'+_EVID_KEY+r'\s*[:：=](?=\s|$|[，。、；！？.,;!?）)\]】]))',
-    re.I,
-)
-_EMPTY_BRACKETS=re.compile(r'\s*(?:\(\s*\)|（\s*）|\[\s*\]|【\s*】)')
+URL_SPLIT=re.compile(r'(https?://[^\s）)\]】］」』"\'<>]+)')
+_OPEN_CLOSE={'(':')','（':'）','[':']','［':'］','【':'】'}
+_SEPS=frozenset(',，、;；/和與及')
+_COLONS=frozenset(':：=')
+_QUOTES=frozenset('"\'')
+_HSPACE=frozenset(' \t\u3000')
+_ID_PREFIXES=('evidence_ids','evidence_id','evidence','source','ref.','ref','ids','id','證據','依據','來源','參考','見','編號')
+_ANY_TOK=frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-')
+_ID_TOK=frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-')
+_EMPTY_BRACKETS=re.compile(r'\([ \t]?\)|（[ \t]?）|\[[ \t]?\]|［[ \t]?］|【[ \t]?】')
 _KEEP_RAW={'evidence_ids','stance','decision','about'}
 
 
-def strip_markers(text):
-    """Remove leaked internal `evidence_ids` field markers and bracketed short evidence IDs without touching normal prose or URLs."""
+def _is_short_id(tok,valid_ids=None):
+    if len(tok)<2 or tok[0]!='e' or not (tok[1:].isascii() and tok[1:].isdigit()):return False
+    return valid_ids is None or tok in valid_ids
+
+
+def _is_trunc_id(tok,valid_ids=None):
+    if not tok or tok[0]!='e':return False
+    if len(tok)>1 and not (tok[1:].isascii() and tok[1:].isdigit()):return False
+    return valid_ids is None or any(v.startswith(tok) for v in valid_ids)
+
+
+def _scan_id_list(s,pos,at_end,close_ch,valid_ids=None,allow_any=False,allow_empty=False):
+    n=len(s);j=pos
+    while j<n and s[j].isspace():j+=1
+    if close_ch:
+        if j<n and s[j]==close_ch:return j+1 if allow_empty else -1
+        if j==n and at_end and allow_empty:return n
+    tok_chars=_ANY_TOK if allow_any else _ID_TOK
+    count=0;last_good=-1
+    while j<n:
+        q=''
+        if s[j] in _QUOTES:
+            q=s[j];j+=1
+            while j<n and s[j].isspace():j+=1
+        t0=j
+        while j<n and s[j] in tok_chars:j+=1
+        tok=s[t0:j]
+        if not tok:
+            if j==n and at_end and (count>0 or allow_empty):return n
+            return last_good if (not close_ch and count>0) else -1
+        if q and j<n and s[j]==q:j+=1
+        if allow_any or _is_short_id(tok,valid_ids):ok=True
+        elif at_end and count>0 and (close_ch is not None or count>0) and _is_trunc_id(tok,valid_ids):
+            k=j
+            while k<n and (s[k].isspace() or s[k] in _QUOTES or s[k] in _SEPS):k+=1
+            ok=k==n
+        else:ok=False
+        if not ok:return last_good if (not close_ch and count>0) else -1
+        count+=1
+        if not close_ch:last_good=j
+        s0=j
+        if close_ch:
+            while j<n and s[j].isspace():j+=1
+        else:
+            while j<n and s[j] in _HSPACE:j+=1
+        had_space=j>s0
+        if j==n:return n if at_end else (last_good if not close_ch else -1)
+        if close_ch and s[j]==close_ch:return j+1
+        if s[j] in _SEPS:
+            j+=1
+            while j<n and s[j].isspace():j+=1
+            if close_ch and j<n and s[j]==close_ch:return j+1
+            if j==n and at_end:return n
+            continue
+        if close_ch and allow_any and had_space and (s[j] in tok_chars or s[j] in _QUOTES):continue
+        return last_good if not close_ch else -1
+    return n if (at_end and (count>0 or allow_empty)) else (last_good if not close_ch else -1)
+
+
+def _parse_evid(s,i,at_end):
+    n=len(s)
+    if i>0 and (s[i-1].isalnum() or s[i-1] in '/._-'):return -1
+    low=s[i:i+12].lower()
+    if low.startswith('evidence_ids'):k_end,full=i+12,True
+    elif low.startswith('evidence_id'):k_end,full=i+11,True
+    elif low.startswith('evidence_i'):k_end,full=i+10,False
+    elif low.startswith('evidence_'):k_end,full=i+9,False
+    else:return -1
+    if k_end<n and (s[k_end].isalnum() or s[k_end]=='_'):return -1
+    if k_end<n and s[k_end] in _QUOTES:k_end+=1
+    j=k_end
+    while j<n and s[j].isspace():j+=1
+    if j==n:return n if at_end else -1
+    if not full or s[j] not in _COLONS:return -1
+    colon_end=j+1;j=colon_end
+    while j<n and s[j].isspace():j+=1
+    if j==n:return n if at_end else colon_end
+    if s[j] in _OPEN_CLOSE:
+        end=_scan_id_list(s,j+1,at_end,_OPEN_CLOSE[s[j]],valid_ids=None,allow_any=True,allow_empty=True)
+        return end if end!=-1 else colon_end
+    end=_scan_id_list(s,j,at_end,None,valid_ids=None,allow_any=False,allow_empty=False)
+    if end!=-1:return end
+    if s[j] in _QUOTES and at_end:
+        k=j+1
+        while k<n and (s[k] in _ANY_TOK or s[k] in _QUOTES or s[k] in _SEPS or s[k].isspace()):k+=1
+        if k==n:return n
+    return colon_end
+
+
+def _parse_bracket(s,i,at_end,valid_ids):
+    n=len(s);close_ch=_OPEN_CLOSE[s[i]];j=i+1
+    while j<n and s[j].isspace():j+=1
+    if j>=n:return -1
+    # 1. Wrapped `evidence_ids` inside brackets, e.g. （evidence_ids: [e1, e2]） or （evidence_ids: [e2,
+    k=j+(1 if s[j] in _QUOTES else 0)
+    if k+9<=n and s[k] in 'eE' and s[k:k+9].lower()=='evidence_':
+        end=_parse_evid(s,k,at_end)
+        if end!=-1:
+            while end<n and s[end].isspace():end+=1
+            if end<n and s[end]==close_ch:return end+1
+            if end==n and at_end:return n
+    # 2. Optional label prefix + lowercase short IDs, e.g. [e2], （e1、e2）, ［e1］, 【證據：e1】
+    low=s[j:j+14].lower()
+    for p in _ID_PREFIXES:
+        if low.startswith(p):
+            p_end=j+len(p)
+            if p.isascii() and p_end<n and (s[p_end].isalnum() or s[p_end]=='_'):continue
+            m=p_end
+            while m<n and s[m].isspace():m+=1
+            if m<n and s[m] in _COLONS:
+                m+=1
+                while m<n and s[m].isspace():m+=1
+            j=m;break
+    return _scan_id_list(s,j,at_end,close_ch,valid_ids=valid_ids,allow_any=False,allow_empty=False)
+
+
+def _strip_segment(s,at_end,valid_ids):
+    n=len(s);out=[];i=0;last=0;changed=False
+    while i<n:
+        ch=s[i];end=-1;quoted_key=False
+        if ch in _OPEN_CLOSE:
+            end=_parse_bracket(s,i,at_end,valid_ids)
+        elif ch in 'eE' and i+9<=n and s[i:i+9].lower()=='evidence_':
+            end=_parse_evid(s,i,at_end)
+            quoted_key=end!=-1 and i>0 and s[i-1] in _QUOTES
+        if end!=-1:
+            changed=True
+            if i>last:out.append(s[last:i])
+            if quoted_key and out:
+                # Trim opening quote around "evidence_ids" and JSON separator `", ` right before it (O(1) tail trim).
+                t=out[-1]
+                if t and t[-1] in _QUOTES:
+                    t=t[:-1].rstrip(' \t\u3000')
+                    if t and t[-1]==',':
+                        t2=t[:-1].rstrip(' \t\u3000')
+                        if t2 and t2[-1] in _QUOTES:t=t2[:-1]
+                if t:out[-1]=t
+                else:out.pop()
+            # Drop horizontal whitespace immediately before the removed marker (preserving a space if followed by word).
+            if out:
+                t=out[-1].rstrip(' \t\u3000')
+                if not t:out.pop()
+                else:out[-1]=t
+            i=end;last=end
+        else:
+            i+=1
+    if not changed:return s,False
+    if last<n:out.append(s[last:])
+    seg=''.join(out)
+    seg=re.sub(r'[ \t]{2,}',' ',seg)
+    seg=_EMPTY_BRACKETS.sub('',seg)
+    seg=re.sub(r'[ \t]{2,}',' ',seg)
+    seg=re.sub(r'[ \t]([，。、；：！？）】］」』.,;!?])',r'\1',seg)
+    seg=re.sub(r'([（【［「『])[ \t]',r'\1',seg)
+    seg=re.sub(r'([，。、；：！？])\1+',r'\1',seg)
+    seg=re.sub(r'([,;.!?])\1+',r'\1',seg)
+    seg=re.sub(r'[，、；：,;:]([。！？.!?])',r'\1',seg)
+    return seg,True
+
+
+def strip_markers(text,valid_ids=None):
+    """Remove leaked internal `evidence_ids` markers and bracketed lowercase short evidence IDs in O(n) time."""
     if not isinstance(text,str) or not text:return text
     parts=URL_SPLIT.split(text);changed=False
     for i in range(0,len(parts),2):
-        seg=parts[i];orig=seg
-        for _ in range(3):
-            nxt=EVID_WRAPPED.sub('',seg)
-            nxt=EVID_INLINE.sub('',nxt)
-            nxt=MENTIONS.sub('',nxt)
-            if i==len(parts)-1:nxt=TRUNC_MENTIONS.sub('',nxt)
-            if nxt==seg:break
-            seg=nxt
-        if seg!=orig:
-            changed=True
-            seg=_EMPTY_BRACKETS.sub('',seg)
-            seg=re.sub(r'[ \t]{2,}',' ',seg)
-            seg=re.sub(r'[ \t]+([，。、；：！？）】」』.,;!?])',r'\1',seg)
-            seg=re.sub(r'([（【「『])[ \t]+',r'\1',seg)
-            seg=re.sub(r'[，、；：,;:]+([。！？.!?])',r'\1',seg)
-            seg=re.sub(r'([，。、；：！？])\1+',r'\1',seg)
-            seg=re.sub(r'([,;.!?])\1+',r'\1',seg)
-            parts[i]=seg
+        seg,hit=_strip_segment(parts[i],i==len(parts)-1,valid_ids)
+        if hit:parts[i]=seg;changed=True
     if not changed:return text
-    out=''.join(parts).strip()
-    out=re.sub(r'^[\s,，、;；:：\-—]+','',out)
-    out=re.sub(r'[\s,，、;；:：\-—]+$','',out)
+    out=''.join(parts).strip(' \t\r\n\u3000,，、;；:：-—')
     return out if re.search(r'[\w\u4e00-\u9fff]',out) else ''
 
 
-def _clean_output(value,path=(),emptied=None,changed=None):
+def _clean_output(value,path=(),emptied=None,changed=None,valid_ids=None):
     """Strip internal evidence markers from all text fields of parsed model JSON before validation."""
     if emptied is None:emptied=[]
     if changed is None:changed=[False]
     if isinstance(value,str):
-        cleaned=strip_markers(value)
+        cleaned=strip_markers(value,valid_ids=valid_ids)
         if cleaned!=value:changed[0]=True
         if value.strip() and not cleaned:emptied.append(path)
         return cleaned
-    if isinstance(value,list):return [_clean_output(x,(*path,i),emptied,changed) for i,x in enumerate(value)]
-    if isinstance(value,dict):return {k:(v if k in _KEEP_RAW else _clean_output(v,(*path,k),emptied,changed)) for k,v in value.items()}
+    if isinstance(value,list):return [_clean_output(x,(*path,i),emptied,changed,valid_ids) for i,x in enumerate(value)]
+    if isinstance(value,dict):return {k:(v if k in _KEEP_RAW else _clean_output(v,(*path,k),emptied,changed,valid_ids)) for k,v in value.items()}
+    return value
+
+
+def _remap_ids(value,real):
+    if isinstance(value,list):return [_remap_ids(x,real) for x in value]
+    if isinstance(value,dict):return {k:[real.get(i,i) for i in v] if k=='evidence_ids' else _remap_ids(v,real) for k,v in value.items()}
     return value
 
 
@@ -407,7 +536,7 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
         if cites:
             try:parsed=json.loads(text)
             except ValueError:output_model.model_validate_json(text)   # raises ValidationError('json_invalid') for format_problems
-            emptied=[];changed=[False];parsed=_clean_output(parsed,emptied=emptied,changed=changed);cleaned_markers=changed[0]
+            emptied=[];changed=[False];parsed=_clean_output(parsed,emptied=emptied,changed=changed,valid_ids=set(real));cleaned_markers=changed[0]
             result=output_model.model_validate(parsed)
             if emptied:
                 loc=emptied[0];names=[f'第 {x+1} 項' if isinstance(x,int) else PART.get(x,str(x)) for x in loc]
@@ -440,7 +569,7 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
             read['seconds']=took
             if trimmed:read['trimmed']=trimmed;read['removed_words']=claims[:6]
         if trial:trace.update(status='ok',text=json.dumps(result.model_dump(by_alias=True),ensure_ascii=False) if (trimmed or cleaned_markers) else text,seconds=took,**({'trimmed':trimmed} if trimmed else {}))
-        return renamed(result.model_dump(by_alias=True),real)
+        return _remap_ids(result.model_dump(by_alias=True),real)
     except Exception as exc:
         if isinstance(exc,Stopped):status,message='cancelled',exc.why
         elif isinstance(exc,httpx.TimeoutException):status,message='timeout','模型請求逾時，已使用規則摘要'

@@ -333,17 +333,21 @@ def test_strip_markers_cleans_leaked_ids_and_preserves_normal_text():
         ('晶片管制升級（evidence_ids: [e1, e2]）。','晶片管制升級。'),
         ('晶片管制升級 evidence_ids: e1, e2','晶片管制升級'),
         ('晶片管制升級 [e2]','晶片管制升級'),
+        ('晶片管制升級［e1］','晶片管制升級'),
+        ('晶片管制升級 evidence_ids：［e1］','晶片管制升級'),
         ('晶片管制升級（e1、e2）','晶片管制升級'),
         ('晶片管制升級【證據：e1、e2】。','晶片管制升級。'),
         # Truncated at various positions
         ('防禦網絡。 evidence_ids: [e2, e','防禦網絡。'),
         ('防禦網絡。 evidence_ids: [e2','防禦網絡。'),
         ('防禦網絡。 evidence_ids: [','防禦網絡。'),
+        ('防禦網絡。 evidence_ids：［e1、','防禦網絡。'),
         ('防禦網絡。 evidence_ids：','防禦網絡。'),
         ('防禦網絡。 evidence_ids','防禦網絡。'),
         ('防禦網絡。 evidence_id','防禦網絡。'),
         ('防禦網絡。（evidence_ids: [e2,','防禦網絡。'),
         ('防禦網絡。 [e2,','防禦網絡。'),
+        ('防禦網絡。［e1、e2','防禦網絡。'),
         ('防禦網絡。（e1、e2','防禦網絡。'),
         ('防禦網絡。", "evidence_ids": ["e1",','防禦網絡。'),
         # Surrounding punctuation and whitespace cleanup
@@ -354,11 +358,13 @@ def test_strip_markers_cleans_leaked_ids_and_preserves_normal_text():
         ('evidence_ids: [e1]',''),
         ('evidence_ids:',''),
         ('[e2]',''),
+        ('［e1］',''),
         ('（e1、e2）。',''),
     ]
     for raw,expected in cases:assert llm.strip_markers(raw)==expected,(raw,llm.strip_markers(raw))
     untouched=[
         'E2 訊號轉強，e10 汽油需求回溫',
+        '電動車（E5）銷量穩步成長',
         'Meta、NVIDIA、ASML 與 E2open 財報分歧',
         'E化趨勢(e-commerce)',
         '請見 https://example.com/news/e2?evidence_ids=1 說明',
@@ -366,6 +372,27 @@ def test_strip_markers_cleans_leaked_ids_and_preserves_normal_text():
         '市場仍需更多 evidence 支持',
     ]
     for text in untouched:assert llm.strip_markers(text)==text,text
+    # With valid_ids (only e1..e8): strips real short IDs, preserves out-of-range (e9) and uppercase (E5).
+    valid={f'e{i}' for i in range(1,9)}
+    assert llm.strip_markers('電動車（E5）銷量（e2），另有型號（e9）［e8］。',valid_ids=valid)=='電動車（E5）銷量，另有型號（e9）。'
+    assert llm.strip_markers('電動車（E5）銷量 evidence_ids: [e9]',valid_ids=valid)=='電動車（E5）銷量'
+
+
+def test_strip_markers_linear_time_on_adversarial_inputs():
+    import time
+    adversarial=[
+        'x evidence_ids: ['+' '*20000+'中',
+        'x evidence_ids: ['+'e1, '*5000+'中',
+        'x [e1'+' , e1'*4000+'中',
+        'x evidence_ids: '+' '*20000+'中',
+        'x ['+' '*20000+'中',
+        '\n'+' '*20000+'中',
+    ]
+    for text in adversarial:
+        t0=time.monotonic()
+        llm.strip_markers(text,valid_ids={'e1','e2'})
+        elapsed=time.monotonic()-t0
+        assert elapsed<0.2,(text[:30],elapsed)
 
 
 def test_analyze_strips_markers_before_validation_and_rejects_emptied_fields(db,home):
@@ -376,14 +403,14 @@ def test_analyze_strips_markers_before_validation_and_rejects_emptied_fields(db,
     # Cleans all ResearchOutput text fields BEFORE validation (even when raw string exceeded 100 chars due to leaked marker).
     long_clean='甲'*92
     home.says={'市場研究助理':{
-        'summary':'資安與金融風控受到留意（e1、e2）。 evidence_ids: [e1,',
+        'summary':'電動車（E5）與型號（e9）受留意（e1）。 evidence_ids: [e1,',
         'observations':[
-            {'topic':'資安防禦 [e1]','summary':long_clean+' evidence_ids: [e1, e2]','evidence_ids':['e1'],'counterpoints':['預算進度待觀察 [e1]'],'invalidation':'政策撤回 evidence_ids:'},
+            {'topic':'資安防禦［e1］','summary':long_clean+' evidence_ids: [e1, e2]','evidence_ids':['e1'],'counterpoints':['預算進度待觀察 [e1]'],'invalidation':'政策撤回 evidence_ids:'},
         ],
         'missing_data':['缺乏細部時程（e1）'],
     }}
     out,attempts=llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),until=now()+timedelta(seconds=120),said=True)
-    assert attempts[-1]['status']=='ok' and out['summary']=='資安與金融風控受到留意。'
+    assert attempts[-1]['status']=='ok' and out['summary']=='電動車（E5）與型號（e9）受留意。'
     assert out['observations'][0]=={'topic':'資安防禦','summary':long_clean,'evidence_ids':['n1'],'counterpoints':['預算進度待觀察'],'invalidation':'政策撤回'}
     assert out['missing_data']==['缺乏細部時程']
     # Cleans RoleOutput and SummaryAnswer fields too.
