@@ -16,7 +16,8 @@
 10. [API 與外部介面](#10-api-與外部介面)
 11. [監控、打包與部署](#11-監控打包與部署)
 12. [開發與測試](#12-開發與測試)
-13. [想改什麼，先看哪裡](#13-想改什麼先看哪裡)
+13. [程式怎麼寫](#13-程式怎麼寫)
+14. [想改什麼，先看哪裡](#14-想改什麼先看哪裡)
 
 ## 1. 一張圖看懂
 
@@ -123,7 +124,7 @@ stock-research/
 
 1. `bootstrap.py` 用資料表擁有者的身分，執行 `backend/migrations/versions/` 裡還沒跑過的更新。
 2. 建立權限受限的資料庫角色 `wos_app`，並安裝列級權限（`core/rls.py`）。它和第 1 步在同一個交易裡：更新失敗或中途被停掉，資料表和權限都維持原樣。
-3. `seed.py` 補上預設資料：A1–A11、41 個資料來源、兩個排程、三個事件。已經存在的不會覆蓋。
+3. `seed.py` 補上預設資料：A1–A11、41 個資料來源、三個排程（盤前、盤後、休市日）、四個事件（盤前研究、盤後研究、美股資料更新、休市日整理）。已經存在的不會覆蓋；其中休市日流程以 `app_settings` 的 `seed:holiday_flow` 記錄，既有資料庫只補加一次，管理員之後停用或刪除不會在升級時重加。
 
 `migrate` 成功後 api 才啟動；api 健康後，worker 和 scheduler 才啟動。
 
@@ -234,9 +235,15 @@ if enqueue_job and tx.status=='pending':
 
 「待補資料」由程式去掉重複的項目，包括前面步驟已經寫過的。
 
+**休市日整理**（`holiday_digest.py`）：
+
+- **怎麼決定執行**：開始時間支援三選一（每天／只在交易日／只在休市日），「只在休市日」存在 `schedule.config['non_trading_days_only']`（不改資料表結構），由 `scheduler.py` 的 `planned_times()` 搭配 `is_trading_day()` 判斷。週六補行交易日只跑交易日流程、平日國定假日只跑休市日整理，同一天不會兩種都跑。
+- **涵蓋哪段時間**：`news_window()` 找出這位使用者上一份已寄出報告的 `cutoff`，取之後**第一次看到**的新聞（`Event.first_seen_at > since`、發布時間在 7 天內，並排除上一份報告已用過的事件編號 `reported_event_ids`），所以連續休市時週日不會重複週六的內容。若當天已寄出過而管理員手動重發，`previous_sent_report(..., skip_same_day_flow=...)` 會略過同流程、同一天（台北時間）已寄出的報告，涵蓋和早上相同的期間加上新消息，標題加上「（重新整理）」。
+- **新聞與內容怎麼挑**：`modules/compose/data.py` 的 `news(..., holiday=True)` 排除彩券開獎（`LOTTERY_NEWS`），以公司公告、中央社產經與 Fed RSS 為主；給模型的 20 則裡最多保留 6 則與市場／科技／地緣相關（`HOLIDAY_RELEVANT`）的國際與科技新聞，空出名額讓給主要來源；規則版最多列 8 則，其中最多 2 則為國際／科技新聞。台股行情、產業、策略與圖表不重貼（最多一行寫最後交易日收盤）；美股與總經只放比上一份報告新的資料，沒更新則一行說明並區分休市或未抓到；完全沒新消息仍照常寄出並寫「沒有新的重要消息」。
+
 寄送先寫進 `notification_outbox` 再送。送出後沒有收到 Telegram 確認時標成 `unknown`，**不會自動重送**，避免同一份報告寄兩次。
 
-手動執行走同一段程式，差別是立刻開始、不寄出（除非明確要求）。
+手動執行走同一段程式（`manual_refresh.py` 的 `start_refresh()`、`main.py` 的 `event_run()`），差別是立刻開始、預設不寄出；管理員若在「研究總覽」或「研究報告」頁勾選「整理完寄到 Telegram」（或呼叫 `POST /workflow-events/{eid}/run?deliver=true`），整理完成後就會立刻寄給系統擁有者，不等預定的 `delivery_minutes`，並會鎖定檢查避免連按寄出兩次。
 
 **試跑**（`modules/prompts/trial.py`、`modules/compose/trial.py`）用目前的資料真的問一次模型，但不下載、不寄出、不存成報告。試跑有自己的每日 30 次上限，不占用正式報告的次數；正式流程快開始時會讓路。進度與取消在 `modules/prompts/progress.py`。
 
@@ -248,16 +255,28 @@ if enqueue_job and tx.status=='pending':
 2. 組合 prompt、證據和輸出格式。證據換成 `e1`、`e2` 這種短編號，回來後再換回原本的編號。超過輸入上限時，每一類證據先保留最低數量，再依重要性補滿（`evidence.py`），並記下哪一類省略幾筆。
 3. `reserve()` 檢查次數與預算，先預留費用再呼叫。
 4. 依供應商的格式送出（Ollama、Gemini、OpenAI、Claude）。
-5. 檢查結果：有沒有寫完、格式對不對、引用的證據是否真的存在；研究流程另外檢查文字裡有沒有自己寫數字或「最高、最低」之類的排名。
-6. 任何一關不過就不採用，記下原因，由呼叫的程式改用規則版。研究流程會把被擋下的原文和用到的字詞留在步驟的紀錄裡，只有管理員看得到。
+5. 帶證據引用的研究與角色步驟，收到模型回應後依序經過這幾關：
+   - **清除內部編號**（`llm.py` 的 `_clean_output()` → `strip_markers()`、`_strip_trailing_bare_ids()`）：以 O(n) 逐字掃描清掉文字欄位裡洩漏的 `evidence_ids:`（含截斷）、全形／半形括號編號與 `valid_ids` 範圍內的句尾裸編號，保留網址與一般文字；清完變成空字串時標成 `invalid_output`。
+   - **格式檢查**（`output_model.model_validate()`）：確認欄位、型別與字數上限。
+   - **證據檢查**（`result.quoted()`）：每項都必須引用非空且存在於本次清單的編號。
+   - **數字與排名檢查**（`llm.py` 的 `find_claims()`）：共用一份 `NUMBER_CLAIMS`／`RANK_CLAIMS` 規則；一般固定用語（如最高戒備、最高法院、最低工資）不算排名，真正的排名與數字仍擋下。
+6. `llm_routing.py` 的 `tries()` 在外面決定重試與降級：
+   - **重問一次**：遇到 `invalid_claims`、`invalid_output`、`invalid_evidence` 且剩餘時間不少於 `AGAIN`（30 秒）時，呼叫 `_retry_note()` 附上失敗原因與被擋字詞請模型改寫；開啟思考卻被截斷（`truncated`）則關掉思考重試。整個步驟最多問兩次，每次都照實記進預算與用量。
+   - **刪掉不合格的句子**：第二次若仍只有 `invalid_claims`，`analyze(allow_trim=True)` 呼叫 `trim_claims()` 只拿掉含被擋字的重點或總結句子；剩下足夠內容且必要欄位（如 `replies`、`extra`）未受污染就採用，並在執行紀錄註明拿掉了什麼。
+   - **退回規則版**：仍不通過時不採用，記下原因，由呼叫端（`workflows.py` 的 `build_report()`／`_build_holiday_report()`）改用規則版。被擋下的原文與字詞留在步驟紀錄裡，只有管理員看得到。
 
-`llm_routing.py` 在外面多包一層，決定用地端、雲端，或地端失敗再換雲端；開啟思考而沒寫完時，也由它關掉思考再問一次。思考與輸出上限見 [模型接入與分工](model-routing.md)。
+`llm_routing.py` 的 `analyze_routed()` 另決定用地端、雲端，或地端失敗再換雲端。思考與輸出上限見 [模型接入與分工](model-routing.md)。
 
-### 4.7 照片與帳單
+### 4.7 照片、收據更正與帳單
 
 - **電子發票**：`scan/einvoice.py` 直接解 QR code，不用模型。
 - **一般收據**：`scan/receipt.py` 請家裡的模型把字抄下來，日期和加總由程式核對。
-- **帳單 PDF**：`statements/pdf.py` 另開一個隔離的程序打開檔案，那個程序不能讀檔、不能連網、有時間和記憶體上限。`layout.py` 先用文字位置讀出明細並核對加總，讀不懂或加總不符才交給模型。
+- **收據更正**：
+  - 在 Telegram 等確認或已入帳回覆時，`scan/bot.py` 的 `Receipts.typed()` 先用 `scan/edit.py` 的 `parse()` 以純規則解讀（第幾項、名稱部分比對、改金額、刪／增、改總額／日期／店名與一次多項），不問模型；規則看不懂但明顯在講這張收據時，排入背景工作 `ledger_receipt_edit`（`scan/bot.py` 的 `edit_job()`），呼叫 `scan/edit.py` 的 `ask_local()` 請家裡的地端模型轉成固定格式 `EditPlan`，再由程式檢查後套用（`apply_ops()`）。
+  - **等模型時不鎖資料列**：`edit_job()` 第一階段以 `lock=False` 讀取草稿或交易並等待模型；模型回來後才 `db.expire_all()`、加鎖重讀最新狀態並確認品項沒有被同時改過，有變動就拒絕套用並請使用者再說一次。暫存的使用者文字在任何結束路徑都會刪除，不寫進日誌也不送雲端。
+  - **只更新自動產生的備註**：修改或復原已入帳交易的品項時（Telegram 按鈕、打字、模型備援與網站 `PATCH /ledger/transactions/{tid}`），共用 `scan/receipt.py` 的 `sync_note()`——只有備註等於舊摘要或包含舊摘要（且替換後未超過 500 字）時才更新那一段，使用者自己寫的備註不會被蓋掉；品項變動也不會自動改總額。
+- **帳單 PDF**：`statements/pdf.py` 另開一個隔離的程序（`pdf_child.py`）打開檔案，那個程序不能讀檔、不能連網、有時間和記憶體上限。`layout.py` 先用文字位置讀出明細並核對加總，讀不懂或加總不符才交給模型。
+- **讀照片怎麼控制記憶體**：`backend/Dockerfile` 設定 `ENV MALLOC_ARENA_MAX=2`，避免 FastAPI 同步執行緒池的 glibc arena 留住已釋放的暫時記憶體；`scan/pictures.py` 以 `one_at_a_time` 鎖確保一次只解一張圖，掃 QR 與對帳單（`statements/sheet.py`）呼叫 `opened(..., mode='L')` 搭配 `image.draft()` 直接解成單通道灰階、`ImageOps.exif_transpose(..., in_place=True)` 減少複製，並在各步驟明確 `.close()` 中繼影像。
 - 使用者確認之後，才走 4.3 的 `ingest()` 入帳。照片和 PDF 只送給家裡的模型，讀完就丟，不存檔。
 
 ### 4.8 Telegram
@@ -347,9 +366,10 @@ if enqueue_job and tx.status=='pending':
 | --- | --- |
 | `pictures.py` | 開照片、縮小、找出 QR code |
 | `einvoice.py` | 解讀電子發票的兩個 QR code，不用 AI |
-| `receipt.py` | 讀一般收據、檢查日期與加總、找出記過的發票 |
+| `receipt.py` | 讀一般收據、檢查日期與加總、找出記過的發票、同步品項備註（`sync_note()`） |
+| `edit.py` | 收據打字更正的規則解析（`parse()`）、套用（`apply_ops()`）與地端模型備援（`ask_local()`），並共用帳單提醒欄位更正 |
 | `desk.py` | 等模型讀取時，照片只放在記憶體 |
-| `bot.py` | Telegram 裡的確認與修改 |
+| `bot.py` | Telegram 裡的收據確認、按鈕改品項、打字更正與背景模型工作（`read()`、`edit_job()`） |
 | `router.py` | 網站上傳照片用的 API |
 
 #### `statements/` 帳單 PDF 與照片
@@ -410,12 +430,12 @@ if enqueue_job and tx.status=='pending':
 | 產業與法人 | `sector_analysis.py`（各產業漲跌與三大法人估算） |
 | 策略 | `strategy_schema.py`（規則格式）、`strategy_engine.py`（計算因子）、`strategy_service.py`（選股）、`strategy_performance.py`（事後成績）、`strategy_api.py`（API） |
 | 回測 | `engine.py`（收盤出訊號、隔天開盤成交，含手續費與滑價） |
-| 報告 | `workflows.py`（產生報告、發送、處理各種工作）、`report_charts.py`（圖片）、`strategy_reports.py`、`research_context.py`（自選股與產業對照） |
+| 報告 | `workflows.py`（產生報告、發送、處理各種工作）、`holiday_digest.py`（休市日整理：休市原因、下一個交易日、新消息區間與美股總經）、`report_charts.py`（圖片）、`strategy_reports.py`、`research_context.py`（自選股與產業對照） |
 | 排程與工作 | `scheduler.py`、`agent_schedule.py`（把一次執行拆成工作單）、`flow_steps.py`（內建的步驟、把結果交給下一步）、`step_output.py`（共同的 JSON 格式）、`research_runs.py` 與 `research_api.py`（流程總覽與執行紀錄，以及它的 API）、`run_notices.py`（把每次排程的結果送到告警 bot）、`worker.py`、`batch.py` |
 | AI | `llm.py`（四種供應商的呼叫）、`evidence.py`（證據放不下時留哪些）、`llm_routing.py`（雲端或本機、失敗換誰）、`model_catalog.py`（讀模型清單）、`runtime.py`（總開關） |
 | MCP | `mcp_server.py`（把唯讀查詢開放給 Claude 等工具，見第 10 節） |
 | Telegram | `telegram.py`（發送）、`telegram_listener.py`（接收）、`telegram_chat.py`（記帳與查詢指令）、`telegram_setup.py`（一人一個 bot 的開通）、`telegram_api.py`（設定頁） |
-| 基礎 | `main.py`、`config.py`（讀 `.env`）、`db.py`（資料庫連線）、`models.py`（股票資料表）、`schemas.py`（檢查輸入格式）、`credentials.py`（金鑰加密） |
+| 基礎 | `main.py`、`config.py`（讀環境設定檔）、`db.py`（資料庫連線）、`models.py`（股票資料表）、`schemas.py`（檢查輸入格式）、`credentials.py`（金鑰加密） |
 | 維護 | `retention.py`（清舊新聞）、`storage.py`（容量）、`seed.py`（預設資料）、`source_guide.py`（免費金鑰提示）、`testing.py`（測試用資料庫） |
 
 ## 6. 前端檔案對照
@@ -443,7 +463,7 @@ if enqueue_job and tx.status=='pending':
 | `research-pages.jsx` | 研究總覽、個股研究、選股票的選單、即時五檔 |
 | `strategy-pages.jsx` | 策略管理、條件選股、策略成績單 |
 | `practice-pages.jsx` | 不用真錢的三頁：策略回測、模擬帳戶、條件監控 |
-| `reports-page.jsx` | 研究報告 |
+| `reports-page.jsx`、`manual-refresh.jsx` | 研究報告頁，以及研究總覽／報告頁頂部的手動整理列（選流程、「整理完寄到 Telegram」與確認視窗） |
 | `flows-page.jsx` | 籌碼流向頁，以及個股頁的「籌碼」區 |
 | `ai-flows-page.jsx`、`ai-times.jsx` | 流程清單、名稱與時間、新增流程 |
 | `ai-editor.jsx`、`ai-block.jsx`、`ai-layout.js` | 編排頁（打開時才下載）、方塊的設定、方塊可以放在哪裡的規則 |
@@ -521,10 +541,10 @@ A1–A11 是系統裡的**工作角色**，大部分是一般程式，不是 AI�
 
 ### 地端模型的位置
 
-`.env` 的 `OLLAMA_BASE_URL` 是家裡 Ollama 的完整網址，設定後所有 Ollama 模型都用這個位址，網站上會顯示「由環境管理」。留空時使用各模型在網站上填的位址。Gemini、OpenAI、Claude 不受影響。
+設定檔裡的 `OLLAMA_BASE_URL` 是家裡 Ollama 的完整網址（正式主機在 `/root/.wealth-os/.env`，Mac 試用環境在 `~/.wealth-os/feature.env` 或 `~/.wealth-os/dev.env`，從零安裝直接用 Compose 時在專案根目錄 `.env`）。設定後所有 Ollama 模型都用這個位址，網站上會顯示「由環境管理」；留空時使用各模型在網站上填的位址。Gemini、OpenAI、Claude 不受影響。
 
 - Ollama 在另一台機器時，那台要對區網開放連接埠。容器裡的 `127.0.0.1` 是容器自己，不是主機。
-- 改了 `.env` 要重新建立容器才會生效，只 `restart` 沒有用：
+- 改了設定檔要重新建立容器才會生效，只 `restart` 沒有用：Mac 試用重跑 `sh scripts/local.sh dev up`（或 `feature up`）；正式主機直接改 `/root/.wealth-os/.env` 後用目前版本的 `compose-sha-….yaml` 執行 `docker compose … up -d --no-build --force-recreate`（詳見 [使用手冊第 1 節](../README.md#平常操作與改完設定檔怎麼生效)）；從零安裝直接用 Compose 執行：
 
 ```bash
 podman compose up -d --force-recreate api worker-data worker-research worker-backtest worker-monitor worker-ledger scheduler
@@ -548,7 +568,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 | 登入時效 | 12 小時；保持登入為 30 天，閒置 7 天失效 |
 | 防止猜密碼 | 同一帳號錯 5 次鎖 15 分鐘；同一位址 15 分鐘內錯 20 次暫停登入 |
 | 跨站請求 | 會修改資料的請求必須帶 `X-Requested-With: wos` |
-| API Key、bot Token、帳單 PDF 密碼 | 以 Fernet 加密存進資料庫，主金鑰在 `.env` |
+| API Key、bot Token、帳單 PDF 密碼 | 以 Fernet 加密存進資料庫，主金鑰在各環境的設定檔（正式主機為 `/root/.wealth-os/.env`） |
 | 存取權杖、Apple Pay 金鑰 | 只存雜湊值，只顯示一次，可隨時撤銷 |
 | 資料庫連線 | 角色 `wos_app` 不能改資料表，也不能關閉列級權限 |
 | 照片與 PDF | 只送家裡的模型，讀完就丟 |
@@ -559,7 +579,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 
 ## 10. API 與外部介面
 
-後端有 213 個路徑、264 個操作，統一放在 `/api/v1`。系統執行時，完整且可試用的清單在 http://127.0.0.1:8008/docs。
+後端有 213 個路徑、265 個操作，統一放在 `/api/v1`。系統執行時，完整且可試用的清單在 http://127.0.0.1:8008/docs。
 
 | 路徑開頭 | 功能 |
 | --- | --- |
@@ -601,7 +621,7 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 | `monitoring/grafana/build_dashboards.py` | 打包時在容器裡產生監控圖表 |
 | `browser-tests/` | 家庭共用帳本、離線記帳、每頁外觀、研究頁的操作、註冊與登入、拍照記帳、帳單匯入的瀏覽器測試 |
 | `scripts/configure.sh` | 從 `config/*.env.example` 建立設定檔並補齊隨機密碼與金鑰 |
-| `scripts/test.sh`、`scripts/test-ui.sh` | 執行後端測試、瀏覽器測試 |
+| `scripts/test.sh`、`scripts/test-ui.sh`、`scripts/screenshots.sh` | 執行後端測試、瀏覽器測試、用虛構資料重拍文件截圖 |
 | `scripts/test-proxy.sh` | 確認沒有人能假冒 Tailscale 身分或來源位址 |
 | `scripts/test-local.sh` | 確認試用的網站拿不到正式版的密碼與金鑰，也不會寄送訊息 |
 | `scripts/deploy.py` | 自動更新：先備份，失敗就退回上一版；也能用備份還原 |
@@ -631,14 +651,15 @@ podman compose up -d --force-recreate api worker-data worker-research worker-bac
 sh scripts/test.sh                      # 全部：部署腳本＋後端
 sh scripts/test.sh tests/test_auth.py   # 只跑指定的後端測試，可加 --cov=app 看覆蓋率
 
-podman compose build api web            # 瀏覽器測試前先打包
+podman compose build api web            # 瀏覽器測試或重拍截圖前先打包
 sh scripts/test-ui.sh                   # 用真的瀏覽器操作整個網站
+sh scripts/screenshots.sh               # 畫面改版時重跑，用虛構資料重拍 docs/screenshots/
 
 podman compose --profile funnel build web webhook-gateway
 sh scripts/test-proxy.sh                # 確認 nginx 沒有讓人假冒身分
 ```
 
-後端測試不能連外，向量用假資料代替。Podman 虛擬機不大，一次只跑一種測試。
+後端測試不能連外，向量用假資料代替。Podman 虛擬機不大，一次只跑一種測試。畫面改版時記得重跑 `sh scripts/screenshots.sh` 更新 `docs/screenshots/`（沿用 `scripts/test-ui.sh` 的獨立容器與虛構資料，不需安裝主機 Python 或 Node，也不會碰到正式資料）。
 
 改完程式後，在 `http://localhost:8288` 試用。它有自己的資料庫，不影響正式版：
 
@@ -652,14 +673,65 @@ sh scripts/local.sh feature up
 
 - 資料表只新增、不刪改，舊版程式才能繼續讀，部署失敗才退得回去。
 - 新的 API 一定要在 `core/policy.py` 登記權限，測試會檢查。
-- `.env`、金鑰、備份檔不進 Git；不要把金鑰放進 `VITE_*`，那會打包到瀏覽器。
+- 各環境的設定檔（`/root/.wealth-os/.env`、`~/.wealth-os/feature.env`、`~/.wealth-os/dev.env`、`config/*.env`、專案根目錄 `.env`）、金鑰、備份檔不進 Git 也不進容器映像；不要把金鑰放進 `VITE_*`，那會打包到瀏覽器。
 
-## 13. 想改什麼，先看哪裡
+## 13. 程式怎麼寫
+
+### 命名與分檔原則
+
+- **共用底層放 `backend/app/core/`**：登入、權限表、帳本隔離（RLS）、額度、備份、告警與指標，任何領域模組都依賴它，不反過來依賴模組。
+- **新功能一個領域一個資料夾（`backend/app/modules/<領域>/`）**：固定分成 `models.py`（資料表）、`router.py`（API 入口與輸入檢查）、其餘檔案放純規則或背景邏輯；例如 `scan/` 分成 `pictures.py`、`einvoice.py`、`receipt.py`、`edit.py`、`bot.py`、`router.py`。
+- **檔內私有函式用 `_` 開頭**：讓外部呼叫者一眼看出哪些是對外介面。
+- **前端一功能一檔**：所有頁面網址與權限集中寫在 `frontend/src/site.js`，呼叫後端一律經 `api.js`（自動帶上 `X-Requested-With: wos` 與目前帳本 `?space=`）。
+
+### 一個功能從網頁到資料庫：以「改收據品項」為例
+
+1. **網頁畫面**：`frontend/src/ledger-pages.jsx` 的 `EditTransaction` 開啟「編輯交易」視窗，裡面的品項列表交給 `frontend/src/receipt.jsx` 的 `ReceiptItemsEditor` 編輯並即時預覽自動備註。按「保存」時呼叫 `api.js` 的 `patch('/ledger/transactions/' + tx.id, body)`（送出 `receipt_items`、`version` 等欄位）。
+2. **反向代理**：`frontend/nginx/proxy.conf` 把 `/api/` 轉送給 `api` 容器，其餘請求回傳靜態網頁。
+3. **登入、權限與帳本隔離**：
+   - `core/auth.py` 驗證登入 session（或存取權杖）。
+   - `core/policy.py` 查表確認 `PATCH /api/v1/ledger/transactions/{tid}` 需要 `ledger:write`。
+   - `core/spaces.py` 確認呼叫者是這本帳的成員，並透過 `core/rls.py` 在資料庫交易裡設定 `app.spaces`。
+4. **API 與規則執行**：`modules/ledger/router.py` 的 `transaction_patch()` 先用 `TxPatch` 驗證格式，接著：
+   - `own_tx()` 與 `fresh()` 檢查這筆交易的可視／可編輯權限與版本號（避免兩邊同時修改互相覆蓋）。
+   - `_normalize_receipt_items()` 整理品名、數量與金額，寫回 `tx.raw_payload['receipt']['items']`。
+   - 若前端未另外指定 `note`，呼叫 `modules/scan/receipt.py` 的 `sync_note()`，只替換原本自動產生的摘要片段、不覆蓋使用者自己寫的備註。
+   - 呼叫 `spaces.log()` 寫下操作紀錄，最後 `db.commit()` 寫進 PostgreSQL 的 `ledger.transactions` 與 `core.space_events`。
+5. **Telegram 側的對應路徑**：`telegram_listener.py` 收訊息 → `telegram_chat.py` 分派 → `modules/scan/bot.py`（`Receipts.typed()`、`_press_tx()`、`edit_job()`）→ `modules/scan/edit.py`（`parse()` 規則解析、`apply_ops()` 套用、`ask_local()` 地端模型備援）→ 同樣呼叫 `modules/scan/receipt.py` 的 `sync_note()` 更新 `ledger.transactions`。
+
+### 不能破壞的規則
+
+- **新 API 必須在 `core/policy.py` 登記權限**：沒登記的端點一律只限系統管理員，且後端測試會檢查是否有漏登。
+- **所有記帳入帳都必須經過 `modules/ledger/service.py` 的 `ingest()`**：確保手動、Apple Pay、Telegram、拍收據與帳單匯入共用同一套正規化、去重鎖、匯率換算與自動分類。
+- **背景工作要能重做**：設計成冪等並給好去重鍵（`dedup_key`），避免當機重領或排程重疊產生重複資料或重複寄信。
+- **模型不能算數字與排名**：所有價格、加總、日期換算、預算與指標都由程式計算；模型只寫文字或照抄欄位，輸出必須經過 `llm.py` 驗證。
+- **不在等待外部服務或模型時鎖資料列**：像 `scan/bot.py` 的 `read()` 與 `edit_job()` 會先以 `lock=False` 讀取資料、等模型回答回來後才加鎖重讀並檢查期間有無變動，避免卡住同一個使用者的其他訊息或網頁編輯。
+
+### 新增功能的步驟
+
+1. 若需要新資料表或欄位：在對應模組的 `models.py` 定義，在 `backend/migrations/versions/` 加一個**只增不刪**的遷移檔；屬於記帳或淨值空間的表要同時登記到 `core/rls.py`。
+2. 寫商業規則與 `router.py` 端點，把新端點加進 `core/policy.py`；需要背景執行時在 `workflows.py` 或 `modules/jobs.py` 註冊工作種類。
+3. 前端在 `frontend/src/` 新增元件或頁面，到 `site.js` 登記網址與權限，再到 `main.jsx` 的 `VIEW` 對應起來。
+4. 補齊測試並在 `http://localhost:8288` 驗證；畫面有改動時跑 `sh scripts/screenshots.sh` 更新文件截圖。
+
+### 測試放哪裡
+
+| 位置 | 測什麼 | 執行指令 |
+| --- | --- | --- |
+| `backend/tests/` | 後端 API、權限、RLS、記帳、收據、研究流程、AI 驗證與排程補跑 | `sh scripts/test.sh`（可指定單檔） |
+| `scripts/tests/` | 自動部署、發布檢查、設定檔產生 | `sh scripts/test.sh`（會一併跑） |
+| `browser-tests/` | 家庭共享、離線記帳、全頁外觀（1440／820／390／360 淺深色）、研究操作、流程編排、註冊、拍收據、帳單匯入 | `sh scripts/test-ui.sh`（可指定單組） |
+| `scripts/test-proxy.sh` | Nginx 反向代理與防偽造 Tailscale／IP 標頭 | `sh scripts/test-proxy.sh` |
+| `scripts/test-local.sh` | Mac 試用環境設定隔離、連接埠、`local.sh` 搬移與去識別化 | `sh scripts/test-local.sh` |
+
+## 14. 想改什麼，先看哪裡
 
 | 想改的東西 | 先看 |
 | --- | --- |
 | 顏色、圓角、字級 | `frontend/src/styles.css`，淺色與深色各一組，網頁、手機和圖表都讀這裡 |
 | 研究流程的步驟或報告 | `flow_steps.py`（內建的步驟）、`agent_schedule.py`（怎麼展開）、`workflows.py`（每一步做什麼）、`seed.py`（預設值） |
+| 改休市日整理 | `holiday_digest.py`（休市原因、涵蓋期間、美股總經與報告內容）、`modules/compose/data.py`（新聞篩選與來源比例）、`seed.py`（預設時間與來源） |
+| 改模型輸出檢查 | `llm.py`（`strip_markers()`、`find_claims()`、`trim_claims()`、`analyze()`）、`llm_routing.py`（`tries()` 與 `_retry_note()`）、`run_notices.py`（排程通知文字） |
 | 角色可以多讀一種資料 | `modules/compose/data.py` |
 | AI 的 prompt | 可以修改的不用改程式，見 [第 8 節](#8-ai-角色模型與-prompt)；預設文字與固定規則在 `modules/prompts/catalogue.py` |
 | 選單多一頁 | `site.js` 加網址與權限，`main.jsx` 的 `VIEW` 對到頁面檔 |
@@ -667,6 +739,7 @@ sh scripts/local.sh feature up
 | 多一個資料來源 | `seed.py` 加來源，`connectors.py` 或 `extended_sources.py` 加格式 |
 | 籌碼計算 | `modules/flows/calc.py`；選股因子則是 `strategy_engine.py` |
 | Telegram 指令 | `telegram_chat.py` |
+| 改收據更正的說法 | `modules/scan/edit.py`（規則解析、套用與地端模型備援）、`modules/scan/bot.py`（Telegram 流程與按鈕）、`modules/scan/receipt.py`（`sync_note()` 備註同步） |
 | 提醒的句子怎麼解讀 | `modules/reminders/words.py` |
 | 某家銀行的帳單 PDF 讀錯 | `modules/statements/layout.py` |
 | 誰可以註冊、怎麼登入 | `core/signup.py` |

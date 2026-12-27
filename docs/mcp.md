@@ -21,7 +21,7 @@
 | 驗證 | 無、`Authorization: Bearer`，或自訂標頭（例如 `X-API-Key`） |
 | 不支援 | OAuth 登入流程、舊式 SSE，以及要在本機執行指令的 stdio 伺服器（例如 FinMind 的 `uvx finmind-mcp`）；後者等於在系統裡執行第三方程式 |
 
-內網或同一台主機的 MCP：在 `.env` 設 `MCP_EXTRA_HOSTS=主機名稱`（逗號分隔）後重新啟動。公開主機一律要 HTTPS。
+內網或同一台主機的 MCP：在各環境設定檔（正式主機 `/root/.wealth-os/.env`、Mac 試用 `~/.wealth-os/{feature,dev}.env`、從零安裝時為專案根目錄 `.env`）設 `MCP_EXTRA_HOSTS=主機名稱`（逗號分隔）後重建容器（見 [使用手冊：平常操作與改完設定檔怎麼生效](../README.md#平常操作與改完設定檔怎麼生效)）。公開主機一律要 HTTPS。
 
 ### 已實測的伺服器
 
@@ -53,8 +53,8 @@
 - 驗證與身分：每次呼叫都代表一位使用者，只看得到那個人的記帳、持股與自選股。
   - **建議**：在「帳號 → 帳號與登入 → 存取權杖」建立自己的 `wpat_…` 權杖，用 `Authorization: Bearer wpat_…` 連接，MCP 就會以你的帳號身分操作，而且**只看得到勾選範圍內的工具**。
   - `MCP_TOKEN`（由 `scripts/configure.sh` 產生）或 `APP_TOKEN`：身分是系統擁有者，也就是最早建立的啟用中管理員。`MCP_TOKEN` 只能用個人帳本。
-  - `.env` 設 `MCP_READ_ONLY=true` 會移除**所有連線**的寫入工具。
-- Host 標頭只接受 `127.0.0.1`、`localhost`、`mcp`，用來防 DNS rebinding。要用其他名稱連線（例如 `tailscale serve`），在 `.env` 的 `MCP_ALLOWED_HOSTS` 加上該主機名稱，以逗號分隔。
+  - 在各環境設定檔設 `MCP_READ_ONLY=true` 會移除**所有連線**的寫入工具。
+- Host 標頭只接受 `127.0.0.1`、`localhost`、`mcp`，用來防 DNS rebinding。要用其他名稱連線（例如 `tailscale serve`），在各環境設定檔的 `MCP_ALLOWED_HOSTS` 加上該主機名稱，以逗號分隔（改完重建容器）。
 
 ### 連接
 

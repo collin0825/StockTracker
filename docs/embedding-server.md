@@ -4,9 +4,14 @@ Wealth OS 的商家記憶與財報／新聞 RAG 使用 **bge-m3（1024 維）**�
 
 ## 2026-12-24 實際執行紀錄
 
-Server：區網的 Ollama，位址只放在 `.env` 的 `OLLAMA_BASE_URL`（Ollama `0.40.25`，原有 `gemma4:26b-a4b`、`muse-glimmer-1.5:30b`）。
+Server：區網的 Ollama，位址只放在各環境設定檔的 `OLLAMA_BASE_URL`（正式主機 `/root/.wealth-os/.env`、Mac 試用 `~/.wealth-os/feature.env` 或 `~/.wealth-os/dev.env`、從零安裝時為專案根目錄 `.env`；測試當時為 Ollama `0.40.25`，原有 `gemma4:26b-a4b`、`muse-glimmer-1.5:30b`）。
 
-以下指令先載入位址：`export $(grep ^OLLAMA_BASE_URL= .env)`
+以下指令先載入位址（Mac 專案根目錄沒有 `.env`，請依環境選對應設定檔）：
+
+```bash
+export $(grep ^OLLAMA_BASE_URL= ~/.wealth-os/feature.env)   # Mac 試用環境（或改用 dev.env）
+# export $(grep ^OLLAMA_BASE_URL= .env)                    # 從零安裝、直接用 Compose 時
+```
 
 ### 1. 確認聊天模型不能當 embedding 用
 
@@ -50,7 +55,9 @@ curl -s $OLLAMA_BASE_URL/api/tags | python3 -c \
   "import json,sys;print([m['name'] for m in json.load(sys.stdin)['models']])"
 ```
 
-## 後端設定（`.env`，不進版控）
+## 後端設定（各環境設定檔，不進版控）
+
+寫在正式主機 `/root/.wealth-os/.env`、Mac `~/.wealth-os/{feature,dev}.env`（捷徑 `config/{feature,dev}.env`）或從零安裝時的專案根目錄 `.env`，改完後依環境重建容器（見 [使用手冊：平常操作與改完設定檔怎麼生效](../README.md#平常操作與改完設定檔怎麼生效)）：
 
 ```dotenv
 EMBEDDING_BASE_URL=          # 留空時沿用 OLLAMA_BASE_URL

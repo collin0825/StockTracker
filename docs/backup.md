@@ -16,9 +16,17 @@
 
 備份檔是加密的，**少了金鑰就打不開**。金鑰刻意不放進備份檔，也不會顯示在網站上。請現在就把這兩行抄到主機以外的地方，例如密碼管理器：
 
+```powershell
+# Windows 正式主機（在主機 PowerShell 執行）
+wsl -d wealth-os -u root -- grep _ENCRYPTION_KEY= /root/.wealth-os/.env
+```
+
 ```bash
-grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' .env                    # 開發用的電腦，在專案目錄執行
-grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' ~/.wealth-os/.env       # 自動部署的主機
+# Mac 試用環境（對應 config/feature.env、config/dev.env）
+grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' ~/.wealth-os/feature.env
+
+# 從零安裝、直接用 Compose（在專案根目錄執行）
+grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' .env
 ```
 
 | 金鑰 | 用途 | 遺失的後果 |
@@ -39,14 +47,19 @@ grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' ~/.wealth-os/.env       # 自動�
 
 ### 放在哪裡
 
-預設在主機的 `~/.wealth-os/backups/daily/`。**這和資料庫在同一台主機上，硬碟壞了會一起不見。** 要改到別的地方，在 `.env` 設定：
+預設在主機的 `~/.wealth-os/backups/daily/`（Windows 正式主機在 `/root/.wealth-os/backups/daily/`）。**這和資料庫在同一台主機上，硬碟壞了會一起不見。** 要改到別的地方，在各環境的設定檔（正式主機 `/root/.wealth-os/.env`、從零安裝為專案根目錄 `.env`）設定：
 
 ```bash
 BACKUP_DIR=/mnt/d/WealthOS-Backups   # 絕對路徑，不要放在專案目錄裡；資料夾要先建立
 BACKUP_OFFSITE=true                  # 確定它在另一台裝置、或會同步出去時才設定；畫面上的提醒會跟著改
 ```
 
-再執行 `podman compose up -d backup`；自動部署的主機改 `~/.wealth-os/.env`，下次部署時生效。檔案已經加密，可以放進雲端同步資料夾，但金鑰不要放在同一個地方。舊位置的檔案不會自動搬過去。
+改完後讓設定生效：
+
+- **Windows 正式主機**：改 `/root/.wealth-os/.env` 後，沒有新版本時 `deploy.py run` 不會重建容器；要立刻生效請依 [使用手冊：平常操作與改完設定檔怎麼生效](../README.md#平常操作與改完設定檔怎麼生效) 重建 `backup` 容器，否則會等下一次發佈新版本時才套用。
+- **從零安裝、直接用 Compose**：執行 `podman compose up -d --force-recreate backup`（Docker 換成 `docker`）。
+
+檔案已經加密，可以放進雲端同步資料夾，但金鑰不要放在同一個地方。舊位置的檔案不會自動搬過去。
 
 ### 什麼時候會收到告警
 
@@ -70,10 +83,10 @@ podman exec twstock-research-backup-1 python -m app.core.backup rehearse    # �
 
 還原會用備份取代目前的資料庫，**備份之後的資料會不見**。原本的資料庫只是改名，不會刪除，所以可以反悔。
 
-**自動部署的主機**，一個指令就會停止服務、還原、再重新啟動：
+**Windows 正式主機**（在主機 PowerShell 執行），一個指令就會停止服務、還原、再重新啟動（其他自動部署主機改為直接執行 `python3 ~/.wealth-os/deploy.py restore …`）：
 
-```bash
-python3 ~/.wealth-os/deploy.py restore wealth-os-20261225-040003-daily.dump.age
+```powershell
+wsl -d wealth-os -u root -- python3 /root/.wealth-os/deploy.py restore wealth-os-20261225-040003-daily.dump.age
 ```
 
 **用原始碼執行的電腦**，在專案目錄：
@@ -95,7 +108,7 @@ podman exec twstock-research-postgres-1 dropdb -U twstock twstock_before_2026122
 ### 主機整台壞掉
 
 1. 在新主機安裝（見 [部署到 Windows Server](windows-server.md)），或在新電腦照 README 啟動一次，產生空的系統。
-2. 把 `.env` 的 `BACKUP_ENCRYPTION_KEY` 與 `CREDENTIAL_ENCRYPTION_KEY` 換成另外保管的那兩把。
+2. 把新主機設定檔（Windows 主機 `/root/.wealth-os/.env`、從零安裝為專案根目錄 `.env`）裡的 `BACKUP_ENCRYPTION_KEY` 與 `CREDENTIAL_ENCRYPTION_KEY` 換成另外保管的那兩把。
 3. 把備份檔放進備份資料夾，照上面的方式還原。之後用原本的帳號密碼登入。
 
 ### 沒有這套系統，只想拿出資料

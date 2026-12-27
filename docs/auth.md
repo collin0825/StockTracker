@@ -51,13 +51,15 @@ Wealth OS 用帳號密碼登入，也可以讓從 Tailscale 連進來的人按�
 
 ## 第一次登入
 
+以下是**從零安裝、直接用 Compose**（設定檔為專案根目錄 `.env`）的首次登入步驟；各環境實際使用的設定檔路徑（Windows 正式主機 `/root/.wealth-os/.env`、Mac 試用 `~/.wealth-os/{feature,dev}.env`）見 [使用手冊：設定檔在哪裡](../README.md#設定檔在哪裡)。
+
 ```bash
-sh scripts/configure.sh          # 在 .env 產生 INITIAL_ADMIN_PASSWORD（只補空值）
+sh scripts/configure.sh          # 在專案根目錄 .env 產生 INITIAL_ADMIN_PASSWORD（只補空值）
 podman compose up -d --build
 ```
 
-1. 開啟 <http://127.0.0.1:8088>，帳號 `admin`，密碼是 `.env` 的 `INITIAL_ADMIN_PASSWORD`。
-2. 系統會強制你改成自己的密碼。改完後 `.env` 裡的初始密碼就不再有作用：只有在資料庫完全沒有帳號時才會用它建立管理員。
+1. 開啟 <http://127.0.0.1:8088>，帳號 `admin`，密碼是該環境設定檔（從零安裝為專案根目錄 `.env`）裡的 `INITIAL_ADMIN_PASSWORD`。
+2. 系統會強制你改成自己的密碼。改完後設定檔裡的初始密碼就不再有作用：只有在資料庫完全沒有帳號時才會用它建立管理員。
 3. 第一位管理員會**接收升級前的所有資料**：舊策略、回測、監控規則、草稿、自選股與記帳（`claim_legacy`）。
 
 也可以不設初始密碼，改用命令列建立管理員：
@@ -140,7 +142,7 @@ podman compose exec api python -m app.core.users unlock NAME
 登入次數限制與登入紀錄都看來源位址。`tailscale serve` 在 nginx 前面，nginx 看到的來源永遠是這台電腦，以前會讓所有人像是同一個人：一個人猜錯 20 次，大家都不能登入。現在只有當請求來自**這台電腦上的代理**時，才採用 `X-Forwarded-For` 裡的位址（`app/core/net.py`）：
 
 - 這台電腦（loopback、Podman 與 Docker Desktop 的主機位址）與容器自己的網路，不用設定。
-- 其他代理要把位址加到 `.env` 的 `TRUSTED_PROXIES`（逗號分隔，可以是網段），再重新啟動。不要加入有人在用的網段。
+- 其他代理要把位址加到各環境設定檔（正式主機 `/root/.wealth-os/.env`、Mac `~/.wealth-os/{feature,dev}.env`、從零安裝為專案根目錄 `.env`）的 `TRUSTED_PROXIES`（逗號分隔，可以是網段），再重建容器生效（見 [使用手冊：平常操作與改完設定檔怎麼生效](../README.md#平常操作與改完設定檔怎麼生效)）。不要加入有人在用的網段。
 - 不確定時看「註冊與登入方式」：頁面會寫出你現在的來源位址；前面有不在清單裡的代理時會提醒。
 
 ## 安全設計
