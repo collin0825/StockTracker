@@ -169,9 +169,10 @@ try{
   await lin.press('取消','dialog.ask')
   await lin.done()
 
-  // 10. AI 與流程：流程頁
+  // 10. AI 與流程：流程頁（此拋棄式環境沒有啟動 scheduler、worker-data 與 Telegram bot，開啟設定只為呈現正常運作畫面）
+  await lin.api('/settings/scheduler','PUT',{enabled:true})
   await lin.open('ai/flows')
-  await lin.sees(['盤前研究','盤後研究','休市日整理'],'flows ready')
+  await lin.sees(['盤前研究','盤後研究','休市日整理','暫停全部'],'flows ready')
   await snap(lin,'flows.jpg',{height:940})
 
   // 11. AI 與流程：編排頁

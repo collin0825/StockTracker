@@ -16,10 +16,12 @@
 
 備份檔是加密的，**少了金鑰就打不開**。金鑰刻意不放進備份檔，也不會顯示在網站上。請現在就把這兩行抄到主機以外的地方，例如密碼管理器：
 
-```bash
+```powershell
 # Windows 正式主機（在主機 PowerShell 執行）
-wsl -d wealth-os -u root -- grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' /root/.wealth-os/.env
+wsl -d wealth-os -u root -- grep _ENCRYPTION_KEY= /root/.wealth-os/.env
+```
 
+```bash
 # Mac 試用環境（對應 config/feature.env、config/dev.env）
 grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' ~/.wealth-os/feature.env
 

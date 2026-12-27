@@ -57,7 +57,7 @@ Wealth OS 是自己架設的個人財務系統，把**記帳、淨資產、台�
 
 ### 設定檔在哪裡
 
-三個環境各自有獨立的設定檔（都不進 Git，Mac 專案根目錄沒有 `.env`）：
+平常使用的三個環境各有獨立的設定檔（都不進 Git，Mac 專案根目錄沒有 `.env`）；另外，只有在全新電腦從零安裝、直接用 Compose 啟動時，才會用到專案根目錄的 `.env`：
 
 | 環境 | 實際設定檔 | 範本（在 Git 裡） | 說明 |
 | --- | --- | --- | --- |
@@ -129,22 +129,35 @@ podman compose up -d --build    # 建置並啟動（使用 Docker 的電腦把 p
 **Windows 正式主機**（在主機 PowerShell 執行）：
 
 ```powershell
-wsl -d wealth-os -u root -- docker ps --format "table {{.Names}}\t{{.Status}}"
+wsl -d wealth-os -u root -- docker ps
 wsl -d wealth-os -u root -- docker logs --tail=80 twstock-research-api-1
 wsl -d wealth-os -u root -- python3 /root/.wealth-os/deploy.py status
 ```
 
-改了正式主機的 `/root/.wealth-os/.env` 後，**如果沒有新版本，`deploy.py run` 不會重建容器**；要立刻生效，請依目前版本重建容器（`tag` 可從上面的 `deploy.py status` 看到，例如 `sha-f8b8891`）：
+改了正式主機的 `/root/.wealth-os/.env` 後，**如果沒有新版本，`deploy.py run` 不會重建容器**；要立刻生效，請分兩步操作：
+
+1. 在 PowerShell 進入主機的 Linux：
 
 ```powershell
-wsl -d wealth-os -u root -- sh -c '
-  tag=$(python3 -c "import json; print(json.load(open(\"/root/.wealth-os/state.json\"))[\"current\"][\"tag\"])")
-  IMAGE_PREFIX=ghcr.io/collin0825/stocktracker/ IMAGE_TAG=$tag \
+wsl -d wealth-os -u root
+```
+
+2. 在進入後的 Linux 終端貼上以下指令（讀取目前版本後重建容器，讀不到版本就停止；最後 `exit` 回到 PowerShell）：
+
+```bash
+tag=$(python3 -c 'import json; print((json.load(open("/root/.wealth-os/state.json")).get("current") or {}).get("tag", ""))')
+if [ -z "$tag" ]; then
+  echo "讀不到目前版本，已停止"
+else
+  IMAGE_PREFIX=ghcr.io/collin0825/stocktracker/ IMAGE_TAG="$tag" \
     docker compose -p twstock-research --project-directory /root/.wealth-os \
     -f "/root/.wealth-os/compose-$tag.yaml" --env-file /root/.wealth-os/.env \
     up -d --no-build --force-recreate
-'
+fi
+exit
 ```
+
+> 選用的 Apple Pay 閘道（`webhook-gateway`）與內建 MCP（`mcp`）預設不會被這個指令重建；若有啟用，請在 `docker compose` 後加上 `--profile funnel`（Apple Pay 閘道）或 `--profile mcp-server`（內建 MCP）。
 
 **Mac 試用環境**（在專案目錄執行；Mac 重新開機後請先執行 `podman machine start`）：
 
@@ -612,7 +625,7 @@ Prometheus 負責收集數字和判斷告警，Grafana 負責畫圖，系統啟�
 
 ```powershell
 # Windows 正式主機（在主機 PowerShell 執行）
-wsl -d wealth-os -u root -- grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' /root/.wealth-os/.env
+wsl -d wealth-os -u root -- grep _ENCRYPTION_KEY= /root/.wealth-os/.env
 ```
 
 從零安裝直接用 Compose 時，在專案目錄執行 `grep -E '^(BACKUP|CREDENTIAL)_ENCRYPTION_KEY=' .env`（Mac 試用環境不執行自動備份，專案根目錄也沒有 `.env`）。
