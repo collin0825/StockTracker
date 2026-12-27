@@ -236,12 +236,12 @@ def waiting_text(db):return str([x.value for x in db.query(AppSetting).filter(Ap
 def test_an_invoice_by_photo(db,phone,model):  # noqa: F811
     codes=invoice('AB12345678','1151224');shot(phone,model,codes);assert [b['text'] for b in phone.buttons()]==['記一筆','設帳單提醒','匯入帳單明細','取消'];n=max(phone.messages)
     assert '讀取中' in phone.press('記一筆');work(db);assert '這是哪一家店' in phone.messages[n][0] and '340 元｜2026/12/24' in phone.messages[n][0] and not booked(db)
-    phone.send('7-11 轉角店');assert phone.last=='請確認這筆支出：\n7-11 轉角店\n340 元｜12/24（四）\n發票 AB12345678\n・乾電池　105 元\n・口罩　210 元\n・牛奶　25 元' and not booked(db)
+    phone.send('7-11 轉角店');assert phone.last=='請確認這筆支出：\n7-11 轉角店\n340 元｜12/24（四）\n發票 AB12345678\n1. 乾電池　105 元\n2. 口罩　210 元\n3. 牛奶　25 元\n\n有錯可以直接打字，例如：最後一項是雞胸肉' and not booked(db)
     phone.press('確認記帳');tx,=booked(db);assert '已記支出 340 元' in phone.last and (tx.merchant_raw,tx.invoice_key,tx.source,tx.note)==('7-11 轉角店','AB12345678@20261224','telegram','發票 AB12345678：乾電池、口罩、牛奶') and tx.occurred_at.astimezone(TZ).isoformat()=='2026-12-24T12:00:00+08:00'
     assert not model.asked and db.get(InvoiceSeller,('owner','01234567')).name=='7-11 轉角店'   # no model for this
     # The same photo again, and another invoice of the same shop.
     shot(phone,model,codes,'發票');work(db);assert '已經記過了' in phone.last and '這次沒有再記' in phone.last and not phone.buttons()
-    shot(phone,model,invoice('CD12345678','1151225',total=90,items=(('茶','3','30'),)),'幫我記帳');work(db);assert '7-11 轉角店\n90 元｜12/25（五）\n發票 CD12345678\n・茶 ×3　90 元' in phone.last;phone.press('確認記帳');assert len(booked(db))==2
+    shot(phone,model,invoice('CD12345678','1151225',total=90,items=(('茶','3','30'),)),'幫我記帳');work(db);assert '7-11 轉角店\n90 元｜12/25（五）\n發票 CD12345678\n1. 茶 ×3　90 元' in phone.last;phone.press('確認記帳');assert len(booked(db))==2
     assert booked(db)[-1].occurred_at.astimezone(TZ).hour!=12   # today: when the photo came
     phone.press('復原');shot(phone,model,invoice('CD12345678','1151225',total=90,items=()),'記帳');work(db);assert '請確認' in phone.last   # taken back: it can be recorded again
 
@@ -292,3 +292,202 @@ def test_answers_and_captions():
     for text,day in (('昨天',date(2026,12,24)),('12/24',date(2026,12,24)),('12月20日',date(2026,12,20)),('115/11/02',date(2026,11,2)),('2026-01-05',date(2026,1,5)),('12/30',date(2025,12,30)),('2027/1/1',None),('午餐 12/24',None),('明天',None)):assert bot.purchase_day(text,today)==day,text
     for text in ('發票','這是發票','記帳','幫我記帳','這張收據幫我記一筆','把這張照片記帳'):assert words.is_receipt_photo(text),text
     for text in ('發票中獎 200','買收據本 50','記帳 100','午餐','這是帳單提醒'):assert not words.is_receipt_photo(text),text
+
+
+# ---------- Task C: correcting receipt OCR errors ----------
+
+SCREENSHOT_RECEIPT={
+    'is_receipt':True,'store':'好鄰居超市','invoice_number':'','date':'115/12/25','time':'14:20','total':'771',
+    'items':[
+        {'name':'白芝麻粒','amount':'89'},
+        {'name':'白芝麻醬','amount':'99'},
+        {'name':'奇異果','amount':'128'},
+        {'name':'高麗菜','amount':'95'},
+        {'name':'4X90 i_罐履味罐罐莓狗','amount':'360'},
+    ],
+}
+
+
+def test_screenshot_receipt_correction_and_undo(db,phone,model,clock,caplog):  # noqa: F811
+    """Screenshot case: 5 items summing to 771; '最後一筆是雞胸肉' fixes only item 5 name, keeps 360 and 771."""
+    caplog.set_level('DEBUG')
+    model.answers=[SCREENSHOT_RECEIPT]
+    shot(phone,model,[],'記帳');work(db)
+    first_mid=max(phone.messages)
+    assert '4X90 i_罐履味罐罐莓狗　360 元' in phone.last and '有錯可以直接打字，例如：最後一項是雞胸肉' in phone.last
+    asked_before=len(model.asked)
+    # Direct typed correction without model
+    reply=phone.send('最後一筆是雞胸肉')
+    assert len(model.asked)==asked_before   # rules only, no model asked
+    assert reply.startswith('已改第 5 項：4X90 i_罐履味罐罐莓狗 → 雞胸肉')
+    assert '5. 雞胸肉　360 元' in reply and '771 元' in reply and '請注意' not in reply
+    assert not booked(db)   # never auto-books on text edit
+    assert not phone.buttons(first_mid)   # old confirmation buttons removed
+    assert any(b['text']=='復原上一步' for b in phone.buttons())
+    # Undo restores the previous name
+    undone=phone.press('復原上一步')
+    assert '已復原上一步' in undone and '4X90 i_罐履味罐罐莓狗' in undone
+    # Re-apply and confirm booking
+    phone.send('第 5 項是雞胸肉')
+    phone.press('確認記帳')
+    tx,=booked(db)
+    assert (tx.amount,tx.merchant_raw)==(Decimal('771.00'),'好鄰居超市')
+    assert '雞胸肉' in tx.note and '4X90' not in tx.note
+    assert tx.raw_payload['receipt']['items'][4]=={'name':'雞胸肉','quantity':None,'amount':'360.00'}
+    # Correction text never written to logs
+    assert '雞胸肉' not in caplog.text and '罐履味' not in caplog.text
+
+
+def test_all_typed_correction_phrasings_disambiguation_and_multi_edits(db,phone,model,clock):  # noqa: F811
+    model.answers=[SCREENSHOT_RECEIPT]
+    shot(phone,model,[],'記帳');work(db)
+    # Index phrasings: 第二筆改成黑芝麻 / 倒數第二個是花椰菜 / 第 3 項 89 元
+    assert '已改第 2 項：白芝麻醬 → 黑芝麻' in phone.send('第二筆改成黑芝麻')
+    assert '已改第 4 項：高麗菜 → 花椰菜' in phone.send('倒數第二個是花椰菜')
+    r_amt=phone.send('第 3 項 89 元')
+    assert '已改第 3 項「奇異果」金額：128 元 → 89 元' in r_amt
+    # Sum mismatch warning shown, total 771 NEVER auto-changed!
+    assert '771 元' in r_amt and '品項加起來是 732，和總額 771 不同' in r_amt
+    # Name phrasings (exact & partial): 把奇異果改成蘋果 / 蘋果是 230 / 沒有白芝麻粒 / 還有 雞蛋 65
+    assert '已改第 3 項：奇異果 → 蘋果' in phone.send('把奇異果改成蘋果')
+    assert '已改第 3 項「蘋果」金額：89 元 → 230 元' in phone.send('蘋果是 230')
+    assert '已刪除第 1 項：白芝麻粒' in phone.send('沒有白芝麻粒')
+    assert '已新增第 5 項：雞蛋 65 元' in phone.send('還有 雞蛋 65')
+    # Multiple edits in one message (comma & newline): total, date, store + item
+    multi=phone.send('總額 780，日期是昨天，店名是全聯\n刪掉第 2 項，第 4 項是雞胸肉')
+    assert all(k in multi for k in ('已改總額：771 元 → 780 元','已改日期：2026/12/25 → 2026/12/24','已改店名：好鄰居超市 → 全聯','已刪除第 2 項：蘋果','已改第 4 項：4X90 i_罐履味罐罐莓狗 → 雞胸肉'))
+    assert '全聯\n780 元｜12/24（四）' in multi
+    # Ambiguous partial match -> buttons -> pick item
+    model.answers=[SCREENSHOT_RECEIPT]
+    shot(phone,model,[],'記帳');work(db)
+    ask_pick=phone.send('白芝麻改成黑芝麻')
+    assert '有好幾項符合「白芝麻」' in ask_pick
+    assert [b['text'] for b in phone.buttons()][:2]==['1. 白芝麻粒','2. 白芝麻醬']
+    picked=phone.press('2. 白芝麻醬')
+    assert '已改第 2 項：白芝麻醬 → 黑芝麻' in picked and '1. 白芝麻粒' in picked
+
+
+def test_never_misclassifies_expenses_reminders_stocks_commands_or_multi_receipts(db,phone,model,clock):  # noqa: F811
+    from app.models import Bar,Instrument
+    db.merge(Instrument(id='TWSE:2330',code='2330',name='台積電',market='TWSE'));db.flush()
+    db.add(Bar(instrument_id='TWSE:2330',date=date(2026,12,24),open=1,high=1,low=1,close=1050,volume=1,source='t',digest='c1'))
+    db.commit()
+    model.answers=[SCREENSHOT_RECEIPT,{**SCREENSHOT_RECEIPT,'store':'第二家店'}]
+    shot(phone,model,[],'記帳');work(db)
+    first_confirm=max(phone.messages)
+    # Plain new expenses are recorded normally (NOT hijacked)
+    assert '已記支出 120 元' in phone.send('午餐 120')
+    assert '已記支出 360 元' in phone.send('雞胸肉 360')
+    assert '已記支出 500 元' in phone.send('加油 500')
+    assert len(booked(db))==3
+    # Reminders, stock queries, commands all work normally
+    assert '已設定提醒' in phone.send('提醒我 1/5 繳國泰卡費 12846')
+    assert '2330 台積電' in phone.send('台積電')
+    assert '2330 台積電' in phone.send('/stock 2330')
+    assert '今天' in phone.send('/today')
+    assert '直接傳一行就能記帳' in phone.send('/help') and '最後一項是雞胸肉' in phone.last
+    # Second pending receipt opens
+    shot(phone,model,[],'記帳');work(db)
+    # Without reply: edits newest within 30 min and names its store
+    newest_edit=phone.send('最後一筆是雞胸肉')
+    assert '第二家店' in newest_edit and '雞胸肉' in newest_edit
+    # With reply to older receipt: edits the older receipt ('好鄰居超市')!
+    older_edit=phone.send('奇異果 200',reply_to_message={'message_id':first_confirm})
+    assert '好鄰居超市' in older_edit and '已改第 3 項「奇異果」金額：128 元 → 200 元' in older_edit
+    # Expired receipt (>30 min without reply) is NOT edited by plain text
+    clock.to(2026,12,25,11,15)
+    assert '看不懂' in phone.send('最後一筆是豬肉')
+    # Still editable by explicit reply before 48h, and expired after 48h
+    assert '豬肉' in phone.send('最後一筆是豬肉',reply_to_message={'message_id':first_confirm})
+    clock.to(2026,12,28,12,0)
+    assert '看不懂' in phone.send('最後一筆是牛肉',reply_to_message={'message_id':first_confirm})
+
+
+def test_buttons_pagination_local_fallback_and_post_booking_edits(db,phone,model,clock,caplog):  # noqa: F811
+    caplog.set_level('DEBUG')
+    ten_items=[{'name':f'商品{i}','amount':'10'} for i in range(1,11)]
+    model.answers=[{**SCREENSHOT_RECEIPT,'total':'100','items':ten_items}]
+    shot(phone,model,[],'記帳');work(db)
+    # Pagination: >8 items -> page 1 shows 1-8, 下一頁 shows 9-10 -> edit item 10
+    p1=phone.press('改品項')
+    assert '第 1/2 頁' in p1 and any(b['text']=='下一頁' for b in phone.buttons())
+    p2=phone.press('下一頁')
+    assert '第 2/2 頁' in p2 and '10. 商品10' in p2
+    assert '要改哪一項' in phone.press('10. 商品10')
+    assert '新名稱是什麼' in phone.press('改名稱')
+    renamed=phone.send('雞蛋豆腐')
+    assert '已改第 10 項：商品10 → 雞蛋豆腐' in renamed and '請確認這筆支出' in renamed
+    # Local LLM fallback for natural phrasing not covered by rules
+    model.answers=[{'understood':True,'edits':[{'action':'rename','index':1,'name':'有機豆漿','amount':'','date':''}]}]
+    n_before=len(model.asked)
+    assert '處理中' in phone.send('第一個那個其實是有機豆漿才對')
+    work(db)
+    assert len(model.asked)==n_before+1 and model.asked[-1][0].startswith('http://gemma.lan')
+    assert '已改第 1 項：商品1 → 有機豆漿' in phone.last
+    # Never leaks user correction text into Job or logs
+    assert not any('有機豆漿' in str(j.payload)+str(j.result) for j in db.query(Job))
+    assert '有機豆漿' not in caplog.text
+    # No local model (cloud only) -> never calls cloud, returns syntax guide + 改品項 button
+    model.provider.kind='openai';model.provider.is_free=False;db.commit()
+    n_cloud=len(model.asked)
+    guide=phone.send('第二個好像寫錯成別的東西了')
+    assert len(model.asked)==n_cloud and '看不懂要怎麼改' in guide and any(b['text']=='改品項' for b in phone.buttons())
+    # Confirm booking -> post-booking correction by reply AND by 改品項 button
+    phone.press('返回')
+    phone.press('確認記帳')
+    booked_mid=max(phone.messages)
+    tx,=booked(db);v0=tx.version
+    assert any(b['text']=='改品項' for b in phone.buttons(booked_mid))
+    # Reply to booked message with item correction -> updates raw_payload, syncs note, increments version
+    post_edit=phone.send('第 2 項是黑糖饅頭',reply_to_message={'message_id':booked_mid})
+    assert '已改第 2 項：商品2 → 黑糖饅頭' in post_edit and '黑糖饅頭' in post_edit
+    assert not phone.buttons(booked_mid)
+    tx,=booked(db)
+    assert tx.version==v0+1 and tx.raw_payload['receipt']['items'][1]['name']=='黑糖饅頭' and '黑糖饅頭' in tx.note
+    # Trying to edit total after booking is refused cleanly
+    new_booked_mid=max(phone.messages)
+    assert '這筆已經記帳了' in phone.send('總額 999',reply_to_message={'message_id':new_booked_mid})
+    # Post-booking undo via button
+    assert '已復原上一步' in phone.press('復原上一步',new_booked_mid)
+    tx,=booked(db)
+    assert tx.raw_payload['receipt']['items'][1]['name']=='商品2' and '商品2' in tx.note
+
+
+def test_bill_reminder_draft_shares_field_correction_rules(db,phone,model,clock):  # noqa: F811
+    model.answers=[{'is_bill':True,'credit_card':True,'issuer':'國泰世華銀行','last4':'1234','pay_before_date':'116/01/05','total_amount':'12,846','minimum_amount':''}]
+    shot(phone,model,[],'帳單提醒');work(db)
+    old_mid=max(phone.messages)
+    assert '請確認這個提醒' in phone.last and '12,846 元' in phone.last
+    updated=phone.send('金額 12800，名稱是玉山卡費')
+    assert '已改金額：12,846 元 → 12,800 元' in updated and '已改名稱：國泰卡費 → 玉山卡費' in updated
+    assert '玉山卡費 12,800 元' in updated and not phone.buttons(old_mid)
+    assert '已設定提醒' in phone.press('確認')
+
+
+@pytest.mark.real_auth
+def test_website_receipt_items_and_post_booking_permissions(db,family):  # noqa: F811
+    olga,cody,vera=(family[x] for x in ('olga','cody','vera'))
+    day=(now().astimezone(TZ)-timedelta(days=1)).date().isoformat()
+    # Create receipt tx with receipt_items
+    tx=olga.do('POST',L+'transactions',{
+        'amount':'771','merchant':'好鄰居超市','occurred_at':day+'T12:00:00+08:00',
+        'note':'收據：白芝麻粒、4X90 i_罐履味罐罐莓狗',
+        'receipt_items':[{'name':'白芝麻粒','amount':'411'},{'name':'4X90 i_罐履味罐罐莓狗','amount':'360'}],
+    })
+    assert len(tx['receipt_items'])==2 and tx['receipt_items'][1]['name']=='4X90 i_罐履味罐罐莓狗'
+    # Patch receipt_items syncs note automatically and bumps version
+    patched=olga.do('PATCH',L+'transactions/'+tx['id'],{
+        'version':tx['version'],
+        'receipt_items':[{'name':'白芝麻粒','amount':'411'},{'name':'雞胸肉','amount':'360'}],
+    })
+    assert patched['receipt_items'][1]['name']=='雞胸肉' and patched['note']=='收據：白芝麻粒、雞胸肉' and patched['version']==tx['version']+1
+    # Stale version -> 409 conflict
+    olga.do('PATCH',L+'transactions/'+tx['id'],{'version':tx['version'],'receipt_items':[{'name':'x','amount':'1'}]},expect=409)
+    # Unauthorized member (recorder cannot edit owner's tx, viewer cannot edit) -> 403
+    cody.do('PATCH',L+'transactions/'+tx['id'],{'version':patched['version'],'receipt_items':[{'name':'x','amount':'1'}]},expect=403)
+    vera.do('PATCH',L+'transactions/'+tx['id'],{'version':patched['version'],'note':'nope'},expect=403)
+    # Old non-receipt transaction: no receipt_items, note editable, receipt_items rejected
+    plain=olga.do('POST',L+'transactions',{'amount':'100','merchant':'便當','occurred_at':day+'T12:00:00+08:00','note':'舊備註'})
+    assert 'receipt_items' not in plain
+    assert olga.do('PATCH',L+'transactions/'+plain['id'],{'version':plain['version'],'note':'新備註'})['note']=='新備註'
+    olga.do('PATCH',L+'transactions/'+plain['id'],{'version':plain['version']+1,'receipt_items':[{'name':'a','amount':'100'}]},expect=422)

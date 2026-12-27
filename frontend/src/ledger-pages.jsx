@@ -4,6 +4,7 @@ import {api,post,patch,waitJob,fmt,dateTime} from './api'
 import {ask,Heading,TabBar,Button,Field,Check,Badge,Empty,ErrorBox,Loading,Notice,Panel,Stat,Modal,DataTable,Rights,Space,useLoad} from './components'
 import {Amount,BudgetBars,HiddenPart,SIGN,Unconverted,budgetTotal,inCurrency,kindLabel,money} from './money'
 import {Balances,ShareDialog,SplitEditor,SplitNote} from './split-panel'
+import {ReceiptItemsEditor,cleanReceiptItems,receiptSummary} from './receipt'
 import {usable} from './offline'
 import {useTab} from './site'
 import {FilePicker,OtherBill,Reading,STATUS,StatementReview,Unlock,isCsv,signed,useStatement} from './statement'
@@ -57,11 +58,23 @@ export function Ledger(props){
 
 /** What may still be changed about something recorded. The amount and the shop may not: statements are compared with them. */
 function EditTransaction({tx,place,categories,accounts,act,onClose}){
- const [form,setForm]=useState({direction:tx.direction,category_id:tx.category_id||'',account_id:tx.account_id||'',note:tx.note||'',all:true}),[error,setError]=useState(''),[busy,setBusy]=useState(false),set=x=>{setError('');setForm(f=>({...f,...x}))},moved=form.category_id!==(tx.category_id||'')
+ const hasReceipt=Array.isArray(tx.receipt_items)
+ const initItems=hasReceipt?tx.receipt_items.map(x=>({...x,amount:x.amount==null?'':String(Number(x.amount))})):null
+ const [form,setForm]=useState({direction:tx.direction,category_id:tx.category_id||'',account_id:tx.account_id||'',note:tx.note||'',all:true,items:initItems}),[error,setError]=useState(''),[busy,setBusy]=useState(false),set=x=>{setError('');setForm(f=>({...f,...x}))},moved=form.category_id!==(tx.category_id||'')
+ const [autoNote,setAutoNote]=useState(()=>hasReceipt?receiptSummary(initItems,tx.receipt_number||'',tx.receipt_more||0):'')
+ function onItems(nextItems){
+  const nextAuto=receiptSummary(nextItems,tx.receipt_number||'',tx.receipt_more||0)
+  setForm(f=>({...f,items:nextItems,note:!f.note||f.note===autoNote?nextAuto:f.note}))
+  setAutoNote(nextAuto);setError('')
+ }
  async function save(e){
   e.preventDefault();const body={version:tx.version}
   if(form.direction!==tx.direction)body.direction=form.direction
   if(form.account_id!==(tx.account_id||''))body.account_id=form.account_id||null
+  if(hasReceipt){
+   const cleaned=cleanReceiptItems(form.items),orig=cleanReceiptItems(initItems)
+   if(JSON.stringify(cleaned)!==JSON.stringify(orig))body.receipt_items=cleaned
+  }
   if(form.note!==(tx.note||''))body.note=form.note
   if(moved&&form.category_id){body.category_id=form.category_id;body.apply_to_same_merchant=form.all}
   if(Object.keys(body).length===1){onClose();return}
@@ -73,6 +86,7 @@ function EditTransaction({tx,place,categories,accounts,act,onClose}){
   <Field label="分類"><CategorySelect categories={categories} kind={form.direction} value={form.category_id} onChange={v=>set({category_id:v})}/></Field>
   {moved&&!!form.category_id&&<Check checked={form.all} onChange={e=>set({all:e.target.checked})}>同一個商家的其他交易也改成這個分類</Check>}
   <Field label="帳戶"><select value={form.account_id} onChange={e=>set({account_id:e.target.value})}><option value="">未指定</option>{accounts.filter(a=>usable(a)||a.id===tx.account_id).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+  {hasReceipt&&<div className="entry-receipt"><ReceiptItemsEditor items={form.items} currency={tx.currency} total={tx.amount} more={tx.receipt_more||0} onChange={onItems}/></div>}
   <Field label="備註"><input value={form.note} maxLength={500} onChange={e=>set({note:e.target.value})}/></Field>
   <small className="muted">金額或商家記錯了，請刪除這一筆再重新記。</small>
   <div className="modal-actions"><Button type="submit" className="yuzu" busy={busy}>保存</Button></div></form></Modal>

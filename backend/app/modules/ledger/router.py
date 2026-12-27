@@ -388,6 +388,12 @@ class InvoiceInput(Strict):
     seller:str=Field('',pattern=r'^([0-9]{8})?$')
 
 
+class ReceiptItemInput(Strict):
+    name:str=Field(min_length=1,max_length=100)
+    quantity:str|None=Field(None,max_length=20)
+    amount:Decimal|None=Field(None,ge=-100000000,le=100000000)
+
+
 class ManualInput(Strict):
     amount:Decimal=Field(gt=0,le=100000000)
     merchant:str=Field(min_length=1,max_length=500)
@@ -401,6 +407,8 @@ class ManualInput(Strict):
     currency:str|None=None  # default: the account's currency
     split:SplitInput|None=None
     invoice:InvoiceInput|None=None
+    receipt_items:list[ReceiptItemInput]|None=Field(None,max_length=60)
+    receipt_more:int=Field(0,ge=0,le=999)
     # Made on the device that recorded it: sending the same one again returns the first instead of recording twice.
     client_ref:str|None=Field(None,pattern=r'^[0-9a-f-]{36}$')
     recorded_by:str|None=Field(None,max_length=36)   # refused when somebody else is signed in on that device by now
@@ -414,9 +422,21 @@ class TxPatch(Strict):
     category_id:str|None=None
     account_id:str|None=None
     note:str|None=Field(None,max_length=500)
+    receipt_items:list[ReceiptItemInput]|None=Field(None,max_length=60)
     direction:Literal['expense','income','transfer']|None=None
     apply_to_same_merchant:bool=True
     version:int|None=None
+
+
+def _normalize_receipt_items(items):
+    from ..scan import receipt
+    out=[]
+    for x in items:
+        nm=' '.join(x.name.split()).strip()[:100]
+        if not nm:continue
+        qty=(x.quantity or '').strip()[:20] or None
+        out.append({'name':nm,'quantity':qty,'amount':receipt.plain(x.amount) if x.amount is not None else None})
+    return out
 
 
 @router.get('/transactions')
@@ -450,11 +470,14 @@ def transaction_create(data:ManualInput,space=Depends(current_space),db=Depends(
     if sent:return {**tx_view(db,sent,category_map(db,space.space_id)),'duplicate':True}   # before any check that may fail by now, e.g. an archived account
     check_refs(db,space,(data.account_id,data.counter_account_id),data.category_id)
     from ..scan import receipt
-    payload={**data.model_dump(exclude={'split','client_ref','recorded_by','counter_amount','invoice'}),'amount':str(data.amount),'invoice_key':receipt.key(data.invoice.number,data.invoice.date) if data.invoice else None,'client_id':'web:'+data.client_ref if data.client_ref else None}
+    payload={**data.model_dump(exclude={'split','client_ref','recorded_by','counter_amount','invoice','receipt_items','receipt_more'}),'amount':str(data.amount),'invoice_key':receipt.key(data.invoice.number,data.invoice.date) if data.invoice else None,'client_id':'web:'+data.client_ref if data.client_ref else None}
     # With a reference two equal purchases in a row are two purchases; without one the second counts as a repeat.
     tx,duplicate=ingest(db,payload,source='manual',space_id=space.space_id,user_id=space.user_id,repeat=bool(data.client_ref))
     if duplicate and payload['invoice_key'] and tx.invoice_key==payload['invoice_key'] and not (payload['client_id'] and tx.client_ref==payload['client_id']):
         raise HTTPException(409,{'code':'recorded','message':'這張發票已經記過了'+(f'：{tx.occurred_at.astimezone(TZ):%m/%d} {described(tx)}' if visible_tx(access.view(db,space),tx) else '')})
+    if not duplicate and (data.receipt_items is not None or data.invoice is not None):
+        items=_normalize_receipt_items(data.receipt_items or [])
+        tx.raw_payload={**(tx.raw_payload or {}),'receipt':{'items':items,'more':data.receipt_more,'number':data.invoice.number if data.invoice else '','currency':tx.currency,'from':'invoice' if data.invoice else 'photo'}}
     if data.invoice and data.invoice.seller and not duplicate:
         category=db.get(Category,data.category_id) if data.category_id else None
         if not category or category.name!=data.merchant:rls.allow(db,space.user_id);receipt.remember(db,space.user_id,data.invoice.seller,data.merchant)
@@ -486,6 +509,15 @@ def transaction_patch(tid:str,data:TxPatch,space=Depends(current_space),db=Depen
         check_refs(db,space,(data.account_id,))
         if tx.account_id!=data.account_id:changes.append('改帳戶')
         tx.account_id=data.account_id
+    if data.receipt_items is not None:
+        raw=dict(tx.raw_payload or {})
+        if not isinstance(raw.get('receipt'),dict):raise ValueError('這筆交易沒有收據品項，請直接修改備註')
+        from ..scan import receipt
+        items=_normalize_receipt_items(data.receipt_items)
+        rec={**raw['receipt'],'items':items}
+        tx.raw_payload={**raw,'receipt':rec}
+        if data.note is None:tx.note=receipt.summary(rec)[:500]
+        changes.append('改品項')
     if data.note is not None and data.note!=tx.note:tx.note=data.note;changes.append('改備註')
     if data.direction and data.direction!=tx.direction and (db.scalar(select(TransactionLink.origin_tx_id).where(or_(TransactionLink.origin_tx_id==tid,TransactionLink.tx_id==tid))) or
         (data.direction=='transfer' and db.scalar(select(TransactionShare.user_id).where(TransactionShare.transaction_id==tid).limit(1)))):raise ValueError('這筆已經分帳或分享，請先取消再改類型')

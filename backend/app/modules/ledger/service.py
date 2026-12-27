@@ -93,7 +93,12 @@ def embed_soon(db):
 
 def tx_view(db,tx,categories=None):
     data=json_value(public(tx))
-    data['billed']='estimated_twd' in (data.pop('raw_payload',None) or {})   # amount_twd is what the statement charged, not an estimate
+    raw=data.pop('raw_payload',None) or {}
+    data['billed']='estimated_twd' in raw   # amount_twd is what the statement charged, not an estimate
+    if isinstance(raw.get('receipt'),dict):
+        data['receipt_items']=raw['receipt'].get('items') or []
+        data['receipt_more']=raw['receipt'].get('more') or 0
+        data['receipt_number']=raw['receipt'].get('number') or ''
     if categories is not None:
         cat=categories.get(tx.category_id);data['category_name']=cat['name'] if cat else None
         suggestion=(tx.classify_detail or {}).get('suggested_category_id')

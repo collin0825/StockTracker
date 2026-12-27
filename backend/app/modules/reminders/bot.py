@@ -6,10 +6,11 @@ questions and the same buttons for changing it.
 """
 from datetime import datetime,timedelta
 from decimal import Decimal
+from ...core import rls
 from ...core.catchup import TZ,at
 from ...db import now,transaction
 from ...models import AppSetting
-from ...telegram_chat import Refused,button,full,kept,keep,last_photo,rows,short
+from ...telegram_chat import Refused,button,clear_buttons,full,kept,keep,last_photo,rows,short
 from ...workflows import enqueue
 from ..ledger import quick_entry
 from ..ledger.models import LedgerAccount
@@ -189,7 +190,7 @@ class Flow:
             row=db.get(AppSetting,_key(self.chat.user_id),with_for_update=True);asked=row.value if row else {}
             if not asked or self.stamp-datetime.fromisoformat(asked['at'])>timedelta(minutes=ANSWER_MINUTES) or '\n' in text:return False
             self.chat.person(db,'ledger:write')
-            if asked.get('receipt'):
+            if asked.get('receipt') or asked.get('tx'):
                 from ..scan.bot import Receipts
                 return Receipts(self.chat).answer(db,row,text)
             r=own(db,self.chat.user_id,asked['id'])
@@ -198,6 +199,51 @@ class Flow:
             if fits=='which':self.chat.say(*question(db,r,'time',self.stamp));return True
             if not fits:return False
             db.delete(row);db.flush();self.chat.say(*self.after(db,r,asked['field']));return True
+
+    def typed(self,text):
+        """Direct typed field correction (amount, date, name) on a bill reminder draft awaiting confirmation."""
+        if words.is_reminder(text):return False
+        from ..scan import edit as scan_edit
+        reply_mid=(self.chat.message.get('reply_to_message') or {}).get('message_id')
+        with transaction() as db:
+            rls.allow(db,self.chat.user_id)
+            drafts=list(db.query(Reminder).filter_by(user_id=self.chat.user_id,status='draft').order_by(Reminder.updated_at.desc()).limit(10))
+            drafts=[d for d in drafts if (d.detail or {}).get('confirm') and not (d.detail or {}).get('reading')]
+            if not drafts:return False
+            target=None
+            if reply_mid:
+                target=next((d for d in drafts if (d.detail or {}).get('message')==reply_mid or reply_mid in ((d.detail or {}).get('messages') or [])),None)
+            else:
+                cutoff=self.stamp-timedelta(minutes=ANSWER_MINUTES)
+                target=next((d for d in drafts if d.updated_at and d.updated_at>=cutoff),None)
+            if not target:return False
+            ops=scan_edit.parse_reminder_edit(text,self.local,target.repeat)
+            if not ops:return False
+            self.chat.person(db,'ledger:write')
+            changes=[]
+            for op in ops:
+                if op.kind=='set_total':
+                    old=money(float(target.amount),target.currency) if target.amount is not None else '未填'
+                    target.amount,target.currency=Decimal(op.amount),op.currency
+                    changes.append(f'已改金額：{old} → {money(float(target.amount),target.currency)}')
+                elif op.kind=='set_date':
+                    old=target.due_on.isoformat().replace('-','/') if target.due_on else '未填'
+                    service.set_due(target,op.day);moved(db,target)
+                    changes.append(f'已改日期：{old} → {op.day.isoformat().replace("-","/")}')
+                elif op.kind=='set_name':
+                    old=target.name or '未填'
+                    target.name=op.name[:100]
+                    changes.append(f'已改名稱：{old} → {target.name}')
+            old_mid=(target.detail or {}).get('message')
+            body,kb=present(db,target,self.stamp)
+            clear_buttons(self.chat.token,self.chat.chat_id,old_mid)
+            new_mid=self.chat.say('\n'.join(changes)+'\n\n'+body,kb)
+            mids=list((target.detail or {}).get('messages') or [])
+            if old_mid and old_mid not in mids:mids.append(old_mid)
+            if new_mid not in mids:mids.append(new_mid)
+            target.detail={**(target.detail or {}),'message':new_mid,'messages':mids[-5:]}
+            db.flush()
+            return True
 
     def fill(self,db,r,name,text):
         if name=='date':
