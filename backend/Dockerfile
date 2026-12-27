@@ -16,6 +16,8 @@ COPY --chown=10001:10001 backend/ ./
 RUN mkdir release
 COPY --chmod=0644 compose.yaml ./release/compose.yaml
 RUN useradd --create-home --uid 10001 research
+# Limit glibc per-thread malloc arenas so sync FastAPI threads (scrypt/matplotlib/Pillow) return freed memory cleanly.
+ENV MALLOC_ARENA_MAX=2
 USER research
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

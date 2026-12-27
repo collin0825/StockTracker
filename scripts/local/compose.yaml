@@ -11,7 +11,7 @@ services:
   api:
     env_file: !override ["${SETTINGS}", "${SAFE}"]
     ports: !override []
-    mem_limit: 350m
+    mem_limit: 400m
   worker-data:
     env_file: !override ["${SETTINGS}", "${SAFE}"]
     mem_limit: 250m

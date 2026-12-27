@@ -14,7 +14,7 @@ from .connectors import HISTORY,api_key,config_adapter
 from .core.catchup import TZ
 from .db import now
 from .flow_steps import AI_OFF,BY_ID,OF_ROLE,thinking
-from .llm import MENTIONS,RULES,claim_tags
+from .llm import RULES,claim_tags,strip_markers
 from .modules.compose import layout as L
 from .models import Agent,AppSetting,Job,Provider,Report,Schedule,Source,StepResult,WorkflowEvent
 from .runtime import llm_flags
@@ -90,7 +90,7 @@ def attempt_view(x,mine):
         **({'claim_ranks':ranks,'claim_numbers':has_num} if x.get('check')=='invalid_claims' else {}),
         **({'trimmed':x['trimmed']} if x.get('trimmed') else {}),
         **({'removed_words':x['removed_words']} if mine and x.get('removed_words') else {}),
-        **({'said':MENTIONS.sub('',readable(x['said'])),'words':x.get('words',[])} if mine and x.get('said') else {})}
+        **({'said':strip_markers(readable(x['said'])),'words':x.get('words',[])} if mine and x.get('said') else {})}
 
 
 def step_view(step,run,jobs,stamp,names,kept=None,user_id=None):
