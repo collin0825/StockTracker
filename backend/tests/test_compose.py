@@ -376,6 +376,39 @@ def test_strip_markers_cleans_leaked_ids_and_preserves_normal_text():
     valid={f'e{i}' for i in range(1,9)}
     assert llm.strip_markers('電動車（E5）銷量（e2），另有型號（e9）［e8］。',valid_ids=valid)=='電動車（E5）銷量，另有型號（e9）。'
     assert llm.strip_markers('電動車（E5）銷量 evidence_ids: [e9]',valid_ids=valid)=='電動車（E5）銷量'
+    # Trailing bare IDs (only when valid_ids is provided and every ID is in valid_ids).
+    valid14={f'e{i}' for i in range(1,15)}
+    bare_cases=[
+        # The 6 real model outputs observed on gemma4:26b-a4b
+        ('外資近期在上市市場呈現大幅買超，抵銷部分投信賣壓，顯示資金流向仍具一定支撐力道。e2','外資近期在上市市場呈現大幅買超，抵銷部分投信賣壓，顯示資金流向仍具一定支撐力道。'),
+        ('資安防禦需求因AI自動化攻擊技術的普及而提升，政府與企業正投入更多資源於AI對抗AI的防禦體系。e10, e12','資安防禦需求因AI自動化攻擊技術的普及而提升，政府與企業正投入更多資源於AI對抗AI的防禦體系。'),
+        ('半導體產業面臨晶片出口管制風險，且記憶體大廠間針對新一代高頻寬記憶體技術的競爭持續升溫。e8, e14','半導體產業面臨晶片出口管制風險，且記憶體大廠間針對新一代高頻寬記憶體技術的競爭持續升溫。'),
+        ('電子零組件與電腦週邊業的漲幅縮減並轉為跌勢時，代表輪動趨勢結束 e1 e2','電子零組件與電腦週邊業的漲幅縮減並轉為跌勢時，代表輪動趨勢結束'),
+        ('美股費半指數止跌回升且晶片管制消息轉趨正面時，代表此壓力解除 e4','美股費半指數止跌回升且晶片管制消息轉趨正面時，代表此壓力解除'),
+        ('資訊服務業指數呈現強勢上漲且資安事件不再頻傳時，代表風險評估結束 e3 e5','資訊服務業指數呈現強勢上漲且資安事件不再頻傳時，代表風險評估結束'),
+        # Trailing punctuation preserved & other separators
+        ('代表輪動趨勢結束 e1 e2。','代表輪動趨勢結束。'),
+        ('代表輪動趨勢結束，e1、e2。','代表輪動趨勢結束。'),
+        ('代表輪動趨勢結束。e2。','代表輪動趨勢結束。'),
+        # Only bare IDs -> empty string
+        ('e2',''),
+        ('e1 e2。',''),
+    ]
+    for raw,expected in bare_cases:assert llm.strip_markers(raw,valid_ids=valid14)==expected,(raw,llm.strip_markers(raw,valid_ids=valid14))
+    # Bare IDs must NOT be stripped when valid_ids is omitted, out-of-range, uppercase, mid-sentence, attached, or URL.
+    assert llm.strip_markers('代表輪動趨勢結束 e1 e2')=='代表輪動趨勢結束 e1 e2'
+    bare_untouched=[
+        '代表輪動趨勢結束 e99',
+        '代表輪動趨勢結束 e1 e99',
+        '代表輪動趨勢結束 e99 e1',
+        '代表輪動趨勢結束 E10',
+        'e10 汽油漲勢未歇',
+        '新一代 HBM4e2',
+        '新款型號e2',
+        '請見 https://example.com/news/e2',
+        'https://example.com/e2',
+    ]
+    for text in bare_untouched:assert llm.strip_markers(text,valid_ids=valid14)==text,(text,llm.strip_markers(text,valid_ids=valid14))
 
 
 def test_strip_markers_linear_time_on_adversarial_inputs():
@@ -387,6 +420,11 @@ def test_strip_markers_linear_time_on_adversarial_inputs():
         'x evidence_ids: '+' '*20000+'中',
         'x ['+' '*20000+'中',
         '\n'+' '*20000+'中',
+        'x'+' e1'*20000,
+        'x '+'e1, '*20000,
+        'x '+'e1, '*19999+'e1',
+        'x'+' '*20000,
+        'x'+' e1'*20000+'。',
     ]
     for text in adversarial:
         t0=time.monotonic()
@@ -428,12 +466,13 @@ def test_analyze_strips_markers_before_validation_and_rejects_emptied_fields(db,
     with pytest.raises(llm_routing.RouteFailed) as exc:
         llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),until=now()+timedelta(seconds=120),said=True)
     assert len(home.asked)==2 and all(a['error']=='invalid_output' for a in exc.value.attempts) and '清理內部標記後為空' in exc.value.why
-    # Role finding that becomes empty after stripping is rejected too.
-    home.asked.clear()
-    home.says={'市場研究助理':{'stance':'中立','summary':'摘要正常','findings':[{'text':'[e1]','evidence_ids':['e1']}],'counterpoints':[],'missing':[],'extra':{'一句話':'正常'}}}
-    with pytest.raises(llm_routing.RouteFailed) as exc:
-        llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),output_model=RoleModel,until=now()+timedelta(seconds=120),said=True)
-    assert len(home.asked)==2 and all(a['error']=='invalid_output' for a in exc.value.attempts)
+    # Role finding that becomes empty after stripping is rejected too (both bracketed and bare trailing ID).
+    for bad in ('[e1]','e1'):
+        home.asked.clear()
+        home.says={'市場研究助理':{'stance':'中立','summary':'摘要正常','findings':[{'text':bad,'evidence_ids':['e1']}],'counterpoints':[],'missing':[],'extra':{'一句話':'正常'}}}
+        with pytest.raises(llm_routing.RouteFailed) as exc:
+            llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),output_model=RoleModel,until=now()+timedelta(seconds=120),said=True)
+        assert len(home.asked)==2 and all(a['error']=='invalid_output' for a in exc.value.attempts)
 
 
 def test_telegram_and_web_report_strip_leaked_evidence_ids_end_to_end(db,people,home):
