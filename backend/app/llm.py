@@ -23,14 +23,76 @@ from .core import quota
 from .modules.prompts.catalogue import BY_ID,compose
 
 TRIAL_CALLS=30   # in 24 hours, for trying out prompts; the calls of the reports are not touched
-CLAIMS=re.compile(r'\d[\d,.]*\s*(?:%|％|元|點|億|萬|年|月|日)|最高|最低|最強|最弱|排名第一|第一名')
+NUMBER_CLAIMS=re.compile(r'\d[\d,.]*\s*(?:%|％|元|點|億|萬|年|月|日)')
+RANK_CLAIMS=re.compile(
+    r'最高(?!(?:戒備|警戒|法院|檢察署|行政法院|人民(?:法院|檢察院)|領導人|指導原則|當局|主管機關|決策|統帥|指揮|層級|規格|標準|等級|權力|機密|榮譽))'
+    r'|最低(?!(?:工資|薪資|限度|門檻|標準|要求|保障|生活|氣溫|溫))'
+    r'|最強(?!(?:烈|寒流|冷氣團))'
+    r'|最弱|排名第一|第一名'
+)
+CLAIMS=re.compile(f'{NUMBER_CLAIMS.pattern}|{RANK_CLAIMS.pattern}')
+SENTENCE_SPLIT=re.compile(r'(?<=[。！？!?；;\n])')
+
+
+def find_claims(text):
+    """Blocked numeric or ranking claims in `text`, in order of first appearance. One shared rule for all flows and roles."""
+    return list(dict.fromkeys(CLAIMS.findall(text or '')))
+
+
+def claim_tags(words):
+    """Safe summary of blocked claims for notices: fixed ranking words and whether a number appeared; never quotes numbers or stocks."""
+    ranks=list(dict.fromkeys(w for w in (words or ()) if RANK_CLAIMS.fullmatch(w)))
+    has_num=any(NUMBER_CLAIMS.fullmatch(w) for w in (words or ()))
+    return ranks,has_num
+
+
+def _clean_summary(text):
+    """Drop only the sentences in `summary` that contain blocked claims. Returns (cleaned, dropped_count)."""
+    parts=[s for s in SENTENCE_SPLIT.split(text or '') if s.strip()]
+    kept=[s for s in parts if not find_claims(s)]
+    return ''.join(kept).strip(),len(parts)-len(kept)
+
+
+def trim_claims(result,output_model):
+    """On a second attempt that failed only `invalid_claims`, drop the offending sentences/items when enough remains.
+    Returns (validated_model, trimmed_notes) or None if not enough remains or required fields (replies/extra) are tainted."""
+    data=result.model_dump(by_alias=True);trimmed=[]
+    if getattr(result,'replies',None) is not None:
+        if any(find_claims(r.get('reason','')) for r in (data.get('replies') or {}).values()):return None
+    if getattr(result,'extra',None) is not None:
+        if any(isinstance(v,str) and find_claims(v) for v in (data.get('extra') or {}).values()):return None
+    summary,dropped_s=_clean_summary(data.get('summary',''))
+    if not summary:return None
+    if dropped_s:trimmed.append(f'總結 {dropped_s} 句');data['summary']=summary
+    if 'observations' in data:
+        obs=data.get('observations') or []
+        kept=[o for o in obs if not find_claims(' '.join([o.get('topic',''),o.get('summary',''),o.get('invalidation',''),*(o.get('counterpoints') or [])]))]
+        if not kept:return None
+        if len(kept)<len(obs):trimmed.append(f'{len(obs)-len(kept)} 個重點');data['observations']=kept
+        miss=data.get('missing_data') or [];kept_m=[m for m in miss if not find_claims(m)]
+        if len(kept_m)<len(miss):trimmed.append(f'待補資料 {len(miss)-len(kept_m)} 項');data['missing_data']=kept_m
+    elif 'findings' in data:
+        items=data.get('findings') or []
+        kept=[f for f in items if not find_claims(f.get('text',''))]
+        if not kept:return None
+        if len(kept)<len(items):trimmed.append(f'{len(items)-len(kept)} 個重點');data['findings']=kept
+        cps=data.get('counterpoints') or [];kept_c=[c for c in cps if not find_claims(c)]
+        if len(kept_c)<len(cps):trimmed.append(f'反方理由 {len(cps)-len(kept_c)} 項');data['counterpoints']=kept_c
+        miss=data.get('missing') or [];kept_m=[m for m in miss if not find_claims(m)]
+        if len(kept_m)<len(miss):trimmed.append(f'缺少事項 {len(miss)-len(kept_m)} 項');data['missing']=kept_m
+    else:return None
+    if not trimmed:return None
+    try:cleaned=output_model.model_validate(data)
+    except ValidationError:return None
+    if find_claims(' '.join(cleaned.words())):return None
+    return cleaned,trimmed
 
 
 class ModelFailed(ValueError):
     """The message is what the ledger and the reports always said; `why` says what exactly was wrong with the answer. `said` is
     that answer and `words` what in it was refused: only for the record of a step, which administrators alone can read."""
-    def __init__(self,why,status='',seconds=0,said='',words=()):
-        super().__init__('模型呼叫或證據驗證失敗；保留成本紀錄並改用規則報告');self.why=why;self.status=status;self.seconds=seconds;self.said=said[:SAID];self.words=list(words)[:20]
+    def __init__(self,why,status='',seconds=0,said='',words=(),offending=()):
+        super().__init__('模型呼叫或證據驗證失敗；保留成本紀錄並改用規則報告');self.why=why;self.status=status;self.seconds=seconds;self.said=said[:SAID];self.words=list(words)[:20];self.offending=list(offending)[:4]
 
 
 class Stopped(ModelFailed):
@@ -196,7 +258,7 @@ def in_pieces(http,url,headers,body,wait,stop):
     return httpx.Response(200,json={**whole,'message':message})
 
 
-def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output_model=ResearchOutput,system_prompt=None,images=(),room=0,trace=None,think=None,tokens=0,seconds=None,again=False,stop=None,read=None):
+def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output_model=ResearchOutput,system_prompt=None,images=(),room=0,trace=None,think=None,tokens=0,seconds=None,again=False,stop=None,read=None,retry_note='',allow_trim=False):
     """`system_prompt`: from modules/prompts, which also says which version it is. `room`: tokens an answer of this kind may
     need, whatever the limit of the provider; only for a free model at home. `trace`: a dict that makes this a trial of a
     prompt. It is filled with what happened, the limits of the real work do not count, and the role may be switched off.
@@ -221,7 +283,9 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
     if think is not None:provider.thinking=think
     wait=provider.timeout_seconds if seconds is None else min(provider.timeout_seconds,seconds)
     cites=hasattr(output_model,'quoted')
+    prompt_ref=getattr(system_prompt,'ref',None)
     system=system_prompt or compose(BY_ID['report'])
+    if retry_note:system=str(system)+'\n\n'+retry_note
     key=api_key(provider.key_ref)
     packed=packed_up(evidence);real={};schema=output_model.model_json_schema()
     while True:
@@ -236,9 +300,9 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
     left_out=dict(packed.get('left_out',{}))
     if read is not None:read.update(given=len(packed['items']),left_out=left_out,shortened=packed.get('short',0))
     if trial:trace.update(omitted=packed['omitted_items'],left_out=left_out,given=len(packed['items']),model=provider.model,shortened=packed.get('short',0))
-    usage_id=reserve(provider,agent_id,bound,getattr(system_prompt,'ref',None),trial,again)
+    usage_id=reserve(provider,agent_id,bound,prompt_ref,trial,again)
     stage='request';reason='';truncated=False;error_message=''
-    started=time.monotonic();text='';why='';claims=[]
+    started=time.monotonic();text='';why='';claims=[];offending=[]
     try:
         if http is None:
             with client() as transport:r=in_pieces(transport,url,headers,body,wait,stop) if stop and provider.kind=='ollama' else transport.post(url,headers=headers,json=body,timeout=wait,follow_redirects=False)
@@ -275,12 +339,23 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
         if wrong:
             why=f'第 {wrong} 個重點引用了不存在或空白的證據'
             raise ValueError(why)
-        stage='claims';claims=list(dict.fromkeys(CLAIMS.findall(' '.join(result.words()))))
+        stage='claims';claims=find_claims(' '.join(result.words()));trimmed=[]
         if claims:
-            why='自己寫了數字或排名：'+'、'.join('「'+x+'」' for x in claims[:6])
-            raise ValueError('數字與排名需使用程式表格，不採用模型重述')
-        with transaction() as db:db.get(Usage,usage_id).status='ok'
-        if trial:trace.update(status='ok',text=text,seconds=round(time.monotonic()-started,1))
+            if allow_trim:
+                saved=trim_claims(result,output_model)
+                if saved:result,trimmed=saved
+            if not trimmed:
+                offending=[w[:120] for w in result.words() if find_claims(w)][:4]
+                why='自己寫了數字或排名：'+'、'.join('「'+x+'」' for x in claims[:6])
+                raise ValueError('數字與排名需使用程式表格，不採用模型重述')
+        with transaction() as db:
+            usage=db.get(Usage,usage_id);usage.status='ok'
+            if trimmed:usage.detail={**usage.detail,'trimmed':trimmed,'removed_words':claims[:6]}
+        took=round(time.monotonic()-started,1)
+        if read is not None:
+            read['seconds']=took
+            if trimmed:read['trimmed']=trimmed;read['removed_words']=claims[:6]
+        if trial:trace.update(status='ok',text=json.dumps(result.model_dump(by_alias=True),ensure_ascii=False) if trimmed else text,seconds=took,**({'trimmed':trimmed} if trimmed else {}))
         return renamed(result.model_dump(by_alias=True),real)
     except Exception as exc:
         if isinstance(exc,Stopped):status,message='cancelled',exc.why
@@ -302,4 +377,4 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
             if isinstance(exc,ValidationError):usage.detail={**usage.detail,'validation_fields':[{'field':'.'.join(str(x) for x in e['loc']),'type':e['type']} for e in exc.errors(include_url=False,include_context=False,include_input=False)[:8]]}
         took=round(time.monotonic()-started,1)
         if trial:trace.update(status=status,text=text,seconds=took,words=claims[:20])
-        raise ModelFailed(why,status,took,text if status in RULES else '',claims) from None
+        raise ModelFailed(why,status,took,text if status in RULES else '',claims,offending) from None

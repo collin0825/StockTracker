@@ -219,6 +219,7 @@ class SourceInput(Strict):
 
 class RefreshInput(Strict):
     flow_id: str | None=Field(None,max_length=36)
+    deliver: bool = False
 
 
 class ScheduleInput(Strict):

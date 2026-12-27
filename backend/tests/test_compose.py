@@ -232,7 +232,7 @@ def test_thinking_without_end_is_asked_again_without(db,people,home):
     rows=list(db.scalars(select(Usage).where(Usage.agent_id==one).order_by(Usage.created_at)));assert [(x.status,x.detail.get('again')) for x in rows]==[('truncated',None),('ok',True)]
 
 
-@pytest.mark.parametrize('said,rest,calls',[('too long',20,1),('too long',100,2),({'summary':'上漲 5%'},100,1),('不是 JSON',100,1),(httpx.ConnectError('x'),100,1)])
+@pytest.mark.parametrize('said,rest,calls',[('too long',20,1),('too long',100,2),({'summary':'上漲 5%'},20,1),({'summary':'上漲 5%'},100,2),('不是 JSON',20,1),('不是 JSON',100,2),(httpx.ConnectError('x'),100,1)])
 def test_only_thinking_too_long_is_tried_again_and_only_with_time_left(db,home,said,rest,calls):
     home.says={'市場研究助理':said}
     with pytest.raises(llm_routing.RouteFailed) as e:llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),until=now()+timedelta(seconds=rest),think=True,tokens=9000)
@@ -243,6 +243,68 @@ def test_a_limit_that_forbids_the_second_try_is_told(db,home):
     db.get(Agent,'A6').config={'max_calls':1};db.commit();home.says={'市場研究助理':'too long'}
     with pytest.raises(llm_routing.RouteFailed) as e:llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),think=True,tokens=9000)
     assert '輸出上限' in e.value.why and '呼叫配額' in e.value.why
+
+
+def test_claim_rules_allow_fixed_phrases_and_block_real_rankings_and_numbers():
+    allowed=[
+        '伊拉克部隊因親伊朗民兵威脅進入最高戒備狀態',
+        '海巡進入最高警戒並加強巡邏',
+        '最高法院與最高檢察署及最高行政法院同步發布說明',
+        '最高領導人提出最高指導原則，強調調整最低工資以維持最低限度保障',
+    ]
+    for text in allowed:assert llm.find_claims(text)==[],text
+    blocked=[('外資買超最高',['最高']),('漲幅最強',['最強']),('歷年最高紀錄',['最高']),('上漲 3.5%',['3.5%']),('成交額達 1,200 億元',['1,200 億'])]
+    for text,expected in blocked:assert llm.find_claims(text)==expected,text
+
+
+def test_validation_retry_gives_feedback_and_passes_on_second_try(db,home):
+    calls=[]
+    def reply(q):
+        calls.append(home.asked[-1].system)
+        if len(calls)==1:return {'summary':'外資買超最高，市場觀望。','observations':[{'topic':'籌碼','summary':'外資買超最高','evidence_ids':['e1'],'counterpoints':['量能有限'],'invalidation':'轉為賣超'}],'missing_data':[]}
+        return {'summary':'外資買盤明顯，市場觀望。','observations':[{'topic':'籌碼','summary':'外資買盤集中','evidence_ids':['e1'],'counterpoints':['量能有限'],'invalidation':'轉為賣超'}],'missing_data':[]}
+    home.says={'市場研究助理':reply}
+    out,attempts=llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),until=now()+timedelta(seconds=120),said=True)
+    assert len(calls)==2 and '最高' in calls[1] and '重寫要求' in calls[1]
+    assert [x['status'] for x in attempts]==['failed','ok'] and out['summary']=='外資買盤明顯，市場觀望。'
+    rows=list(db.scalars(select(Usage).where(Usage.agent_id=='A6').order_by(Usage.created_at)))
+    assert [(x.status,x.detail.get('again')) for x in rows]==[('invalid_claims',None),('ok',True)]
+
+
+def test_second_invalid_claims_trims_only_bad_parts_or_falls_back(db,home):
+    # Partial trim succeeds: drops bad sentence in summary and bad observation, keeps clean ones.
+    home.says={'市場研究助理':{'summary':'市場觀望氣氛濃厚。外資買超最高。','observations':[
+        {'topic':'壞重點','summary':'漲幅最強在半導體','evidence_ids':['e1'],'counterpoints':['變數仍在'],'invalidation':'趨勢反轉'},
+        {'topic':'好重點','summary':'半導體需求維持穩健','evidence_ids':['e1'],'counterpoints':['庫存調整'],'invalidation':'訂單轉弱'},
+    ],'missing_data':['待補 3.5% 數據','缺法說會紀要']}}
+    out,attempts=llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),until=now()+timedelta(seconds=120),said=True)
+    assert len(home.asked)==2 and out['summary']=='市場觀望氣氛濃厚。' and [o['topic'] for o in out['observations']]==['好重點'] and out['missing_data']==['缺法說會紀要']
+    assert attempts[-1]['status']=='ok' and '總結 1 句' in attempts[-1]['trimmed'] and '1 個重點' in attempts[-1]['trimmed']
+    # Custom role trims too, and summary with tainted replies falls back.
+    from app.step_output import role_output,summary_output
+    RoleModel=role_output()
+    home.asked.clear();home.says={'市場研究助理':{'stance':'中立','summary':'整體中性。上漲 5%。','findings':[{'text':'第一項有 3% 數字','evidence_ids':['e1']},{'text':'第二項正常描述','evidence_ids':['e1']}],'counterpoints':['有 2% 風險','量能不足'],'missing':[]}}
+    r_out,r_attempts=llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),output_model=RoleModel,until=now()+timedelta(seconds=120),said=True)
+    assert r_out['summary']=='整體中性。' and len(r_out['findings'])==1 and r_out['counterpoints']==['量能不足'] and r_attempts[-1]['trimmed']
+    SumModel=summary_output(('c1',))
+    home.asked.clear();home.says={'市場研究助理':{'stance':'中立','summary':'市場觀望。','observations':[{'topic':'重點','summary':'正常內容','evidence_ids':['e1'],'counterpoints':['反方'],'invalidation':'失效'}],'missing_data':[],'replies':{'c1':{'decision':'不採納','reason':'漲幅最高所以不採納'}}}}
+    with pytest.raises(llm_routing.RouteFailed):llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),output_model=SumModel,until=now()+timedelta(seconds=120),said=True)
+    # Quota exhausted before second call -> does not retry and does not silently trim attempt #1.
+    db.query(Usage).delete();db.get(Agent,'A6').config={'max_calls':1};db.commit();home.asked.clear()
+    home.says={'市場研究助理':{'summary':'市場觀望。外資買超最高。','observations':[{'topic':'好重點','summary':'半導體需求穩健','evidence_ids':['e1'],'counterpoints':['反方'],'invalidation':'失效'}],'missing_data':[]}}
+    with pytest.raises(llm_routing.RouteFailed) as e:llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),until=now()+timedelta(seconds=120),said=True)
+    assert len(home.asked)==1 and '呼叫配額' in e.value.why
+    # Paid budget exhausted before second call -> does not retry.
+    from decimal import Decimal
+    from app.models import AppSetting,Budget
+    db.query(Usage).delete();db.get(Agent,'A6').config={'max_calls':10,'daily_budget':51};db.commit()
+    db.merge(AppSetting(key='llm',value={'enabled':True,'allow_paid_llm':True}))
+    paid=Provider(name='paid-test',kind='ollama',base_url='http://127.0.0.1:11434',model='paid-test',enabled=True,is_free=False,input_price=Decimal('1'),output_price=Decimal('100000'),max_input_tokens=60000,max_output_tokens=500,daily_calls=10)
+    db.add(paid);budget=db.get(Budget,'global');budget.daily_limit=Decimal('200');budget.monthly_limit=Decimal('200');db.commit()
+    home.asked.clear()
+    with pytest.raises(llm_routing.Failed) as e:
+        llm_routing.tries('A6',{'items':[{'id':'n1'}]},provider_id=paid.id,until=now()+timedelta(seconds=120),said=True)
+    assert len(home.asked)==1 and '預算不足' in e.value.why
 
 
 # ---------- what fits ----------

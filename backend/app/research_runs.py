@@ -14,7 +14,7 @@ from .connectors import HISTORY,api_key,config_adapter
 from .core.catchup import TZ
 from .db import now
 from .flow_steps import AI_OFF,BY_ID,OF_ROLE,thinking
-from .llm import MENTIONS,RULES
+from .llm import MENTIONS,RULES,claim_tags
 from .modules.compose import layout as L
 from .models import Agent,AppSetting,Job,Provider,Report,Schedule,Source,StepResult,WorkflowEvent
 from .runtime import llm_flags
@@ -83,7 +83,14 @@ def nothing_done(step,run,jobs):
 def attempt_view(x,mine):
     """One time a model was asked. What it wrote, when that was refused, is told like any other result: not to somebody else
     when it is about a watchlist."""
-    return {**{k:x.get(k) for k in ('location','think','status','why','seconds','given','shortened')},'left_out':[{'name':k,'count':n} for k,n in sorted((x.get('left_out') or {}).items(),key=lambda x:-x[1])],**({'check':x['check'],'rule':RULES[x['check']]} if x.get('check') else {}),**({'said':MENTIONS.sub('',readable(x['said'])),'words':x.get('words',[])} if mine and x.get('said') else {})}
+    ranks,has_num=claim_tags(x.get('words')) if x.get('check')=='invalid_claims' else ([],False)
+    return {**{k:x.get(k) for k in ('location','think','status','error','why','seconds','given','shortened')},
+        'left_out':[{'name':k,'count':n} for k,n in sorted((x.get('left_out') or {}).items(),key=lambda x:-x[1])],
+        **({'check':x['check'],'rule':RULES[x['check']]} if x.get('check') else {}),
+        **({'claim_ranks':ranks,'claim_numbers':has_num} if x.get('check')=='invalid_claims' else {}),
+        **({'trimmed':x['trimmed']} if x.get('trimmed') else {}),
+        **({'removed_words':x['removed_words']} if mine and x.get('removed_words') else {}),
+        **({'said':MENTIONS.sub('',readable(x['said'])),'words':x.get('words',[])} if mine and x.get('said') else {})}
 
 
 def step_view(step,run,jobs,stamp,names,kept=None,user_id=None):
@@ -98,8 +105,12 @@ def step_view(step,run,jobs,stamp,names,kept=None,user_id=None):
     result={**view,'state':state,'notes':notes[:12],'started_at':iso(min(begun)) if begun else None,'ended_at':iso(ended),'seconds':round((ended-min(begun)).total_seconds(),1) if ended else None,'jobs':dict(Counter(j.status for j in work))}
     if not kept:return result
     if kept.status in ('failed','skipped') and state!='running':result|={'state':kept.status,'notes':[{'what':'','why':kept.why}]}
-    # Thinking took too long and it was asked again without: worth knowing, even when the second answer was good.
-    if len(kept.attempts)>1 and kept.attempts[-1].get('think') is False and kept.attempts[-2].get('status') in ('truncated','failed'):result['again']=kept.attempts[-2].get('why','')
+    # A second try succeeded (without thinking, or after rewriting on validation failure): worth knowing.
+    if len(kept.attempts)>1 and kept.attempts[-1].get('status')=='ok':
+        prev=kept.attempts[-2]
+        result['again']=prev.get('why','')
+        result['again_kind']='no_think' if (prev.get('think') and kept.attempts[-1].get('think') is False) else 'rewrite'
+    if kept.attempts and kept.attempts[-1].get('trimmed'):result['trimmed']=kept.attempts[-1]['trimmed']
     mine=kept.user_id in (None,user_id)
     if view['ai']:result|={'model':kept.model,'prompt':kept.prompt,'model_seconds':float(kept.seconds),'attempts':[attempt_view(x,mine) for x in kept.attempts]}
     return {**result,'output':kept.output} if mine else result
@@ -262,7 +273,11 @@ def flows(db,user_id,stamp=None):
         last=runs(db,user_id,flow.id,1,stamp);coming=[t['next_at'] for t in times if t['next_at']]
         out.append({'id':flow.id,'name':flow.name,'description':flow.description,'enabled':flow.enabled,'version':version.version if version else None,'draft':draft.version if draft else None,'ready':bool(flow.agent_ids),'minutes':{k:flow.config.get(k,d) for k,d in (('collection_minutes',10),('delivery_minutes',40),('deadline_minutes',50))},'times':times,'next_at':min(coming,key=datetime.fromisoformat) if coming else None,
             'no_time':None if times else next((s.config['archived_reason'] for s in archived if s.config.get('archived_reason')),'還沒有設定開始時間，只能手動執行' if flow.agent_ids else '還沒有啟用任何版本'),'steps':steps,'last_run':last[0] if last else None,'last_sent':last_sent(db,flow,user_id)})
-    return {'engine':engine(db),'flows':out}
+    from .core.auth import system_owner
+    from .telegram import recipients
+    owner=system_owner(db);wanted={uid for uid,_ in recipients(db,'reports')}
+    manual_targets=[{'id':owner.id,'name':owner.display_name or owner.username}] if owner and owner.id in wanted else []
+    return {'engine':engine(db),'flows':out,'delivery_recipients':manual_targets}
 
 
 # ---------- is a model free for something else ----------

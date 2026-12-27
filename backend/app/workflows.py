@@ -197,11 +197,13 @@ def conclusion(answer,objections):
 
 
 def _build_holiday_report(db,job_id,cutoff,user_id,payload,force_rules,provider_id,local_only,label,route,layered,handed):
-    from .holiday_digest import gather_holiday,holiday_title
+    from .holiday_digest import HOLIDAY_FLOW_ID,gather_holiday,holiday_title
     from .modules.compose.questions import about_summary
     from .step_output import shell
-    found=gather_holiday(db,cutoff,user_id,handed.results);items=found.items
-    title=holiday_title(label,cutoff)
+    manual=(payload.get('run') or {}).get('trigger')=='manual' or bool(payload.get('manual_run'))
+    flow_id=payload.get('event_id') or HOLIDAY_FLOW_ID
+    found=gather_holiday(db,cutoff,user_id,handed.results,manual=manual,flow_id=flow_id);items=found.items
+    title=holiday_title(label,cutoff,rerun=found.rerun)
     head=[title,f'報告 {job_id[:8]}｜資料截止 '+cutoff.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y-%m-%d %H:%M'),'模式：來源摘要'];lines=[]
     llm_result=None;route_attempts=[];prompt=question=None;started=monotonic();ask=(llm_flags(db)['enabled'] or local_only or route) and not force_rules
     no_news=not found.has_updates
@@ -228,7 +230,7 @@ def _build_holiday_report(db,job_id,cutoff,user_id,payload,force_rules,provider_
     body=[*head,*found.lines[:1],*lines,*found.lines[1:]] if (llm_result or layered) else [*head,*found.lines,*lines]
     source_snapshot=[{'id':s.id,'name':s.name,'url':s.url,'status':s.status,'last_success_at':s.last_success_at,'key_required':bool(s.key_ref)} for s in found.sources]
     report=Report(id=job_id,user_id=user_id,title=title,cutoff=cutoff,status='ai_reviewed' if llm_result else 'rules_only',content='\n'.join(body),
-        evidence=json_value({'holiday':True,'no_news':no_news,'since':found.since,'reported_event_ids':found.reported_event_ids,'us_meta':found.us_meta,'items':items,'watchlist_snapshot':[],'charts':{},
+        evidence=json_value({'holiday':True,'event_id':flow_id,'rerun':found.rerun,'no_news':no_news,'since':found.since,'reported_event_ids':found.reported_event_ids,'us_meta':found.us_meta,'items':items,'watchlist_snapshot':[],'charts':{},
         **({'prompt':prompt.ref} if prompt else {}),**({'layered':True,'absent':handed.absent,'objections':question.objections if question else {}} if layered else {}),
         'steps':[{'step':x.step,'name':x.name,'output':x.output,'prompt':x.prompt,'model':x.model} for x in handed.results],
         'source_snapshot':source_snapshot,'route':route,'route_attempts':shareable(route_attempts),'local_only':local_only,'provider_override':provider_id}),llm_result=llm_result)
@@ -488,18 +490,20 @@ def handle_job(db,job):
     if job.kind=='monitor_quote':return monitor_quote(db,p)
     if job.kind=='event_digest':
         cutoff=datetime.fromisoformat(p['cutoff']) if p.get('cutoff') else now()
-        from .holiday_digest import is_holiday_flow,news_window
+        from .holiday_digest import HOLIDAY_FLOW_ID,is_holiday_flow,news_window
         from .modules.compose.data import news
         from .modules.compose.questions import NothingNew,about_digest
         owner=system_owner(db)
-        since,exclude,_=news_window(db,owner.id if owner else None,cutoff) if is_holiday_flow(db,payload=p) else (None,(),None)
-        items=news(db,cutoff,since=since,exclude=exclude);why=AI_OFF;attempts=[];result=prompt=None;started=monotonic();name=BY_ID['digest'].name
+        holiday=is_holiday_flow(db,payload=p)
+        manual=(p.get('run') or {}).get('trigger')=='manual'
+        since,exclude,_,_=news_window(db,owner.id if owner else None,cutoff,skip_same_day_flow=(p.get('event_id') or HOLIDAY_FLOW_ID) if manual else None) if holiday else (None,(),None,False)
+        items=news(db,cutoff,since=since,exclude=exclude,holiday=holiday);why=AI_OFF;attempts=[];result=prompt=None;started=monotonic();name=BY_ID['digest'].name
         summary={'mode':'rules','input_cutoff':cutoff.isoformat(),'items':items,'note':'來源摘要；未執行 LLM'}
         agent=db.get(Agent,'A3')
         if not items:
             none=NothingNew(name);keep(db,p,'ok',none.output,seconds=monotonic()-started,job_id=job.id);save_fact(db,'A3','global_event_digest',{**summary,'note':str(none)});return {'mode':'none','events':0,'note':str(none)}
         if (llm_flags(db)['enabled'] or p.get('local_only') or p.get('route')) and agent and agent.llm_enabled:
-            prompt=at_start(db,'digest',p);think=thinking(p.get('route'),BY_ID['digest']);question=about_digest(db,cutoff,name,prompt,since=since,exclude=exclude)
+            prompt=at_start(db,'digest',p);think=thinking(p.get('route'),BY_ID['digest']);question=about_digest(db,cutoff,name,prompt,since=since,exclude=exclude,holiday=holiday)
             try:
                 result,attempts=analyze_routed('A3',question.evidence,route=p.get('route'),provider_id=p.get('provider_id'),local_only=p.get('local_only',False),system_prompt=prompt,until=p.get('finish_by'),think=think,tokens=tokens(think),said=True)
                 summary={'mode':'llm','input_cutoff':cutoff.isoformat(),'items':items,'analysis':result,'route_attempts':shareable(attempts)};why=''

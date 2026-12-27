@@ -250,3 +250,82 @@ def test_late_crawled_watchlist_announcement_is_caught_next_day(db):
     r_sun=build_report(db,'hol-wlate-sun',cutoff=sun_cut,force_rules=True,label='休市日整理',user_id=u.id,payload={'event_id':HOLIDAY_FLOW_ID})
     sec_sun=r_sun.content.split('【自選股新聞與公告】')[1].split('【美股與總經】')[0]
     assert '延遲入庫重訊' in sec_sun and '週六早盤前公告' not in sec_sun
+
+
+def test_holiday_news_filters_lottery_and_trivia_and_prioritizes_finance(db):
+    from app.modules.compose.data import news
+    sun_cut=datetime(2026,12,27,8,5,tzinfo=TPE)
+    at=datetime(2026,12,27,7,0,tzinfo=TPE)
+    # Only lottery + irrelevant tech/world trivia -> returns empty (no padding)
+    _event(db,'ev-lot','今彩539 頭獎槓龜 下期上看千萬',at,source='cna_finance')
+    _event(db,'ev-nasa','NASA 耶誕樹星團新影像公開',at,source='cna_technology')
+    _event(db,'ev-cangjie','倉頡輸入法發明人辭世 享壽高齡',at,source='cna_technology')
+    assert news(db,sun_cut,since=datetime(2026,12,26,8,5,tzinfo=TPE),holiday=True)==[]
+    r_empty=build_report(db,'hol-trivia-only',cutoff=sun_cut,force_rules=True,label='休市日整理',payload={'event_id':HOLIDAY_FLOW_ID})
+    assert r_empty.evidence['no_news'] is True and '沒有新的重要消息。' in r_empty.content
+    assert not any(w in r_empty.content for w in ('今彩539','NASA','倉頡'))
+    # Add primary (announcements, cna_finance, fed_rss) + relevant secondary (cna_world)
+    _event(db,'ev-ann','2330 台積電重大訊息公告',at-timedelta(minutes=5),source='twse_announcements')
+    _event(db,'ev-fin','半導體供應鏈最新資本支出動向',at-timedelta(minutes=4),source='cna_finance')
+    _event(db,'ev-fed','Fed releases policy statement',at-timedelta(minutes=3),source='fed_rss')
+    _event(db,'ev-geo','伊拉克部隊因親伊朗民兵威脅進入最高戒備狀態',at-timedelta(minutes=1),source='cna_world')
+    picked=news(db,sun_cut,since=datetime(2026,12,26,8,5,tzinfo=TPE),holiday=True)
+    ids=[x['id'] for x in picked]
+    assert set(ids)=={'ev-ann','ev-fin','ev-fed','ev-geo'}
+    # Primary sources (announcements, cna_finance, fed_rss) must appear BEFORE secondary (cna_world)
+    assert ids.index('ev-geo')==3
+
+
+def test_manual_holiday_rerun_keeps_morning_news_and_next_day_dedupes(db):
+    # Previous day (Fri 12/25) sent report
+    _event(db,'ev-fri','週五舊聞：央行利率決議',datetime(2026,12,25,6,0,tzinfo=TPE))
+    r_fri=build_report(db,'hol-r-fri',cutoff=datetime(2026,12,25,8,5,tzinfo=TPE),force_rules=True,label='休市日整理',payload={'event_id':HOLIDAY_FLOW_ID})
+    _send(db,r_fri)
+    # Sat 12/26 morning automatic report sent at 08:05
+    _event(db,'ev-sat-am','週六早間財經：AI伺服器需求強勁',datetime(2026,12,26,7,0,tzinfo=TPE))
+    r_sat_am=build_report(db,'hol-r-sat-am',cutoff=datetime(2026,12,26,8,5,tzinfo=TPE),force_rules=True,label='休市日整理',payload={'event_id':HOLIDAY_FLOW_ID})
+    assert '週六早間財經' in r_sat_am.content and '（重新整理）' not in r_sat_am.title
+    _send(db,r_sat_am)
+    # Sat 12/26 afternoon manual re-run at 14:00: skips Sat morning report, includes both morning + afternoon news, title has （重新整理）
+    _event(db,'ev-sat-pm','週六午後財經：美債殖利率動態',datetime(2026,12,26,12,30,tzinfo=TPE))
+    r_sat_pm=build_report(db,'hol-r-sat-pm',cutoff=datetime(2026,12,26,14,0,tzinfo=TPE),force_rules=True,label='休市日整理',payload={'event_id':HOLIDAY_FLOW_ID,'run':{'trigger':'manual'}})
+    assert r_sat_pm.title=='休市日整理・12/26（六）（重新整理）'
+    assert '週六早間財經' in r_sat_pm.content and '週六午後財經' in r_sat_pm.content and '週五舊聞' not in r_sat_pm.content
+    _send(db,r_sat_pm)
+    # Sun 12/27 morning automatic report uses Sat 14:00 re-sent report as previous -> neither Sat morning nor Sat afternoon repeats
+    _event(db,'ev-sun-am','週日早間財經：晶圓代工擴產消息',datetime(2026,12,27,7,0,tzinfo=TPE))
+    r_sun=build_report(db,'hol-r-sun',cutoff=datetime(2026,12,27,8,5,tzinfo=TPE),force_rules=True,label='休市日整理',payload={'event_id':HOLIDAY_FLOW_ID})
+    assert '週日早間財經' in r_sun.content and '週六早間財經' not in r_sun.content and '週六午後財經' not in r_sun.content and '（重新整理）' not in r_sun.title
+
+
+@pytest.mark.real_auth
+def test_manual_deliver_defaults_off_dedupes_double_click_and_requires_admin(db,monkeypatch):
+    from cryptography.fernet import Fernet
+    from app.config import settings
+    from app.credentials import seal
+    from app.models import Job
+    from test_auth import H,make_user,signed_in as login
+    monkeypatch.setattr(settings(),'credential_encryption_key',Fernet.generate_key().decode())
+    db.add(AppSetting(key='telegram:owner',value={'enabled':True,'chat_id':'123','encrypted_token':seal('123456789:'+'a'*30),'reports':True}))
+    make_user(db,'m_user',role='member');db.commit()
+    admin=login('owner','owner-test-passphrase');member=login('m_user')
+    # Non-admin refused
+    assert member.post('/api/v1/research/refresh',json={'flow_id':HOLIDAY_FLOW_ID,'deliver':True},headers=H).status_code==403
+    assert member.post(f'/api/v1/workflow-events/{HOLIDAY_FLOW_ID}/run?deliver=true',headers=H).status_code==403
+    # Default refresh does NOT deliver
+    r0=admin.post('/api/v1/research/refresh',json={'flow_id':HOLIDAY_FLOW_ID},headers=H)
+    assert r0.status_code==202 and r0.json()['telegram_sent_automatically'] is False
+    assert db.query(Job).filter_by(kind='send_report').count()==0
+    # Clear active jobs, test deliver=True + double-click deduplication + immediate scheduled_at (no delivery_minutes wait)
+    db.query(Job).delete();db.commit()
+    before=now()
+    r1=admin.post('/api/v1/research/refresh',json={'flow_id':HOLIDAY_FLOW_ID,'deliver':True},headers=H)
+    r2=admin.post('/api/v1/research/refresh',json={'flow_id':HOLIDAY_FLOW_ID,'deliver':True},headers=H)
+    assert r1.status_code==202 and r2.status_code==202 and r1.json()['telegram_sent_automatically'] is True
+    assert r1.json()['run']['id']==r2.json()['run']['id']
+    sends=list(db.scalars(select(Job).where(Job.kind=='send_report')))
+    assert len(sends)==1 and sends[0].scheduled_at<=before+timedelta(seconds=30)
+    # Same double-click protection on /workflow-events/{eid}/run?deliver=true
+    r3=admin.post(f'/api/v1/workflow-events/{HOLIDAY_FLOW_ID}/run?deliver=true',headers=H)
+    assert r3.status_code==202 and r3.json().get('already_running') is True
+    assert db.query(Job).filter_by(kind='send_report').count()==1
