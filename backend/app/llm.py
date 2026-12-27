@@ -211,6 +211,9 @@ _ANY_TOK=frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234567
 _ID_TOK=frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-')
 _EMPTY_BRACKETS=re.compile(r'\([ \t]?\)|（[ \t]?）|\[[ \t]?\]|［[ \t]?］|【[ \t]?】')
 _KEEP_RAW={'evidence_ids','stance','decision','about'}
+_BARE_PREV=frozenset(' \t\u3000\r\n。！？!?，、；：,;:')
+_BARE_SEP=frozenset(',，、')
+_TAIL_PUNCT=frozenset('。！？!?')
 
 
 def _is_short_id(tok,valid_ids=None):
@@ -373,6 +376,46 @@ def _strip_segment(s,at_end,valid_ids):
     return seg,True
 
 
+def _strip_trailing_bare_ids(s,valid_ids):
+    """Strip a trailing sequence of unbracketed lowercase `e\\d+` IDs (all in `valid_ids`) in one O(n) backward scan."""
+    if not valid_ids or not s:return s,False
+    j=len(s)
+    while j>0 and s[j-1] in _HSPACE:j-=1
+    tail_punct=''
+    if j>0 and s[j-1] in _TAIL_PUNCT:
+        tail_punct=s[j-1];j-=1
+        while j>0 and s[j-1] in _HSPACE:j-=1
+    count=0;cut=j
+    while j>0:
+        d_end=j
+        while j>0 and s[j-1].isascii() and s[j-1].isdigit():j-=1
+        if j==d_end or j==0 or s[j-1]!='e':break
+        j-=1
+        if j>0 and s[j-1] not in _BARE_PREV:break
+        if s[j:d_end] not in valid_ids:return s,False
+        count+=1;cut=j
+        sep=j
+        while sep>0 and s[sep-1] in _HSPACE:sep-=1
+        if sep>0 and s[sep-1] in _BARE_SEP:
+            sep-=1
+            while sep>0 and s[sep-1] in _HSPACE:sep-=1
+            if sep>0 and s[sep-1].isascii() and s[sep-1].isdigit():
+                j=sep;continue
+            cut=sep;break
+        if sep<j:
+            if sep>0 and s[sep-1].isascii() and s[sep-1].isdigit():
+                j=sep;continue
+            cut=sep;break
+        break
+    if count==0:return s,False
+    head=s[:cut].rstrip(' \t\u3000')
+    if tail_punct:
+        if head and head[-1] in _TAIL_PUNCT:return head,True
+        if head and head[-1] in '，、；：,;:':head=head[:-1]
+        return head+tail_punct,True
+    return head,True
+
+
 def strip_markers(text,valid_ids=None):
     """Remove leaked internal `evidence_ids` markers and bracketed lowercase short evidence IDs in O(n) time."""
     if not isinstance(text,str) or not text:return text
@@ -380,6 +423,9 @@ def strip_markers(text,valid_ids=None):
     for i in range(0,len(parts),2):
         seg,hit=_strip_segment(parts[i],i==len(parts)-1,valid_ids)
         if hit:parts[i]=seg;changed=True
+    if valid_ids and parts[-1]:
+        seg,hit=_strip_trailing_bare_ids(parts[-1],valid_ids)
+        if hit:parts[-1]=seg;changed=True
     if not changed:return text
     out=''.join(parts).strip(' \t\r\n\u3000,，、;；:：-—')
     return out if re.search(r'[\w\u4e00-\u9fff]',out) else ''
