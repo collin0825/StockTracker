@@ -50,10 +50,10 @@ def latest_results(db,flow,user_id):
 
 
 def digest(db,flow,sample,user_id,ask):
-    from ...holiday_digest import is_holiday_flow,news_window
+    from ...holiday_digest import HOLIDAY_FLOW_ID,is_holiday_flow,news_window
     from ..compose.questions import about_digest
-    cutoff=now();since,exclude,_=news_window(db,user_id,cutoff) if is_holiday_flow(db,flow) else (None,(),None)
-    one=about_digest(db,cutoff,'事件整理',chosen(db,'digest',flow),since=since,exclude=exclude);return Case(one.evidence,one.output,as_text)
+    cutoff=now();holiday=is_holiday_flow(db,flow);since,exclude,_,_=news_window(db,user_id,cutoff,skip_same_day_flow=flow or HOLIDAY_FLOW_ID) if holiday else (None,(),None,False)
+    one=about_digest(db,cutoff,'事件整理',chosen(db,'digest',flow),since=since,exclude=exclude,holiday=holiday);return Case(one.evidence,one.output,as_text)
 
 
 def report(db,flow,sample,user_id,ask):
@@ -63,7 +63,7 @@ def report(db,flow,sample,user_id,ask):
     from ..compose.questions import NothingNew,about_summary
     cutoff=now();handed=latest_results(db,flow,user_id);layered=bool(flow and L.in_use(db,flow))
     if is_holiday_flow(db,flow):
-        found=gather_holiday(db,cutoff,user_id,handed.results)
+        found=gather_holiday(db,cutoff,user_id,handed.results,manual=True,flow_id=flow)
         if not found.has_updates:raise NothingNew('綜合研判')
     else:found=gather(db,cutoff,user_id)
     ask_=lambda prompt:about_summary(found,user_id,handed,prompt,layered);one=ask_(chosen(db,'report',flow));return Case(one.evidence,one.output,lambda out:as_text(one.whole(out)),dress=lambda p:ask_(p).prompt)

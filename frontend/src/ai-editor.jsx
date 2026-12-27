@@ -175,7 +175,7 @@ function TrialResult({result,onClose,onOpen}){
  const asked=result.steps.filter(x=>x.kind==='ai')
  return <Panel className="trial-result" title={result.status==='done'?result.passed?`試跑通過：${asked.length} 個 AI 步驟都沒問題`:'試跑有步驟沒通過':result.message||'試跑停下來了'} action={<Button type="button" ghost onClick={onClose}>收起</Button>}>
   <div className="trial-steps">{result.steps.map(x=><details key={x.step} className="plain" open={x.status==='blocked'}><summary><strong>{x.name}</strong> <State state={x.status}/> {!!x.seconds&&<small>{span(x.seconds)}</small>}</summary>
-   {x.output?<Handover output={x.output}/>:<Refused {...x}/>}{x.why&&x.output&&<p className="small muted">{x.why}</p>}{x.again&&<p className="small muted">第一次思考太久，改成不思考再問了一次。</p>}{!!x.absent?.length&&<p className="small muted">缺少的結果：{x.absent.join('、')}</p>}{leftOut(x.left_out)&&<p className="small muted">放不下而沒給模型看的資料：{leftOut(x.left_out)}</p>}
+   {x.output?<Handover output={x.output}/>:<Refused {...x}/>}{x.why&&x.output&&<p className="small muted">{x.why}</p>}{x.again&&<p className="small muted">{x.again_kind==='no_think'?'第一次思考太久，改成不思考再問了一次。':'第一次未通過檢查，附上原因請模型重寫了一次。'}</p>}{!!x.trimmed?.length&&<p className="small muted">已拿掉未通過檢查的部分（{x.trimmed.join('、')}）後採用。</p>}{!!x.absent?.length&&<p className="small muted">缺少的結果：{x.absent.join('、')}</p>}{leftOut(x.left_out)&&<p className="small muted">放不下而沒給模型看的資料：{leftOut(x.left_out)}</p>}
    <Button type="button" ghost onClick={()=>onOpen(x.step)}>打開這個方塊</Button></details>)}</div></Panel>
 }
 function Activate({id,flow,layout,dirty,draft,save,act,busy,onClose}){

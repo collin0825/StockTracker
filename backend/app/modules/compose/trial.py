@@ -103,11 +103,11 @@ def _question(db,flow,step,layout,prompt,rows,lost,shape,cutoff,user_id):
     above=[x for x in before(shape,step.id)];handed=Handed([rows[x['id']] for x in above if x['id'] in rows],[{'role':x['name'],'why':lost[x['id']]} for x in above if x['id'] in lost])
     holiday=is_holiday_flow(db,flow.id)
     if step.id=='digest':
-        since,exclude,_=news_window(db,user_id,cutoff) if holiday else (None,(),None)
-        return about_digest(db,cutoff,step.name,prompt,since=since,exclude=exclude),handed
+        since,exclude,_,_=news_window(db,user_id,cutoff,skip_same_day_flow=flow.id) if holiday else (None,(),None,False)
+        return about_digest(db,cutoff,step.name,prompt,since=since,exclude=exclude,holiday=holiday),handed
     if step.id=='report':
         if holiday:
-            found=gather_holiday(db,cutoff,user_id,handed.results)
+            found=gather_holiday(db,cutoff,user_id,handed.results,manual=True,flow_id=flow.id)
             if not found.has_updates:raise NothingNew(step.name)
             return about_summary(found,user_id,handed,prompt,True),handed
         return about_summary(gather(db,cutoff,user_id),user_id,handed,prompt,True),handed
@@ -122,6 +122,8 @@ def ask(step,question,provider,think,stop):
     except ValueError as exc:
         result=out=None;why=getattr(exc,'why',str(exc));done=getattr(exc,'done',[]);status='blocked' if seen.get('status') not in NOT_REACHED|{None} else 'unreachable'
     return {'status':status,'why':why,'output':result,'answer':out,'evidence':question.behind(result) if result else [],'text':'' if result else readable(seen.get('text','')),'rule':'' if result else RULES.get(seen.get('status'),''),'words':[] if result else seen.get('words',[]),'seconds':round(monotonic()-began,1),'model':provider.model,'think':think,'again':len(done)>1,
+        'again_kind':('no_think' if len(done)>1 and done[-2].get('think') and done[-1].get('think') is False else 'rewrite') if len(done)>1 else '',
+        'trimmed':seen.get('trimmed',[]) if result else [],
         'given':seen.get('given',0),'omitted':seen.get('omitted',0),'left_out':seen.get('left_out',{}),'shortened':seen.get('shortened',0),'version':question.prompt.ref['version']}
 
 

@@ -66,23 +66,38 @@ def next_trading_day(db,day):
     return d
 
 
-def holiday_title(label,cutoff):
+def holiday_title(label,cutoff,rerun=False):
     local=cutoff.astimezone(TAIPEI)
-    return f'{label or "休市日整理"}・{local:%m/%d}（{WEEKDAY[local.weekday()]}）'
+    base=f'{label or "休市日整理"}・{local:%m/%d}（{WEEKDAY[local.weekday()]}）'
+    return base+'（重新整理）' if rerun else base
 
 
-def previous_sent_report(db,user_id,cutoff):
-    """The newest sent report of this person strictly before `cutoff`."""
+def _same_flow(report,flow_id):
+    ev=report.evidence if isinstance(report.evidence,dict) else {}
+    return ev.get('event_id')==flow_id or (flow_id==HOLIDAY_FLOW_ID and bool(ev.get('holiday')))
+
+
+def previous_sent_report(db,user_id,cutoff,skip_same_day_flow=None):
+    """The newest sent report of this person strictly before `cutoff`.
+    When `skip_same_day_flow` is set (manual re-run), returns (prev, skipped_today) skipping reports of the same flow on the
+    same Taipei day so a same-day re-run covers the morning window plus newer events."""
     from .workflows import owned_by
     owner=user_id or (system_owner(db).id if system_owner(db) else None)
-    if not owner:return None
-    return db.scalar(
+    if not owner:return (None,False) if skip_same_day_flow else None
+    rows=list(db.scalars(
         select(Report)
         .join(Outbox,Outbox.report_id==Report.id)
         .where(owned_by(db,Report,owner),Outbox.status=='sent',Report.cutoff<cutoff)
         .order_by(Report.cutoff.desc(),Report.created_at.desc())
-        .limit(1)
-    )
+        .limit(20)
+    ))
+    if not skip_same_day_flow:return rows[0] if rows else None
+    day=cutoff.astimezone(TAIPEI).date();skipped=False
+    for r in rows:
+        if r.cutoff.astimezone(TAIPEI).date()==day and _same_flow(r,skip_same_day_flow):
+            skipped=True;continue
+        return r,skipped
+    return None,skipped
 
 
 def reported_event_ids(report):
@@ -92,11 +107,12 @@ def reported_event_ids(report):
     return ids
 
 
-def news_window(db,user_id,cutoff):
-    """(since, exclude_ids, prev_report): strictly after the previous sent report (or last close when none was sent yet)."""
-    prev=previous_sent_report(db,user_id,cutoff)
-    if prev:return prev.cutoff,reported_event_ids(prev),prev
-    return last_close(db,cutoff),set(),None
+def news_window(db,user_id,cutoff,skip_same_day_flow=None):
+    """(since, exclude_ids, prev_report, rerun): strictly after the previous sent report (or last close when none was sent yet)."""
+    if skip_same_day_flow:prev,rerun=previous_sent_report(db,user_id,cutoff,skip_same_day_flow)
+    else:prev,rerun=previous_sent_report(db,user_id,cutoff),False
+    if prev:return prev.cutoff,reported_event_ids(prev),prev,rerun
+    return last_close(db,cutoff),set(),None,rerun
 
 
 def _is_us_fixed_holiday(day):
@@ -190,14 +206,14 @@ def _us_and_macro(db,cutoff,prev_cutoff):
     return lines,items,{'us_updated':us_updated,'macro_updated':macro_updated,'us_status':us_status,'macro_status':macro_status}
 
 
-def gather_holiday(db,cutoff,user_id,handed=()):
+def gather_holiday(db,cutoff,user_id,handed=(),manual=False,flow_id=None):
     """Compact non-trading-day evidence and rule sections: no repeated TW tables, sectors, strategies or charts."""
     from .flow_steps import BY_ID
     from .workflows import findings
     local=cutoff.astimezone(TAIPEI);day=local.date()
     reason=closure_reason(db,day);nxt=next_trading_day(db,day)
-    since,exclude,prev=news_window(db,user_id,cutoff)
-    fresh_news=news(db,cutoff,limit=20,length=250,since=since,exclude=exclude)
+    since,exclude,prev,rerun=news_window(db,user_id,cutoff,skip_same_day_flow=(flow_id or HOLIDAY_FLOW_ID) if manual else None)
+    fresh_news=news(db,cutoff,limit=20,length=250,since=since,exclude=exclude,holiday=True)
     watched=ordered_watchlist(db,user_id) if user_id else []
     watch_hits=_watchlist_news(db,watched,cutoff,since,exclude)
     us_lines,us_items,us_meta=_us_and_macro(db,cutoff,prev.cutoff if prev else None)
@@ -233,6 +249,6 @@ def gather_holiday(db,cutoff,user_id,handed=()):
     return SimpleNamespace(
         lines=lines,items=items,old={},occasion={**occasion(db,cutoff),'holiday':reason,'next_trading_day':nxt.isoformat()},
         has_updates=bool(fresh_news or watch_hits or us_items),
-        fresh_news=fresh_news,watch_hits=watch_hits,us_meta=us_meta,since=since,
+        fresh_news=fresh_news,watch_hits=watch_hits,us_meta=us_meta,since=since,rerun=rerun,
         reported_event_ids=sorted(seen_ids),sources=sources,
     )

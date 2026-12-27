@@ -157,7 +157,7 @@ def test_one_flow_before_all_flows_before_the_default(db,home):
 def test_without_a_passed_trial_it_takes_a_second_yes(db,home,model):
     with client() as c:
         row=draft(c);r=activate(c,row);assert r.status_code==409 and r.json()['detail']['needs_confirm'] and '還沒有試跑' in r.json()['detail']['message'] and '新聞' in r.json()['detail']['message']
-        model.answers=[{**ANSWER,'summary':'上漲 5%'},ANSWER];result=tried(db,c)
+        model.answers=[{**ANSWER,'summary':'上漲 5%'},{**ANSWER,'summary':'上漲 5%'},ANSWER];result=tried(db,c)
         assert result['draft']['status']=='blocked' and result['draft']['words']==['5%'] and result['draft']['text'].startswith('上漲 5%') and result['active']['status']=='passed'
         assert '沒有通過試跑' in activate(c,row).json()['detail']['message']
         model.answers=[ANSWER];tried(db,c);draft(c,text=GOOD+'試跑之後又改了。');assert '改過文字' in activate(c,row).json()['detail']['message']
