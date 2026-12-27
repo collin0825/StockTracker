@@ -322,6 +322,142 @@ def test_what_a_model_reads_and_writes_is_tidied_up():
     assert llm.renamed({'summary':'外資賣超 (e6)，投信買超（e7、e12），見下 [證據：e3]。','evidence_ids':['e1','e9'],'n':['E化趨勢(e-commerce)']},{'e1':'a'})=={'summary':'外資賣超，投信買超，見下。','evidence_ids':['a','e9'],'n':['E化趨勢(e-commerce)']}
 
 
+def test_strip_markers_cleans_leaked_ids_and_preserves_normal_text():
+    cases=[
+        # Real production examples
+        ('政府正嘗試以AI技術建立防禦網絡。 evidence_ids: [e2,','政府正嘗試以AI技術建立防禦網絡。'),
+        ('要求銀行公會統一風險控管算法。 evidence_ids:','要求銀行公會統一風險控管算法。'),
+        # Complete lists in various forms
+        ('晶片管制升級 evidence_ids: [e1, e2]','晶片管制升級'),
+        ('晶片管制升級，evidence_ids: ["e1", "e2"]。','晶片管制升級。'),
+        ('晶片管制升級（evidence_ids: [e1, e2]）。','晶片管制升級。'),
+        ('晶片管制升級 evidence_ids: e1, e2','晶片管制升級'),
+        ('晶片管制升級 [e2]','晶片管制升級'),
+        ('晶片管制升級（e1、e2）','晶片管制升級'),
+        ('晶片管制升級【證據：e1、e2】。','晶片管制升級。'),
+        # Truncated at various positions
+        ('防禦網絡。 evidence_ids: [e2, e','防禦網絡。'),
+        ('防禦網絡。 evidence_ids: [e2','防禦網絡。'),
+        ('防禦網絡。 evidence_ids: [','防禦網絡。'),
+        ('防禦網絡。 evidence_ids：','防禦網絡。'),
+        ('防禦網絡。 evidence_ids','防禦網絡。'),
+        ('防禦網絡。 evidence_id','防禦網絡。'),
+        ('防禦網絡。（evidence_ids: [e2,','防禦網絡。'),
+        ('防禦網絡。 [e2,','防禦網絡。'),
+        ('防禦網絡。（e1、e2','防禦網絡。'),
+        ('防禦網絡。", "evidence_ids": ["e1",','防禦網絡。'),
+        # Surrounding punctuation and whitespace cleanup
+        ('（e1、e2）：市場關注AI防禦。','市場關注AI防禦。'),
+        ('晶片管制升級，[e1]，影響供應鏈。','晶片管制升級，影響供應鏈。'),
+        ('晶片管制升級，[e1]','晶片管制升級'),
+        # Marker-only text becomes empty string
+        ('evidence_ids: [e1]',''),
+        ('evidence_ids:',''),
+        ('[e2]',''),
+        ('（e1、e2）。',''),
+    ]
+    for raw,expected in cases:assert llm.strip_markers(raw)==expected,(raw,llm.strip_markers(raw))
+    untouched=[
+        'E2 訊號轉強，e10 汽油需求回溫',
+        'Meta、NVIDIA、ASML 與 E2open 財報分歧',
+        'E化趨勢(e-commerce)',
+        '請見 https://example.com/news/e2?evidence_ids=1 說明',
+        '（E2 訊號）與台積電（2330）表現',
+        '市場仍需更多 evidence 支持',
+    ]
+    for text in untouched:assert llm.strip_markers(text)==text,text
+
+
+def test_analyze_strips_markers_before_validation_and_rejects_emptied_fields(db,home):
+    from app.modules.prompts.catalogue import BY_ID,ROLE_ANALYSIS,ROLE_OBJECTION
+    from app.step_output import role_output,summary_output
+    for rules in (BY_ID['digest'].rules,BY_ID['report'].rules,ROLE_ANALYSIS,ROLE_OBJECTION):
+        assert 'evidence_ids 欄位，不要寫進文字' in rules
+    # Cleans all ResearchOutput text fields BEFORE validation (even when raw string exceeded 100 chars due to leaked marker).
+    long_clean='甲'*92
+    home.says={'市場研究助理':{
+        'summary':'資安與金融風控受到留意（e1、e2）。 evidence_ids: [e1,',
+        'observations':[
+            {'topic':'資安防禦 [e1]','summary':long_clean+' evidence_ids: [e1, e2]','evidence_ids':['e1'],'counterpoints':['預算進度待觀察 [e1]'],'invalidation':'政策撤回 evidence_ids:'},
+        ],
+        'missing_data':['缺乏細部時程（e1）'],
+    }}
+    out,attempts=llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),until=now()+timedelta(seconds=120),said=True)
+    assert attempts[-1]['status']=='ok' and out['summary']=='資安與金融風控受到留意。'
+    assert out['observations'][0]=={'topic':'資安防禦','summary':long_clean,'evidence_ids':['n1'],'counterpoints':['預算進度待觀察'],'invalidation':'政策撤回'}
+    assert out['missing_data']==['缺乏細部時程']
+    # Cleans RoleOutput and SummaryAnswer fields too.
+    RoleModel=role_output(fields=[{'name':'一句話','kind':'text'}])
+    home.says={'市場研究助理':{'stance':'中立','summary':'中性看待 evidence_ids: [e1,','findings':[{'text':'要求銀行公會統一風險控管算法。 evidence_ids:','evidence_ids':['e1']}],'counterpoints':['反方（e1）'],'missing':['缺少資料 [e1]'],'extra':{'一句話':'持續觀察 evidence_ids:'}}}
+    r_out,_=llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),output_model=RoleModel,until=now()+timedelta(seconds=120),said=True)
+    assert r_out['summary']=='中性看待' and r_out['findings'][0]['text']=='要求銀行公會統一風險控管算法。' and r_out['counterpoints']==['反方'] and r_out['missing']==['缺少資料'] and r_out['extra']=={'一句話':'持續觀察'}
+    SumModel=summary_output(('c1',))
+    home.says={'市場研究助理':{'stance':'中立','summary':'結論 [e1]','observations':[{'topic':'重點','summary':'內容（e1）','evidence_ids':['e1'],'counterpoints':['反方'],'invalidation':'失效'}],'missing_data':[],'replies':{'c1':{'decision':'採納','reason':'合理（e1） evidence_ids:'}}}}
+    s_out,_=llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),output_model=SumModel,until=now()+timedelta(seconds=120),said=True)
+    assert s_out['replies']['c1']['reason']=='合理'
+    # Field that becomes empty after stripping is rejected as invalid_output (and triggers retry once).
+    home.asked.clear()
+    home.says={'市場研究助理':{'summary':'摘要正常','observations':[{'topic':'重點','summary':'evidence_ids: [e1]','evidence_ids':['e1'],'counterpoints':['反方'],'invalidation':'失效'}],'missing_data':[]}}
+    with pytest.raises(llm_routing.RouteFailed) as exc:
+        llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),until=now()+timedelta(seconds=120),said=True)
+    assert len(home.asked)==2 and all(a['error']=='invalid_output' for a in exc.value.attempts) and '清理內部標記後為空' in exc.value.why
+    # Role finding that becomes empty after stripping is rejected too.
+    home.asked.clear()
+    home.says={'市場研究助理':{'stance':'中立','summary':'摘要正常','findings':[{'text':'[e1]','evidence_ids':['e1']}],'counterpoints':[],'missing':[],'extra':{'一句話':'正常'}}}
+    with pytest.raises(llm_routing.RouteFailed) as exc:
+        llm_routing.analyze_routed('A6',{'items':[{'id':'n1'}]},route=route(home.id),output_model=RoleModel,until=now()+timedelta(seconds=120),said=True)
+    assert len(home.asked)==2 and all(a['error']=='invalid_output' for a in exc.value.attempts)
+
+
+def test_telegram_and_web_report_strip_leaked_evidence_ids_end_to_end(db,people,home):
+    from app.workflows import create_outbox
+    one=role(home,'新聞分析師');arrange([['digest'],[one]],home)
+    home.says={
+        '新聞編輯':{
+            'summary':'政府資安與金融風控為焦點。 evidence_ids: [e1,',
+            'observations':[
+                {'topic':'資安防禦（e1）','summary':'政府正嘗試以AI技術建立防禦網絡。 evidence_ids: [e1,','evidence_ids':['e1'],'counterpoints':['法規執行仍需時間 [e1]'],'invalidation':'計畫中止 evidence_ids:'},
+            ],
+            'missing_data':['後續細節 evidence_ids: [e1]'],
+        },
+        '新聞分析師':{
+            'stance':'中立','summary':'要求銀行公會統一風險控管算法。 evidence_ids:',
+            'findings':[{'text':'金融業同步調整風控模型（e1）。 evidence_ids: [e1,','evidence_ids':['e1']}],
+            'counterpoints':['成本增加 [e1]'],'missing':['公告全文 evidence_ids:'],
+        },
+        '市場研究助理':{
+            'stance':'中立','summary':'雙主軸同步推進 [e1]。 evidence_ids: [e1,',
+            'observations':[
+                {'topic':'AI 防禦','summary':'政府正嘗試以AI技術建立防禦網絡。 evidence_ids: [e1,','evidence_ids':['e1'],'counterpoints':['預算變數（e1）'],'invalidation':'政策轉向 evidence_ids:'},
+                {'topic':'銀行風控','summary':'要求銀行公會統一風險控管算法。 evidence_ids:','evidence_ids':['e1'],'counterpoints':['同業配合度 [e1]'],'invalidation':'改為自律 evidence_ids: [e1]'},
+            ],
+            'missing_data':['銀行公會細則（e1）'],
+        },
+    }
+    jobs=start(db);work(db)
+    rid=by_step(jobs)['report'].result['report_id']
+    report=db.get(Report,rid)
+    assert report.status=='ai_reviewed'
+    # Telegram message parts have zero leaked markers and keep cleaned prose.
+    box=create_outbox(db,report)
+    tg_text='\n'.join(p['text'] if isinstance(p,dict) else p for p in box.parts if isinstance(p,str) or p.get('type')!='photo')
+    assert '政府正嘗試以AI技術建立防禦網絡。' in tg_text and '要求銀行公會統一風險控管算法。' in tg_text
+    assert 'evidence_ids' not in tg_text and '[e1' not in tg_text and '（e1' not in tg_text
+    # Website API (report + run view) has zero leaked markers in all displayed text, while keeping real evidence_ids.
+    c=client()
+    rep_api=next(r for r in c.get('/api/v1/reports').json()['reports'] if r['id']==rid)
+    assert 'evidence_ids' not in rep_api['content'] and '[e1' not in rep_api['content'] and '（e1' not in rep_api['content']
+    for obs in rep_api['llm_result']['observations']:
+        assert obs['evidence_ids'] and all(not eid.startswith('e') or len(eid)>3 for eid in obs['evidence_ids'])
+        for field in (obs['topic'],obs['summary'],obs['invalidation'],*obs['counterpoints']):
+            assert 'evidence_ids' not in field and '[e1' not in field and '（e1' not in field
+    run_api=view(db,jobs)
+    for st in run_api['steps']:
+        out=st.get('output') or {}
+        for txt in [out.get('summary',''),*(f.get('text','') for f in out.get('findings',[])),*(out.get('counterpoints') or []),*(out.get('missing') or [])]:
+            assert 'evidence_ids' not in txt and '[e1' not in txt and '（e1' not in txt
+
+
 def test_a_small_model_still_gets_every_result(db,people,home,team):
     for i in range(30):db.add(Event(id=f'x{i:02}',source='cna',external_key=f'x{i}',title=f'新聞{i}'*20,summary='內容'*90,url=f'https://example.com/{i}',tags=[],first_seen_at=now()-timedelta(minutes=i+1)))
     db.get(Provider,home.id).max_input_tokens=14000;db.commit();start(db);work(db);last=home.asked[-1]

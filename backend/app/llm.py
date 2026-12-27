@@ -200,12 +200,85 @@ def only_these(schema,ids):
     return {k:{**v,'items':{'type':'string','enum':ids}} if k=='evidence_ids' and isinstance(v,dict) and 'items' in v else only_these(v,ids) for k,v in schema.items()}
 
 
-MENTIONS=re.compile(r'\s*[（(\[【]\s*(?:(?:證據|依據|參考|見|ref\.?)\s*[:：]?\s*)?e\d+(?:\s*[,，、;；和與及]\s*e\d+)*\s*[）)\]】]',re.I)
+URL_SPLIT=re.compile(r'(https?://[^\s）)\]】」』"\'<>]+)')
+_ID_LIST=r'["\']?\s*e\d+\s*["\']?(?:\s*[,，、;；/和與及]\s*["\']?\s*e\d+\s*["\']?)*'
+_ID_LIST_TRUNC=r'["\']?\s*e\d+\s*["\']?(?:\s*[,，、;；/和與及]\s*["\']?\s*e?\d*\s*["\']?)*\s*[,，、;；"\'\s]*'
+_PREFIX=r'(?:(?:證據|依據|來源|參考|見|編號|evidence(?:_ids?)?|ids?|ref\.?|source)\s*[:：=]?\s*)?'
+MENTIONS=re.compile(r'\s*[（(\[【]\s*'+_PREFIX+_ID_LIST+r'\s*[）)\]】]',re.I)
+TRUNC_MENTIONS=re.compile(r'\s*[（(\[【]\s*'+_PREFIX+_ID_LIST_TRUNC+r'$',re.I)
+_EVID_KEY=r'(?<![/\w.-])["\']?evidence_ids?["\']?'
+_EVID_KEY_TRUNC=r'(?<![/\w.-])["\']?evidence_(?:ids?|i)?["\']?'
+_EVID_CLOSED=(
+    r'\s*[:：=]\s*(?:'
+    r'[\[【（(]\s*(?:["\']?\s*[a-zA-Z0-9_.:-]+\s*["\']?(?:\s*[,，、;；/\s和與及]\s*["\']?\s*[a-zA-Z0-9_.:-]+\s*["\']?)*)?\s*[\]】）)]'
+    r'|["\']?e\d+["\']?(?:\s*[,，、;；/和與及]\s*["\']?e\d+["\']?)*'
+    r')'
+)
+_EVID_TRUNC=(
+    r'\s*[:：=]?\s*(?:'
+    r'[\[【（(]\s*(?:["\']?\s*[a-zA-Z0-9_.:-]*\s*["\']?(?:\s*[,，、;；/\s和與及]\s*["\']?\s*[a-zA-Z0-9_.:-]*\s*["\']?)*)?\s*[,，、;；"\'\s]*'
+    r'|["\']?\s*e?\d*\s*["\']?(?:\s*[,，、;；/和與及]\s*["\']?\s*e?\d*\s*["\']?)*\s*[,，、;；"\'\s]*'
+    r')?$'
+)
+EVID_WRAPPED=re.compile(r'\s*[（(\[【]\s*(?:'+_EVID_KEY+r'(?:'+_EVID_CLOSED+r'\s*[）)\]】]|\s*[:：=]\s*[）)\]】])|'+_EVID_KEY_TRUNC+_EVID_TRUNC+r')',re.I)
+EVID_INLINE=re.compile(
+    r'(?:["\']\s*,\s*|\s*[,，、;；]\s*(?=["\']?evidence_)|\s*)(?:'
+    +_EVID_KEY+_EVID_CLOSED
+    +r'|'+_EVID_KEY_TRUNC+_EVID_TRUNC
+    +r'|'+_EVID_KEY+r'\s*[:：=](?=\s|$|[，。、；！？.,;!?）)\]】]))',
+    re.I,
+)
+_EMPTY_BRACKETS=re.compile(r'\s*(?:\(\s*\)|（\s*）|\[\s*\]|【\s*】)')
+_KEEP_RAW={'evidence_ids','stance','decision','about'}
+
+
+def strip_markers(text):
+    """Remove leaked internal `evidence_ids` field markers and bracketed short evidence IDs without touching normal prose or URLs."""
+    if not isinstance(text,str) or not text:return text
+    parts=URL_SPLIT.split(text);changed=False
+    for i in range(0,len(parts),2):
+        seg=parts[i];orig=seg
+        for _ in range(3):
+            nxt=EVID_WRAPPED.sub('',seg)
+            nxt=EVID_INLINE.sub('',nxt)
+            nxt=MENTIONS.sub('',nxt)
+            if i==len(parts)-1:nxt=TRUNC_MENTIONS.sub('',nxt)
+            if nxt==seg:break
+            seg=nxt
+        if seg!=orig:
+            changed=True
+            seg=_EMPTY_BRACKETS.sub('',seg)
+            seg=re.sub(r'[ \t]{2,}',' ',seg)
+            seg=re.sub(r'[ \t]+([，。、；：！？）】」』.,;!?])',r'\1',seg)
+            seg=re.sub(r'([（【「『])[ \t]+',r'\1',seg)
+            seg=re.sub(r'[，、；：,;:]+([。！？.!?])',r'\1',seg)
+            seg=re.sub(r'([，。、；：！？])\1+',r'\1',seg)
+            seg=re.sub(r'([,;.!?])\1+',r'\1',seg)
+            parts[i]=seg
+    if not changed:return text
+    out=''.join(parts).strip()
+    out=re.sub(r'^[\s,，、;；:：\-—]+','',out)
+    out=re.sub(r'[\s,，、;；:：\-—]+$','',out)
+    return out if re.search(r'[\w\u4e00-\u9fff]',out) else ''
+
+
+def _clean_output(value,path=(),emptied=None,changed=None):
+    """Strip internal evidence markers from all text fields of parsed model JSON before validation."""
+    if emptied is None:emptied=[]
+    if changed is None:changed=[False]
+    if isinstance(value,str):
+        cleaned=strip_markers(value)
+        if cleaned!=value:changed[0]=True
+        if value.strip() and not cleaned:emptied.append(path)
+        return cleaned
+    if isinstance(value,list):return [_clean_output(x,(*path,i),emptied,changed) for i,x in enumerate(value)]
+    if isinstance(value,dict):return {k:(v if k in _KEEP_RAW else _clean_output(v,(*path,k),emptied,changed)) for k,v in value.items()}
+    return value
 
 
 def renamed(value,real):
     """An answer with the real numbers of its evidence, and without the short ones in the middle of a sentence."""
-    if isinstance(value,str):return MENTIONS.sub('',value)
+    if isinstance(value,str):return strip_markers(value)
     if isinstance(value,list):return [renamed(x,real) for x in value]
     if isinstance(value,dict):return {k:[real.get(i,i) for i in v] if k=='evidence_ids' else renamed(v,real) for k,v in value.items()}
     return value
@@ -330,8 +403,19 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
         stage='schema'
         text=text.strip()
         if text.startswith('```'):text=text.split('\n',1)[1].rsplit('```',1)[0]
-        result=output_model.model_validate_json(text)
-        if not cites:
+        cleaned_markers=False
+        if cites:
+            try:parsed=json.loads(text)
+            except ValueError:output_model.model_validate_json(text)   # raises ValidationError('json_invalid') for format_problems
+            emptied=[];changed=[False];parsed=_clean_output(parsed,emptied=emptied,changed=changed);cleaned_markers=changed[0]
+            result=output_model.model_validate(parsed)
+            if emptied:
+                loc=emptied[0];names=[f'第 {x+1} 項' if isinstance(x,int) else PART.get(x,str(x)) for x in loc]
+                if loc and loc[0]=='summary':names[0]='總結'
+                why=''.join(names)+'清理內部標記後為空'
+                raise ValueError(why)
+        else:
+            result=output_model.model_validate_json(text)
             with transaction() as db:db.get(Usage,usage_id).status='ok'
             if trial:trace.update(status='ok',text=text,seconds=round(time.monotonic()-started,1))
             return result.model_dump(mode='json')
@@ -355,7 +439,7 @@ def analyze(agent_id,evidence,http=None,provider_id=None,local_only=False,output
         if read is not None:
             read['seconds']=took
             if trimmed:read['trimmed']=trimmed;read['removed_words']=claims[:6]
-        if trial:trace.update(status='ok',text=json.dumps(result.model_dump(by_alias=True),ensure_ascii=False) if trimmed else text,seconds=took,**({'trimmed':trimmed} if trimmed else {}))
+        if trial:trace.update(status='ok',text=json.dumps(result.model_dump(by_alias=True),ensure_ascii=False) if (trimmed or cleaned_markers) else text,seconds=took,**({'trimmed':trimmed} if trimmed else {}))
         return renamed(result.model_dump(by_alias=True),real)
     except Exception as exc:
         if isinstance(exc,Stopped):status,message='cancelled',exc.why
