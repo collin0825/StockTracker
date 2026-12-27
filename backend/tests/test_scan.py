@@ -491,3 +491,158 @@ def test_website_receipt_items_and_post_booking_permissions(db,family):  # noqa:
     assert 'receipt_items' not in plain
     assert olga.do('PATCH',L+'transactions/'+plain['id'],{'version':plain['version'],'note':'新備註'})['note']=='新備註'
     olga.do('PATCH',L+'transactions/'+plain['id'],{'version':plain['version']+1,'receipt_items':[{'name':'a','amount':'100'}]},expect=422)
+
+
+def test_edit_job_holds_no_locks_while_model_thinks_and_rejects_stale_items(db,phone,model,clock,monkeypatch):  # noqa: F811
+    """Two real DB connections: while the local model is paused, another connection can press buttons and edit
+    both the draft and the booked transaction without waiting; once released, stale model output is rejected."""
+    import threading
+    from app import llm,worker
+    from app.db import transaction
+    from app.modules.scan import edit as scan_edit
+
+    def run_paused(action,answer_ops):
+        entered=threading.Event();release=threading.Event();orig=scan_edit.ask_local
+        def slow(text,items,today,*,items_only=False):
+            entered.set()
+            assert release.wait(timeout=5)
+            return answer_ops
+        monkeypatch.setattr(scan_edit,'ask_local',slow)
+        err=[]
+        def bg():
+            try:worker.run_one('ledger')
+            except Exception as exc:err.append(exc)
+        t=threading.Thread(target=bg);t.start()
+        assert entered.wait(timeout=5),'worker never reached model call'
+        try:action()
+        finally:
+            release.set();t.join(timeout=5);monkeypatch.setattr(scan_edit,'ask_local',orig)
+        assert not err,err
+        db.expire_all()
+
+    # 1. Draft case: press buttons and modify item 1 on a second DB connection while model is thinking
+    fictional={'is_receipt':True,'store':'虛構商行','invoice_number':'','date':'115/12/25','time':'11:00','total':'150',
+        'items':[{'name':'蘋果汁','amount':'80'},{'name':'綠茶','amount':'70'}]}
+    model.answers=[fictional]
+    shot(phone,model,[],'記帳');work(db)
+    confirm_mid=max(phone.messages)
+    assert '處理中' in phone.send('第一個那個好像寫錯了其實是柳橙汁')
+    wait_mid=max(phone.messages)
+    def concurrent_draft_edit():
+        t0=time.monotonic()
+        # Second connection (Phone.press uses transaction()) edits item 1 immediately without lock wait!
+        assert '品項清單' in phone.press('改品項',confirm_mid)
+        assert '要改哪一項' in phone.press('1. 蘋果汁',confirm_mid)
+        assert '已刪除第 1 項：蘋果汁' in phone.press('刪除',confirm_mid)
+        assert time.monotonic()-t0<2.0
+    run_paused(concurrent_draft_edit,[scan_edit.Op('rename',index=('abs',0),name='柳橙汁')])
+    assert '品項剛剛有變動，請再說一次' in phone.messages[wait_mid][0]
+    assert any(b['text']=='改品項' for b in phone.buttons(wait_mid))
+    # Concurrent deletion kept, and transient edit text was deleted
+    ask_row=db.get(AppSetting,'tg_ask:owner');assert not any(k.startswith('edit:') for k in (ask_row.value or {}))
+
+    # 2. Booked tx case: edit the same transaction on a second DB connection (with tight lock_timeout) while model is thinking
+    phone.press('確認記帳',confirm_mid)
+    booked_mid=confirm_mid;tx,=booked(db)
+    assert '處理中' in phone.send('第一項其實是烏龍茶啦',reply_to_message={'message_id':booked_mid})
+    wait_tx_mid=max(phone.messages)
+    def concurrent_tx_edit():
+        t0=time.monotonic()
+        # Use a separate real DB connection with lock_timeout=500ms to prove ZERO row lock on tx!
+        with transaction() as db2:
+            from sqlalchemy import text as sql_text
+            from app.core import rls
+            db2.execute(sql_text("SET LOCAL lock_timeout = '500ms'"))
+            rls.allow(db2,'owner')
+            row2=db2.get(LedgerTransaction,tx.id,with_for_update=True)
+            raw2=dict(row2.raw_payload)
+            raw2['receipt']={**raw2['receipt'],'items':[{'name':'紅茶','quantity':None,'amount':'70.00'}]}
+            row2.raw_payload=raw2;row2.version+=1
+        assert time.monotonic()-t0<2.0
+    run_paused(concurrent_tx_edit,[scan_edit.Op('rename',index=('abs',0),name='烏龍茶')])
+    assert '品項剛剛有變動，請再說一次' in phone.messages[wait_tx_mid][0]
+    assert any(b['text']=='改品項' for b in phone.buttons(wait_tx_mid))
+    tx,=booked(db)
+    assert tx.raw_payload['receipt']['items'][0]['name']=='紅茶'
+    ask_row=db.get(AppSetting,'tg_ask:owner');assert not any(k.startswith('edit:') for k in (ask_row.value or {}))
+
+    # 3. Transient temp text is deleted even when model fails / times out
+    model.answers=[TimeoutError()]
+    assert '處理中' in phone.send('第一項好像怪怪的',reply_to_message={'message_id':booked_mid})
+    work(db)
+    assert '看不懂要怎麼改' in phone.last
+    ask_row=db.get(AppSetting,'tg_ask:owner');assert not any(k.startswith('edit:') for k in (ask_row.value or {}))
+
+
+@pytest.mark.real_auth
+def test_sync_note_preserves_user_notes_across_all_edit_and_undo_paths(db,phone,model,clock):  # noqa: F811
+    """Auto-summary, summary+user text, and completely custom note across Telegram button, Telegram typing,
+    local model fallback, website PATCH, and undo; plus 500-char non-truncation guarantee."""
+    # Unit checks including 500-char boundary
+    old_r={'items':[{'name':'蘋果汁','quantity':None,'amount':'80.00'}],'number':'','more':0}
+    new_r={'items':[{'name':'超級長名稱'*15,'quantity':None,'amount':'80.00'}],'number':'','more':0}
+    prefix='使用者保留文字'*65+' '   # 456 chars + '收據：蘋果汁' (6) = 462 <= 500, replacing would exceed 500
+    long_note=prefix+receipt.summary(old_r)
+    assert len(long_note)<=500 and receipt.sync_note(long_note,old_r,new_r)==long_note   # never truncates user text
+
+    admin=Person(login('owner','owner-test-passphrase'))
+
+    def make_booked(note_kind):
+        fictional={'is_receipt':True,'store':'測試柑仔店','invoice_number':'','date':'115/12/25','time':'12:00','total':'150',
+            'items':[{'name':'蘋果汁','amount':'80'},{'name':'綠茶','amount':'70'}]}
+        model.answers=[fictional]
+        shot(phone,model,[],'記帳');work(db)
+        phone.press('確認記帳')
+        mid=max(phone.messages);tx=booked(db)[-1]
+        base=receipt.summary(tx.raw_payload['receipt'])
+        if note_kind=='auto':expected=base
+        elif note_kind=='wrapped':expected=f'公司茶水 {base}（可報帳）'
+        else:expected='幫家人代買'
+        if note_kind!='auto':
+            tx.note=expected;db.commit()
+        return tx.id,mid
+
+    for kind in ('auto','wrapped','custom'):
+        tx_id,mid=make_booked(kind)
+        def note_of():
+            from app.core import rls
+            db.expire_all();rls.allow(db,'owner');return db.get(LedgerTransaction,tx_id).note
+        def expect_for(*names):
+            s='收據：'+'、'.join(names)
+            return s if kind=='auto' else (f'公司茶水 {s}（可報帳）' if kind=='wrapped' else '幫家人代買')
+
+        # 1. Telegram typing (reply to booked message, _commit_tx_items) -> rename item 1: 蘋果汁 -> 柳橙汁
+        phone.send('第 1 項是柳橙汁',reply_to_message={'message_id':mid})
+        mid=max(phone.messages)
+        assert note_of()==expect_for('柳橙汁','綠茶')
+
+        # 2. Telegram button rename (_answer_tx -> _commit_tx_items) -> 2. 綠茶 -> 烏龍茶
+        phone.press('改品項',mid);phone.press('2. 綠茶',mid);phone.press('改名稱',mid)
+        phone.send('烏龍茶')
+        mid=max(phone.messages)
+        assert note_of()==expect_for('柳橙汁','烏龍茶')
+
+        # 3. Telegram button delete (_save_tx_show) + Undo (_save_tx_show)
+        phone.press('改品項',mid);phone.press('2. 烏龍茶',mid);phone.press('刪除',mid)
+        assert note_of()==expect_for('柳橙汁')
+        phone.press('復原上一步',mid)
+        assert note_of()==expect_for('柳橙汁','烏龍茶')
+
+        # 4. Local model fallback (edit_job) -> rename item 1: 柳橙汁 -> 葡萄汁
+        model.answers=[{'understood':True,'edits':[{'action':'rename','index':1,'name':'葡萄汁','amount':'','date':''}]}]
+        phone.send('第一個那個其實是葡萄汁啦',reply_to_message={'message_id':mid});work(db)
+        mid=max(phone.messages)
+        assert note_of()==expect_for('葡萄汁','烏龍茶')
+
+        # 5. Undo (復原上一步) after model edit -> reverts item 1 back to 柳橙汁
+        phone.press('復原上一步',mid)
+        assert note_of()==expect_for('柳橙汁','烏龍茶')
+
+        # 6. Website PATCH (without note) -> rename item 2: 烏龍茶 -> 紅茶
+        from app.core import rls
+        db.expire_all();rls.allow(db,'owner');cur=db.get(LedgerTransaction,tx_id)
+        patched=admin.do('PATCH',L+'transactions/'+tx_id,{
+            'version':cur.version,
+            'receipt_items':[{'name':'柳橙汁','amount':'80'},{'name':'紅茶','amount':'70'}],
+        })
+        assert patched['note']==expect_for('柳橙汁','紅茶')

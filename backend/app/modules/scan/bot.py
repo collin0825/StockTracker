@@ -228,8 +228,8 @@ class Receipts:
         if not row:return
         if (ref and row.value.get('receipt')==ref) or (tx_id and row.value.get('tx')==tx_id):db.delete(row);db.flush()
 
-    def draft(self,db,ref):
-        r=(waiting(db,self.me,ref) or {}).get('receipt') or {};return dict(r) if r.get('state')=='open' else None
+    def draft(self,db,ref,lock=True):
+        r=(waiting(db,self.me,ref,lock=lock) or {}).get('receipt') or {};return dict(r) if r.get('state')=='open' else None
 
     def answer(self,db,row,text):
         """Whether the message was the answer to the single-field question in `row`."""
@@ -325,9 +325,9 @@ class Receipts:
                 return self._load_tx(db,tx.id)
         return None,None
 
-    def _load_tx(self,db,tx_id):
+    def _load_tx(self,db,tx_id,lock=True):
         self.chat.person(db,'ledger:write')
-        tx=db.get(LedgerTransaction,tx_id,with_for_update=True)
+        tx=db.get(LedgerTransaction,tx_id,with_for_update=lock or None)
         space=spaces.resolve(db,self.chat.who,tx.space_id) if tx else None
         view=access.view(db,space) if space else None
         if not space or not access.visible_tx(view,tx):return None,None
@@ -336,9 +336,9 @@ class Receipts:
         return tx,space
 
     def _commit_tx_items(self,db,space,tx,new_items,new_undo,change_text):
-        raw=dict(tx.raw_payload or {});rec={**raw['receipt'],'items':new_items}
+        raw=dict(tx.raw_payload or {});old_rec=raw['receipt'];rec={**old_rec,'items':new_items}
         old_mid=raw.get('telegram_message')
-        tx.note=receipt.summary(rec)[:500];tx.version+=1;tx.updated_at=now()
+        tx.note=receipt.sync_note(tx.note,old_rec,rec);tx.version+=1;tx.updated_at=now()
         raw['receipt']=rec;raw['receipt_undo']=new_undo[-scan_edit.MAX_UNDO:];raw.pop('receipt_pick',None)
         tx.raw_payload=raw
         spaces.log(db,space.space_id,space.user_id,'tx_changed',f'{access.described(tx)}：改品項',tx.id,(tx.account_id,tx.counter_account_id))
@@ -560,8 +560,8 @@ class Receipts:
                 self._save_tx_show(db,space,tx,updated['items'],undo,'\n'.join(changes));return
 
     def _save_tx_show(self,db,space,tx,new_items,new_undo,change_text):
-        raw=dict(tx.raw_payload or {});rec={**raw['receipt'],'items':new_items}
-        tx.note=receipt.summary(rec)[:500];tx.version+=1;tx.updated_at=now()
+        raw=dict(tx.raw_payload or {});old_rec=raw['receipt'];rec={**old_rec,'items':new_items}
+        tx.note=receipt.sync_note(tx.note,old_rec,rec);tx.version+=1;tx.updated_at=now()
         raw['receipt']=rec;raw['receipt_undo']=new_undo[-scan_edit.MAX_UNDO:];raw.pop('receipt_pick',None)
         tx.raw_payload=raw
         spaces.log(db,space.space_id,space.user_id,'tx_changed',f'{access.described(tx)}：改品項',tx.id,(tx.account_id,tx.counter_account_id))
@@ -612,72 +612,94 @@ def read(db,p):
 
 
 def edit_job(db,p):
-    """Job `ledger_receipt_edit`: local-only model fallback for unclear receipt corrections. Never logs user text."""
+    """Job `ledger_receipt_edit`: local-only model fallback for unclear receipt corrections.
+    Holds NO row locks while waiting on the model, re-reads and checks for concurrent item changes after it answers,
+    and always deletes the transient user text. Never logs user text."""
     from ...core.models import User
     from ...telegram import configuration
     uid,kind,target_id,temp_ref=p['user_id'],p['kind'],p['target_id'],p['temp_ref']
-    rls.allow(db,uid);config=configuration(db,uid);user=db.get(User,uid)
-    temp=waiting(db,uid,temp_ref,lock=False)
-    text=(temp or {}).get('line') or ''
-    # Delete transient text as soon as it is read.
-    row=db.get(AppSetting,'tg_ask:'+uid,with_for_update=True)
-    if row and temp_ref in (row.value or {}):row.value={k:v for k,v in row.value.items() if k!=temp_ref};db.flush()
-    if not text or not user or not user.active or not config['chat'] or not config['token']:return {'status':'not_needed'}
-    chat=Chat(uid,config['token'],{'message':{'message_id':p['message'],'chat':{'id':config['chat_id']}}})
-    prefix='e' if kind=='draft' else 'et'
-    btn_id=target_id if kind=='draft' else short(target_id)
-    back=('eb:'+target_id) if kind=='draft' else ('v:'+short(target_id))
-    hint_kb=[[button('改品項',f'{prefix}p:{btn_id}:0'),button('返回',back)]]
-    today=now().astimezone(TZ).date()
+    def drop_temp():
+        row=db.get(AppSetting,'tg_ask:'+uid,with_for_update=True,populate_existing=True)
+        if row and temp_ref in (row.value or {}):
+            row.value={k:v for k,v in row.value.items() if k!=temp_ref};db.flush()
+    dropped=False
     try:
-        chat.person(db,'ledger:write')
+        # Phase 1: unlocked reads only, so buttons/messages/web edits never block while the model thinks.
+        rls.allow(db,uid);config=configuration(db,uid);user=db.get(User,uid)
+        temp=waiting(db,uid,temp_ref,lock=False)
+        text=(temp or {}).get('line') or ''
+        if not text or not user or not user.active or not config['chat'] or not config['token']:return {'status':'not_needed'}
+        chat=Chat(uid,config['token'],{'message':{'message_id':p['message'],'chat':{'id':config['chat_id']}}})
+        prefix='e' if kind=='draft' else 'et'
+        btn_id=target_id if kind=='draft' else short(target_id)
+        back=('eb:'+target_id) if kind=='draft' else ('v:'+short(target_id))
+        hint_kb=[[button('改品項',f'{prefix}p:{btn_id}:0'),button('返回',back)]]
+        today=now().astimezone(TZ).date()
+        try:
+            chat.person(db,'ledger:write')
+            if kind=='draft':
+                r=Receipts(chat).draft(db,target_id,lock=False)
+                if not r:edit(config['token'],config['chat_id'],p['message'],EXPIRED,None);return {'status':'expired'}
+                seen_items=[dict(x) for x in r.get('items') or []]
+            else:
+                tx,_=Receipts(chat)._load_tx(db,target_id,lock=False)
+                if not tx:edit(config['token'],config['chat_id'],p['message'],'這筆已經不在帳上了。',None);return {'status':'missing'}
+                seen_items=[dict(x) for x in (tx.raw_payload or {}).get('receipt',{}).get('items') or []]
+            has_model=reader.available(db)
+            ops=scan_edit.ask_local(text,seen_items,today,items_only=(kind=='tx')) if has_model else None
+        except Refused as exc:
+            edit(config['token'],config['chat_id'],p['message'],str(exc),None);return {'status':'refused'}
+        except Exception as exc:
+            log.warning('Receipt edit not understood: %s',type(exc).__name__);ops=None
+        if not ops:
+            edit(config['token'],config['chat_id'],p['message'],SYNTAX_GUIDE,hint_kb);return {'status':'unclear'}
+        # Phase 2: model finished; expire cached rows, acquire locks, re-read latest state, and verify items did not change.
+        db.expire_all()
+        try:chat.person(db,'ledger:write')
+        except Refused as exc:edit(config['token'],config['chat_id'],p['message'],str(exc),None);return {'status':'refused'}
         if kind=='draft':
-            r=Receipts(chat).draft(db,target_id)
+            r=Receipts(chat).draft(db,target_id,lock=True)
             if not r:edit(config['token'],config['chat_id'],p['message'],EXPIRED,None);return {'status':'expired'}
-            items=r.get('items') or []
-        else:
-            tx,space=Receipts(chat)._load_tx(db,target_id)
-            if not tx:edit(config['token'],config['chat_id'],p['message'],'這筆已經不在帳上了。',None);return {'status':'missing'}
-            items=(tx.raw_payload or {}).get('receipt',{}).get('items') or []
-        ops=scan_edit.ask_local(text,items,today,items_only=(kind=='tx')) if reader.available(db) else None
-    except Refused as exc:
-        edit(config['token'],config['chat_id'],p['message'],str(exc),None);return {'status':'refused'}
-    except Exception as exc:
-        log.warning('Receipt edit not understood: %s',type(exc).__name__);ops=None
-    if not ops:
-        edit(config['token'],config['chat_id'],p['message'],SYNTAX_GUIDE,hint_kb);return {'status':'unclear'}
-    if kind=='draft':
-        r=Receipts(chat).draft(db,target_id)
-        if not r:edit(config['token'],config['chat_id'],p['message'],EXPIRED,None);return {'status':'expired'}
-        updated,changes,ambiguous,err=scan_edit.apply_ops(r,ops)
+            if [dict(x) for x in r.get('items') or []]!=seen_items:
+                edit(config['token'],config['chat_id'],p['message'],'品項剛剛有變動，請再說一次。',hint_kb);return {'status':'stale'}
+            updated,changes,ambiguous,err=scan_edit.apply_ops(r,ops)
+            if err:edit(config['token'],config['chat_id'],p['message'],err,hint_kb);return {'status':'invalid'}
+            if ambiguous:
+                put(db,uid,target_id,receipt={**r,'pick':ambiguous['op']})
+                edit(config['token'],config['chat_id'],p['message'],*_disambiguate_view(r['items'],ambiguous,'e',target_id,back));return {'status':'ambiguous'}
+            scan_edit.push_undo(r);updated['undo']=r['undo'];updated.pop('pick',None)
+            clear_buttons(config['token'],config['chat_id'],p.get('old_message'))
+            head=(f'（針對「{updated.get("store") or r.get("store") or "最新一張"}」收據）\n' if p.get('multiple') else '')+'\n'.join(changes)
+            body,kb=Receipts(chat).present(db,target_id,updated,prefix=head)
+            put(db,uid,target_id,receipt=_track_msg(updated,p['message']))
+            edit(config['token'],config['chat_id'],p['message'],body,kb);return {'status':'edited'}
+        try:tx,space=Receipts(chat)._load_tx(db,target_id,lock=True)
+        except Refused as exc:edit(config['token'],config['chat_id'],p['message'],str(exc),None);return {'status':'refused'}
+        if not tx:edit(config['token'],config['chat_id'],p['message'],'這筆已經不在帳上了。',None);return {'status':'missing'}
+        raw=dict(tx.raw_payload or {});old_rec=dict(raw['receipt'])
+        if [dict(x) for x in old_rec.get('items') or []]!=seen_items:
+            edit(config['token'],config['chat_id'],p['message'],'品項剛剛有變動，請再說一次。',hint_kb);return {'status':'stale'}
+        rec_view={**old_rec,'currency':tx.currency,'amount':receipt.plain(tx.amount),'store':tx.merchant_raw}
+        updated,changes,ambiguous,err=scan_edit.apply_ops(rec_view,ops,items_only=True)
         if err:edit(config['token'],config['chat_id'],p['message'],err,hint_kb);return {'status':'invalid'}
         if ambiguous:
-            put(db,uid,target_id,receipt={**r,'pick':ambiguous['op']})
-            edit(config['token'],config['chat_id'],p['message'],*_disambiguate_view(r['items'],ambiguous,'e',target_id,back));return {'status':'ambiguous'}
-        scan_edit.push_undo(r);updated['undo']=r['undo'];updated.pop('pick',None)
+            tx.raw_payload={**raw,'receipt_pick':ambiguous['op']};db.flush()
+            edit(config['token'],config['chat_id'],p['message'],*_disambiguate_view(old_rec['items'],ambiguous,'et',short(tx.id),back));return {'status':'ambiguous'}
+        undo=list(raw.get('receipt_undo') or []);undo.append({'items':[dict(x) for x in old_rec.get('items') or []]})
+        rec={**old_rec,'items':updated['items']}
+        tx.note=receipt.sync_note(tx.note,old_rec,rec);tx.version+=1;tx.updated_at=now()
+        mids=list(raw.get('telegram_messages') or [])
+        if p.get('old_message') and p['old_message'] not in mids:mids.append(p['old_message'])
+        if p['message'] not in mids:mids.append(p['message'])
+        tx.raw_payload={**raw,'receipt':rec,'receipt_undo':undo[-scan_edit.MAX_UNDO:],'telegram_message':p['message'],'telegram_messages':mids[-10:]}
+        spaces.log(db,space.space_id,space.user_id,'tx_changed',f'{access.described(tx)}：改品項',tx.id,(tx.account_id,tx.counter_account_id))
+        db.flush()
         clear_buttons(config['token'],config['chat_id'],p.get('old_message'))
-        head=(f'（針對「{updated.get("store") or r.get("store") or "最新一張"}」收據）\n' if p.get('multiple') else '')+'\n'.join(changes)
-        body,kb=Receipts(chat).present(db,target_id,updated,prefix=head)
-        put(db,uid,target_id,receipt=_track_msg(updated,p['message']))
-        edit(config['token'],config['chat_id'],p['message'],body,kb);return {'status':'edited'}
-    tx,space=Receipts(chat)._load_tx(db,target_id)
-    if not tx:edit(config['token'],config['chat_id'],p['message'],'這筆已經不在帳上了。',None);return {'status':'missing'}
-    raw=dict(tx.raw_payload or {});rec=dict(raw['receipt'])
-    rec_view={**rec,'currency':tx.currency,'amount':receipt.plain(tx.amount),'store':tx.merchant_raw}
-    updated,changes,ambiguous,err=scan_edit.apply_ops(rec_view,ops,items_only=True)
-    if err:edit(config['token'],config['chat_id'],p['message'],err,hint_kb);return {'status':'invalid'}
-    if ambiguous:
-        tx.raw_payload={**raw,'receipt_pick':ambiguous['op']};db.flush()
-        edit(config['token'],config['chat_id'],p['message'],*_disambiguate_view(rec['items'],ambiguous,'et',short(tx.id),back));return {'status':'ambiguous'}
-    undo=list(raw.get('receipt_undo') or []);undo.append({'items':[dict(x) for x in rec.get('items') or []]})
-    rec={**raw['receipt'],'items':updated['items']}
-    tx.note=receipt.summary(rec)[:500];tx.version+=1;tx.updated_at=now()
-    mids=list(raw.get('telegram_messages') or [])
-    if p.get('old_message') and p['old_message'] not in mids:mids.append(p['old_message'])
-    if p['message'] not in mids:mids.append(p['message'])
-    tx.raw_payload={**raw,'receipt':rec,'receipt_undo':undo[-scan_edit.MAX_UNDO:],'telegram_message':p['message'],'telegram_messages':mids[-10:]}
-    spaces.log(db,space.space_id,space.user_id,'tx_changed',f'{access.described(tx)}：改品項',tx.id,(tx.account_id,tx.counter_account_id))
-    db.flush()
-    clear_buttons(config['token'],config['chat_id'],p.get('old_message'))
-    body,kb=confirmation(db,tx,chat.who)
-    edit(config['token'],config['chat_id'],p['message'],'\n'.join(changes)+'\n\n'+body,kb);return {'status':'edited'}
+        body,kb=confirmation(db,tx,chat.who)
+        edit(config['token'],config['chat_id'],p['message'],'\n'.join(changes)+'\n\n'+body,kb);return {'status':'edited'}
+    except BaseException:
+        db.rollback()
+        drop_temp();db.commit();dropped=True
+        raise
+    finally:
+        if not dropped:drop_temp()

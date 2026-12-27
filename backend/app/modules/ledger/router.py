@@ -513,10 +513,11 @@ def transaction_patch(tid:str,data:TxPatch,space=Depends(current_space),db=Depen
         raw=dict(tx.raw_payload or {})
         if not isinstance(raw.get('receipt'),dict):raise ValueError('這筆交易沒有收據品項，請直接修改備註')
         from ..scan import receipt
+        old_rec=raw['receipt']
         items=_normalize_receipt_items(data.receipt_items)
-        rec={**raw['receipt'],'items':items}
+        rec={**old_rec,'items':items}
         tx.raw_payload={**raw,'receipt':rec}
-        if data.note is None:tx.note=receipt.summary(rec)[:500]
+        if data.note is None:tx.note=receipt.sync_note(tx.note,old_rec,rec)
         changes.append('改品項')
     if data.note is not None and data.note!=tx.note:tx.note=data.note;changes.append('改備註')
     if data.direction and data.direction!=tx.direction and (db.scalar(select(TransactionLink.origin_tx_id).where(or_(TransactionLink.origin_tx_id==tid,TransactionLink.tx_id==tid))) or

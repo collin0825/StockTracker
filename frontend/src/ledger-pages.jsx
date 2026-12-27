@@ -64,7 +64,15 @@ function EditTransaction({tx,place,categories,accounts,act,onClose}){
  const [autoNote,setAutoNote]=useState(()=>hasReceipt?receiptSummary(initItems,tx.receipt_number||'',tx.receipt_more||0):'')
  function onItems(nextItems){
   const nextAuto=receiptSummary(nextItems,tx.receipt_number||'',tx.receipt_more||0)
-  setForm(f=>({...f,items:nextItems,note:!f.note||f.note===autoNote?nextAuto:f.note}))
+  setForm(f=>{
+   let note=f.note
+   if(note===autoNote)note=nextAuto
+   else if(autoNote&&(f.items?.length||tx.receipt_number)&&note.includes(autoNote)){
+    const replaced=note.replace(autoNote,nextAuto)
+    if(replaced.length<=500)note=replaced
+   }
+   return {...f,items:nextItems,note}
+  })
   setAutoNote(nextAuto);setError('')
  }
  async function save(e){
