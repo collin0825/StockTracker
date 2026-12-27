@@ -85,11 +85,11 @@ podman compose up -d --build    # 建置並啟動
 
 | 網址 | 用途 | 資料與設定 | 帳號與密碼 |
 | --- | --- | --- | --- |
-| `http://localhost:8188`（或 `http://127.0.0.1:8188`） | `dev` 試用環境（`dev` 分支，每 5 分鐘自動更新） | 清理後的正式資料副本（已關排程、Telegram、備份與付費模型）；設定在 `~/.wealth-os/prod.env` | `admin`／與正式環境相同 |
-| `http://localhost:8288`（或 `http://127.0.0.1:8288`） | `feature` 開發環境（目前專案目錄程式碼） | 24 檔測試資料；設定在 `~/.wealth-os/dev.env` | `admin`／`~/.wealth-os/dev.env` 的 `INITIAL_ADMIN_PASSWORD` |
+| `http://localhost:8188`（或 `http://127.0.0.1:8188`） | `dev` 試用環境（`dev` 分支，每 5 分鐘自動更新） | 清理後的正式資料副本（已關排程、Telegram、備份與付費模型）；設定在 `~/.wealth-os/dev.env`（捷徑 `config/dev.env`），並疊加 `local/safe.env` | `admin`／與正式環境相同 |
+| `http://localhost:8288`（或 `http://127.0.0.1:8288`） | `feature` 開發環境（目前專案目錄程式碼） | 24 檔測試資料；設定在 `~/.wealth-os/feature.env`（捷徑 `config/feature.env`） | `admin`／`~/.wealth-os/feature.env` 的 `INITIAL_ADMIN_PASSWORD` |
 | `http://127.0.0.1:5173` | 前端開發伺服器（執行 `npm run dev` 時） | 僅前端即時預覽 | 依連接後端 |
 
-> 若要在 Mac 上**同時登入** `dev` 與 `feature`，其中一個請把 `localhost` 換成 `127.0.0.1`（否則同網域 cookie 會互相登出）。正式版已搬至 Windows 主機，**不要在 Mac 用正式 `.env` 啟動整套 `podman compose up`**，以免和主機搶 Telegram bot 或重複寄報告。
+> 若要在 Mac 上**同時登入** `dev` 與 `feature`，其中一個請把 `localhost` 換成 `127.0.0.1`（否則同網域 cookie 會互相登出）。正式版已搬至 Windows 主機，**不要在 Mac 啟動整套正式 `podman compose up`**，以免和主機搶 Telegram bot 或重複寄報告。
 
 平常會用到的指令：
 

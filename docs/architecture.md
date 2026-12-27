@@ -105,16 +105,15 @@ stock-research/
 │  └─ grafana/         監控圖表
 ├─ gateway/            Apple Pay 記帳的對外入口（選用）
 ├─ browser-tests/      用真的瀏覽器操作的測試
-├─ config/             不含秘密的設定檔範本（`dev.env.example`、`prod.env.example`）
+├─ config/             不含秘密的設定檔範本（`feature.env.example`、`dev.env.example`、`prod.env.example`）與本機捷徑（`feature.env`、`dev.env`，不進 Git）
 ├─ scripts/            產生設定、測試、部署、搬家
 │  ├─ local/           在 Mac 上試用的網站
 │  └─ windows/         Windows Server 安裝
 ├─ docs/               說明文件、截圖、第三方授權
-├─ .github/workflows/  GitHub 自動檢查
-└─ .env                密碼與金鑰，不會進 Git
+└─ .github/workflows/  GitHub 自動檢查
 ```
 
-`.env` 只留在本機，Git 不追蹤。資料庫備份不放在專案裡：每日的加密備份在 `~/.wealth-os/backups/daily/`，部署前的備份在 `~/.wealth-os/backups/`，兩份舊備份在 `~/.wealth-os/archive/`。
+實際設定檔存在專案資料夾外（Mac 在 `~/.wealth-os/feature.env`、`~/.wealth-os/dev.env`，正式主機在 `/root/.wealth-os/.env`），Git 與容器映像都不追蹤。資料庫備份也不放在專案裡：每日的加密備份在 `~/.wealth-os/backups/daily/`，部署前的備份在 `~/.wealth-os/backups/`，兩份舊備份在 `~/.wealth-os/archive/`。
 
 ## 4. 程式在做什麼：跟著流程看
 
